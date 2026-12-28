@@ -5,8 +5,8 @@
  * transactions with a Payee column.
  *
  * The template files transactions under its expense lines, so there a line is both a
- * bill and a category. The app keeps the two apart: a bill gets a guess at one of the
- * app's categories, for the user to correct.
+ * bill and a category. The app keeps the two apart: a line only gets a category of the
+ * same name when the app already has one, or when it is a spending limit.
  *
  * Only the template's own layout is relied on. The one extra is due dates: the
  * template leaves the column after Difference empty, and the user can choose to use
@@ -22,31 +22,24 @@ const BOOKKEEPING = /^(\[?transfer\]?|previous balance|total .*)$/i
 /** Unused rows the template provides for one-offs */
 const PLACEHOLDER = /^other_?\s*\d+$/i
 
-/** Lines that are usually several purchases rather than one bill */
-const FUND = /grocer|fuel|\bgas\b|din+ing|allowance|entertainment|maintenance|education/i
+/** Where a line goes until the user picks something better */
+export const FALLBACK_CATEGORY = { income: 'Other Income', expense: 'Other' }
 
-const REGULAR_PAY = /wage|\bpay\b|salary|paycheck/i
-
-/** First match wins. Names on the right are the app's starter categories. */
-const CATEGORY_HINTS: [RegExp, string][] = [
-  [/insurance/i, 'Insurance'],
-  [/\bhoa\b|house|mortgage|\brent\b|lawn|pest|property/i, 'Housing'],
-  [/\bcc\b|credit|loan|heloc|finance|overdraft|american express|amex/i, 'Debt'],
-  [/\bcar\b|truck|\bauto\b/i, 'Transportation'],
-  [/utilit|electric|water|trash|fiber|internet|mobile|phone/i, 'Utilities'],
-  [/hulu|disney|netflix|crunchy|music|kindle|\bgame/i, 'Entertainment'],
-  [/orthodont|dent|doctor|medical/i, 'Healthcare'],
-  [/saving/i, 'Savings'],
-]
-
-function guessCategory(itemType: string, expenseMode: string, name: string): string {
-  if (itemType === 'income') {
-    return REGULAR_PAY.test(name) ? 'Regular Pay' : 'Other Income'
-  }
-  // A spending limit counts everything in its category, so it needs one to itself
-  if (expenseMode === 'fund') return name
-  return CATEGORY_HINTS.find(([pattern]) => pattern.test(name))?.[1] ?? 'Other'
+/** How transactions use a line, across every tab */
+interface LineUse {
+  count: number
+  tabs: number
+  /** Tabs with more than one transaction for it */
+  repeats: number
 }
+
+export interface SheetContext {
+  use: Map<string, LineUse>
+  /** Names of the categories already in the app */
+  categories: Record<ImportBill['itemType'], string[]>
+}
+
+const normalize = (name: string) => name.trim().toLowerCase()
 
 function text(cell: Cell): string {
   return typeof cell === 'string' ? cell.trim() : ''
@@ -87,6 +80,7 @@ function readDue(cell: Cell, today: string): Pick<ImportBill, 'frequency' | 'dat
 export function parseBudgetSheet(
   sheetName: string,
   rows: Cell[][],
+  { use, categories }: SheetContext,
   today = new Date().toISOString().slice(0, 10),
 ): ParsedSheet | null {
   const incomeRow = rows.findIndex((row) => /^income$/i.test(text(row[0])))
@@ -111,21 +105,26 @@ export function parseBudgetSheet(
     if (seen.has(key)) return []
     seen.add(key)
 
-    // Pay comes on its own days, however long the budgets are
-    const defaultFrequency =
-      itemType === 'income' && REGULAR_PAY.test(name) ? 'biweekly' : 'every_budget'
-    const expenseMode = itemType === 'expense' && FUND.test(name) ? 'fund' : 'single'
+    // Several purchases in most of the budgets that use it makes a line a spending limit
+    const lineUse = use.get(normalize(name))
+    const isLimit = lineUse !== undefined && lineUse.repeats * 2 >= lineUse.tabs
+    const expenseMode = itemType === 'expense' && isLimit ? 'fund' : 'single'
+    // A spending limit counts everything in its category, so it needs one to itself
+    const hasOwnCategory =
+      expenseMode === 'fund' ||
+      categories[itemType].some((category) => normalize(category) === normalize(name))
+
     return [
       {
         itemType,
         name,
         amount,
         expenseMode,
-        categoryName: guessCategory(itemType, expenseMode, name),
-        frequency: defaultFrequency,
-        defaultFrequency,
+        categoryName: hasOwnCategory ? name : FALLBACK_CATEGORY[itemType],
+        frequency: 'every_budget',
         date: '',
         include: amount > 0,
+        used: lineUse?.count ?? 0,
         due: differenceColumn === -1 ? null : readDue(row[differenceColumn + 1], today),
       },
     ]
@@ -134,22 +133,49 @@ export function parseBudgetSheet(
   return { name: sheetName.trim(), bills }
 }
 
+/** Reads the payee and category of each transaction on a tab. */
+function readTransactions(rows: Cell[][]): { payee: string; category: string }[] {
+  const header = rows.findIndex((row) => row.some((cell) => /^payee$/i.test(text(cell))))
+  if (header === -1) return []
+  const payeeColumn = rows[header].findIndex((cell) => /^payee$/i.test(text(cell)))
+  const categoryColumn = rows[header].findIndex((cell) => /^category$/i.test(text(cell)))
+
+  return rows.slice(header + 1).map((row) => ({
+    payee: text(row[payeeColumn]),
+    category: text(row[categoryColumn]),
+  }))
+}
+
+/** Counts how the transactions on every tab use each line. */
+export function countLineUse(tabs: Cell[][][]): Map<string, LineUse> {
+  const use = new Map<string, LineUse>()
+
+  for (const rows of tabs) {
+    const onTab = new Map<string, number>()
+    for (const { category } of readTransactions(rows)) {
+      if (category) onTab.set(normalize(category), (onTab.get(normalize(category)) ?? 0) + 1)
+    }
+    onTab.forEach((count, line) => {
+      const total = use.get(line) ?? { count: 0, tabs: 0, repeats: 0 }
+      use.set(line, {
+        count: total.count + count,
+        tabs: total.tabs + 1,
+        repeats: total.repeats + (count > 1 ? 1 : 0),
+      })
+    })
+  }
+  return use
+}
+
 /** Collects the names in the Payee column across tabs, most used first. */
 export function suggestPayees(tabs: Cell[][][]): SuggestedPayee[] {
   const payees = new Map<string, { count: number; spellings: Map<string, number> }>()
 
   for (const rows of tabs) {
-    const header = rows.findIndex((row) => row.some((cell) => /^payee$/i.test(text(cell))))
-    if (header === -1) continue
-    const payeeColumn = rows[header].findIndex((cell) => /^payee$/i.test(text(cell)))
-    const categoryColumn = rows[header].findIndex((cell) => /^category$/i.test(text(cell)))
-
-    for (const row of rows.slice(header + 1)) {
-      const name = text(row[payeeColumn])
-        .replace(/\s+/g, ' ')
-        .replace(/[\s/,-]+$/, '')
+    for (const { payee: written, category } of readTransactions(rows)) {
+      const name = written.replace(/\s+/g, ' ').replace(/[\s/,-]+$/, '')
       // Money moved between accounts has no payee
-      if (!name || BOOKKEEPING.test(text(row[categoryColumn]))) continue
+      if (!name || BOOKKEEPING.test(category)) continue
 
       const payee = payees.get(name.toLowerCase()) ?? { count: 0, spellings: new Map() }
       payee.count++

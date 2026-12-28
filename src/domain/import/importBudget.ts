@@ -49,7 +49,13 @@ function findProblem({
   payees,
 }: ImportRequest): string | null {
   if (!Array.isArray(bills) || bills.length === 0) return 'Choose at least one line to add.'
-  if (!isNameList(categories)) return 'Every category needs a name.'
+  if (
+    !Array.isArray(categories) ||
+    !isNameList(categories.map((category) => category?.name)) ||
+    !categories.every(({ itemType }) => itemType === 'income' || itemType === 'expense')
+  ) {
+    return 'Every category needs a name.'
+  }
   if (!isNameList(payees)) return 'Every payee needs a name.'
   if (!account || typeof account !== 'object') return 'Choose an account.'
   if ('id' in account) {
@@ -125,7 +131,9 @@ export async function importBudget(
     created++
   }
 
-  for (const name of request.categories) await categories.expense.findOrCreate(name)
+  for (const { itemType, name } of request.categories) {
+    await categories[itemType].findOrCreate(name)
+  }
 
   if (budgets && !(await hasBudgetSchedule(payload, accountId))) {
     await payload.create({

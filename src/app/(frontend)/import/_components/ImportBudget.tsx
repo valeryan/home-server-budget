@@ -1,6 +1,7 @@
 'use client'
 
 import { billKey, validateBill, validateBudgetSchedule } from '@/domain/import/billRules'
+import { FALLBACK_CATEGORY } from '@/domain/import/parseBudgetSheet'
 import type {
   ImportRequest,
   ImportResult,
@@ -32,6 +33,11 @@ interface ImportBudgetProps {
   existing: string[]
 }
 
+const lower = (names: string[]) => names.map((name) => name.trim().toLowerCase())
+
+const usesOwnCategory = (bill: ParsedBill) =>
+  bill.categoryName.trim().toLowerCase() === bill.name.trim().toLowerCase()
+
 async function readError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null)
   return body?.error ?? 'Something went wrong. Please try again.'
@@ -55,7 +61,6 @@ export function ImportBudget({
   const [sheetIndex, setSheetIndex] = useState(0)
   /** Payees not in the app yet, and which of them to add */
   const [payees, setPayees] = useState<(SuggestedPayee & { include: boolean })[]>([])
-  const [addCategories, setAddCategories] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<ImportResult | null>(null)
@@ -69,12 +74,19 @@ export function ImportBudget({
   const sheet = sheets[sheetIndex]
   const selected = (sheet?.bills ?? []).filter((bill) => bill.include && !alreadyAdded(bill))
   const dueCount = (sheet?.bills ?? []).filter((bill) => bill.due).length
-  // Lines like Dining often have no planned amount, but transactions still need the category
-  const knownCategories = new Set(expenseCategories.map((name) => name.toLowerCase()))
-  const spareCategories = (sheet?.bills ?? [])
-    .filter((bill) => bill.expenseMode === 'fund' && !bill.include && !bill.amount)
-    .map((bill) => bill.categoryName)
-    .filter((name) => name.trim() && !knownCategories.has(name.toLowerCase()))
+  const known = {
+    income: new Set(lower(incomeCategories)),
+    expense: new Set(lower(expenseCategories)),
+  }
+  /** Lines in use whose name isn't a category in the app, most used first */
+  const newCategories = (sheet?.bills ?? [])
+    .map((bill, index) => ({ bill, index }))
+    .filter(({ bill }) => (bill.used > 0 || bill.include) && !alreadyAdded(bill))
+    .filter(
+      ({ bill }) => bill.name.trim() && !known[bill.itemType].has(bill.name.trim().toLowerCase()),
+    )
+    .sort((a, b) => b.bill.used - a.bill.used)
+  const addedCategories = newCategories.filter(({ bill }) => usesOwnCategory(bill))
 
   const applyDueDates = (use: boolean, all: ParsedSheet[]) => {
     setUseDueDates(use)
@@ -85,7 +97,7 @@ export function ImportBudget({
           bill.due
             ? {
                 ...bill,
-                ...(use ? bill.due : { frequency: bill.defaultFrequency, date: '' }),
+                ...(use ? bill.due : { frequency: 'every_budget', date: '' }),
               }
             : bill,
         ),
@@ -138,7 +150,7 @@ export function ImportBudget({
           account: accountId ? { id: accountId } : { name: accountName, balance: Number(balance) },
           budgets,
           bills: selected,
-          categories: addCategories ? spareCategories : [],
+          categories: addedCategories.map(({ bill: { itemType, name } }) => ({ itemType, name })),
           payees: payees.filter((payee) => payee.include).map((payee) => payee.name),
         } satisfies ImportRequest),
       })
@@ -193,6 +205,12 @@ export function ImportBudget({
     return (
       <section className={styles.panel}>
         <h2 className="budget-section-title">{title}</h2>
+        {itemType === 'income' && (
+          <p className={controls.meta}>
+            “Every budget” adds a line once to each budget. If a paycheck comes on its own days,
+            pick how often instead, such as Bi-weekly, and enter a payday.
+          </p>
+        )}
         {itemType === 'expense' && (
           <div className={controls.meta}>
             <p>
@@ -235,7 +253,12 @@ export function ImportBudget({
                       <input
                         aria-label="Name"
                         value={bill.name}
-                        onChange={(e) => change(index, { name: e.target.value })}
+                        onChange={(e) =>
+                          change(index, {
+                            name: e.target.value,
+                            ...(usesOwnCategory(bill) && { categoryName: e.target.value }),
+                          })
+                        }
                       />
                       {added && <span className={styles.note}>Already in the app</span>}
                     </td>
@@ -256,9 +279,12 @@ export function ImportBudget({
                           aria-label={`Type for ${bill.name}`}
                           value={bill.expenseMode}
                           onChange={(e) =>
-                            change(index, {
-                              expenseMode: e.target.value as ParsedBill['expenseMode'],
-                            })
+                            change(
+                              index,
+                              e.target.value === 'fund'
+                                ? { expenseMode: 'fund', categoryName: bill.name }
+                                : { expenseMode: 'single' },
+                            )
                           }
                         >
                           <option value="single">Bill</option>
@@ -304,6 +330,41 @@ export function ImportBudget({
               })}
             </tbody>
           </table>
+        </div>
+      </section>
+    )
+  }
+
+  const renderCategories = () => {
+    if (newCategories.length === 0) return null
+
+    return (
+      <section className={styles.panel}>
+        <h2 className="budget-section-title">
+          Categories from your sheet ({addedCategories.length} to add)
+        </h2>
+        <p className={controls.meta}>
+          You already have the app’s own categories. These lines aren’t among them, shown with how
+          many transactions use each. Tick a line to make it a category too.
+        </p>
+        <div className={styles.payees}>
+          {newCategories.map(({ bill, index }) => (
+            <label key={index} className={styles.option}>
+              <input
+                type="checkbox"
+                checked={usesOwnCategory(bill)}
+                // A spending limit needs a category to count
+                disabled={bill.include && bill.expenseMode === 'fund'}
+                onChange={(e) =>
+                  change(index, {
+                    categoryName: e.target.checked ? bill.name : FALLBACK_CATEGORY[bill.itemType],
+                  })
+                }
+              />
+              {bill.name}
+              {bill.used > 0 && <span className={controls.meta}>{bill.used}</span>}
+            </label>
+          ))}
         </div>
       </section>
     )
@@ -482,17 +543,7 @@ export function ImportBudget({
           )}
           {renderGroup('income', 'Income')}
           {renderGroup('expense', 'Bills and spending')}
-          {spareCategories.length > 0 && (
-            <label className={styles.option}>
-              <input
-                type="checkbox"
-                checked={addCategories}
-                onChange={(e) => setAddCategories(e.target.checked)}
-              />
-              Also add categories for {spareCategories.join(', ')}, which have no amount in the
-              sheet
-            </label>
-          )}
+          {renderCategories()}
           {renderPayees()}
         </>
       )}

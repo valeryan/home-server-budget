@@ -1,6 +1,7 @@
 import { ImportBudget } from '@/app/(frontend)/import/_components/ImportBudget'
 import { billKey } from '@/domain/import/billRules'
 import { getPayloadClient } from '@/payload/client'
+import { seed } from '@/payload/seed'
 import { headers as getHeaders } from 'next/headers'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
@@ -11,6 +12,9 @@ export default async function ImportPage() {
   const payload = await getPayloadClient()
   const { user } = await payload.auth({ headers: await getHeaders() })
   if (!user) redirect('/admin/login')
+
+  // Everyone starts from the same categories, whether they import or set up by hand
+  await seed(payload)
 
   const all = { depth: 0, pagination: false } as const
   const [accounts, incomeCategories, expenseCategories, recurringItems, payees, budgetSchedules] =

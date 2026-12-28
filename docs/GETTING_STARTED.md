@@ -37,11 +37,11 @@ If you budget in a copy of the [Vertex42 weekly budget template](https://www.ver
 - budget periods as long as you choose, such as every two weeks or monthly
 - a recurring item for each line with an amount
 - the payees you pick from the names in the Payee columns
-- any categories those need
+- the categories you pick from the sheet's own lines, on top of the app's starter set
 
-The template files transactions under its expense lines. The app keeps categories separate, so each line gets a suggested category that you can change. Each expense is either a **Bill** (one payment when it's due, like rent) or a **Spending limit** (the most to spend across several purchases, like groceries). A spending limit gets a category of its own, because everything in that category counts toward it.
+The template files transactions under its expense lines. The app keeps categories separate, so a line goes to the category with the same name if there is one, and to **Other** if not. You can change that, or tick lines from the sheet to make them categories too. Each expense is either a **Bill** (one payment when it's due, like rent) or a **Spending limit** (the most to spend across several purchases, like groceries). A line starts as a spending limit if it had more than one transaction in at least half of the tabs that use it. It gets a category of its own, because everything in that category counts toward it.
 
-Budgets don't have to match your paychecks, so regular pay has its own schedule and needs a payday. Other lines are set to **Every budget** unless you change them. Those happen once in every budget and have no date of their own. You can also choose any other schedule the app has. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
+Budgets don't have to match your paychecks, so give a paycheck its own schedule and payday. Lines are set to **Every budget** unless you change them, which adds them once to each budget. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
 
 You check and edit the list before it is saved. Running the import again skips what is already there. It stays available later as **Import Spreadsheet** on the dashboard.
 

@@ -1,4 +1,4 @@
-import { parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
+import { countLineUse, parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
 import type { ParsedWorkbook } from '@/domain/import/types'
 import { getPayloadClient } from '@/payload/client'
 import { NextRequest, NextResponse } from 'next/server'
@@ -6,7 +6,7 @@ import readExcelFile from 'read-excel-file/node'
 
 const MAX_BYTES = 10 * 1024 * 1024
 
-/** Reads a spreadsheet and returns the bills found on each tab. Saves nothing. */
+/** Reads a spreadsheet and returns the bills found on each tab. Saves nothing from it. */
 export async function POST(request: NextRequest) {
   const payload = await getPayloadClient()
   const { user } = await payload.auth({ headers: request.headers })
@@ -36,8 +36,21 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const all = { depth: 0, pagination: false } as const
+  const [income, expense] = await Promise.all([
+    payload.find({ collection: 'income-categories', ...all }),
+    payload.find({ collection: 'expense-categories', ...all }),
+  ])
+  const context = {
+    use: countLineUse(tabs.map((tab) => tab.data)),
+    categories: {
+      income: income.docs.map(({ name }) => name),
+      expense: expense.docs.map(({ name }) => name),
+    },
+  }
+
   const budgetTabs = tabs.flatMap((tab) => {
-    const sheet = parseBudgetSheet(tab.sheet, tab.data)
+    const sheet = parseBudgetSheet(tab.sheet, tab.data, context)
     return sheet ? { sheet, rows: tab.data } : []
   })
   if (budgetTabs.length === 0) {

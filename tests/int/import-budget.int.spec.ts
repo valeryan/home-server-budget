@@ -1,5 +1,5 @@
 import { importBudget } from '@/domain/import/importBudget'
-import { parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
+import { countLineUse, parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
 import type { ImportBill, ImportRequest } from '@/domain/import/types'
 import { getRecurringScheduleOptions, getSchedule } from '@/domain/schedules'
 import { getOccurrences } from '@/domain/schedules/utils'
@@ -29,7 +29,20 @@ const rows = [
   ['[Transfer]', ' - ', ' - ', ' - '],
 ]
 
-const parse = (today = '2026-12-28') => parseBudgetSheet('Week 1', rows, today)!
+const tab = (...transactions: [string | null, string][]) => [
+  ['INCOME', 'Budget', 'Payee', 'Category'],
+  ...transactions.map(([payee, category]) => ['Line', 0, payee, category]),
+]
+const context = {
+  use: countLineUse([
+    tab(['Shop', 'Groceries'], ['Market', 'groceries '], ['Bank', 'House Payment']),
+    tab(['Shop', 'Groceries'], ['Bank', 'House Payment']),
+    // Paid twice once, which doesn't make it a spending limit
+    tab(['Bank', 'House Payment'], ['Bank', 'House Payment']),
+  ]),
+  categories: { income: ['Other Income', 'refunds'], expense: ['Other', 'Dining'] },
+}
+const parse = (today = '2026-12-28') => parseBudgetSheet('Week 1', rows, context, today)!
 const line = (name: string, today?: string) => parse(today).bills.find((b) => b.name === name)!
 const withDue = (name: string): ImportBill => ({
   ...line(name),
@@ -51,21 +64,26 @@ describe('parseBudgetSheet', () => {
     ])
   })
 
-  it('keeps categories apart from expenses, except for spending limits', () => {
-    expect(line('House Payment').categoryName).toBe('Housing')
-    expect(line('Wages & Tips').categoryName).toBe('Regular Pay')
-    expect(line('Other_02').categoryName).toBe('Other')
-    expect(line('Groceries')).toMatchObject({ expenseMode: 'fund', categoryName: 'Groceries' })
+  it('gives a line its own category only when the app has it or it is a spending limit', () => {
+    expect(line('House Payment').categoryName).toBe('Other')
+    expect(line('Wages & Tips').categoryName).toBe('Other Income')
+    expect(line('Refunds').categoryName).toBe('Refunds')
+    expect(line('Dining')).toMatchObject({ expenseMode: 'single', categoryName: 'Dining' })
+  })
+
+  it('takes a line with several purchases in most budgets for a spending limit', () => {
+    expect(line('Groceries')).toMatchObject({
+      expenseMode: 'fund',
+      categoryName: 'Groceries',
+      used: 3,
+    })
+    expect(line('House Payment')).toMatchObject({ expenseMode: 'single', used: 4 })
+    expect(line('Trash')).toMatchObject({ expenseMode: 'single', used: 0 })
   })
 
   it('picks the lines with an amount', () => {
     expect(line('House Payment')).toMatchObject({ frequency: 'every_budget', include: true })
     expect(line('Dining').include).toBe(false)
-  })
-
-  it('gives pay a schedule of its own', () => {
-    expect(line('Wages & Tips')).toMatchObject({ frequency: 'biweekly', date: '' })
-    expect(line('Refunds').frequency).toBe('every_budget')
   })
 
   it('offers days and dates after Difference as due dates', () => {
@@ -79,17 +97,13 @@ describe('parseBudgetSheet', () => {
   })
 
   it('ignores tabs that are not a budget', () => {
-    expect(parseBudgetSheet('Help', [['Instructions']])).toBeNull()
-    expect(parseBudgetSheet('Empty', [])).toBeNull()
+    expect(parseBudgetSheet('Help', [['Instructions']], context)).toBeNull()
+    expect(parseBudgetSheet('Empty', [], context)).toBeNull()
   })
 })
 
 describe('suggestPayees', () => {
   it('counts names across tabs, ignoring case, stray punctuation and transfers', () => {
-    const tab = (...transactions: [string | null, string][]) => [
-      ['INCOME', 'Budget', 'Payee', 'Category'],
-      ...transactions.map(([payee, category]) => ['Line', 0, payee, category]),
-    ]
     expect(
       suggestPayees([
         tab(['Corner Shop', 'Groceries'], ['Cafe /', 'Dining'], ['From Savings', 'Transfer']),
@@ -103,12 +117,17 @@ describe('suggestPayees', () => {
   })
 })
 
+const pay: ImportBill = { ...line('Wages & Tips'), frequency: 'biweekly', date: '2026-12-18' }
+
 const run = (payload: ReturnType<typeof fakePayload>, request: Partial<ImportRequest> = {}) =>
   importBudget(payload as never, {
     account: { name: 'Checking', balance: 500 },
     budgets: { frequency: 'biweekly', date: '2026-12-18' },
-    bills: [withDue('Wages & Tips'), withDue('House Payment'), withDue('Prime')],
-    categories: ['Dining'],
+    bills: [pay, withDue('House Payment'), withDue('Prime')],
+    categories: [
+      { itemType: 'expense', name: 'Dining' },
+      { itemType: 'income', name: 'Refunds' },
+    ],
     payees: ['Prime', 'Corner Shop'],
     ...request,
   })
@@ -117,14 +136,15 @@ const names = (docs: Record<string, unknown>[]) => docs.map((doc) => doc.name)
 
 describe('importBudget', () => {
   it('sets up an empty app', async () => {
-    const payload = fakePayload({ 'expense-categories': [{ id: 'housing', name: 'housing' }] })
+    const payload = fakePayload({ 'expense-categories': [{ id: 'other', name: 'other' }] })
     const result = await run(payload)
 
     expect(result).toMatchObject({ created: 3, skipped: [] })
     expect(payload.db.accounts).toMatchObject([
       { name: 'Checking', startingBalance: 500, currentBalance: 500, isDefault: true },
     ])
-    expect(names(payload.db['expense-categories'])).toEqual(['housing', 'Other', 'Dining'])
+    expect(names(payload.db['expense-categories'])).toEqual(['other', 'Dining'])
+    expect(names(payload.db['income-categories'])).toEqual(['Other Income', 'Refunds'])
     expect(names(payload.db.payees)).toEqual(['Prime', 'Corner Shop'])
     expect(payload.db['recurring-items']).toMatchObject([
       {
@@ -133,7 +153,7 @@ describe('importBudget', () => {
         anchorDate: '2026-12-18T00:00:00.000Z',
         payee: null,
       },
-      { name: 'House Payment', expenseCategory: 'housing', payee: null },
+      { name: 'House Payment', expenseCategory: 'other', payee: null },
       { name: 'Prime', payee: payload.db.payees[0].id },
     ])
     expect(payload.db['budget-schedules']).toMatchObject([
@@ -179,7 +199,7 @@ describe('importBudget', () => {
       { budgets: { frequency: 'every_budget' as never, date: '' } },
       'how often',
     ],
-    ['no payday', { bills: [line('Wages & Tips')] }, 'Wages & Tips'],
+    ['no payday', { bills: [{ ...pay, date: '' }] }, 'Wages & Tips'],
     ['no lines', { bills: [] }, 'at least one'],
     ['no balance', { account: { name: 'Checking', balance: NaN } }, 'balance'],
     ['an unknown account', { account: { id: 'nope' } }, 'Not Found'],
