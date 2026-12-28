@@ -43,7 +43,7 @@ export const MatchRules: CollectionConfig = {
           recurringItem.itemType === 'expense' &&
           (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
         ) {
-          throw new Error('Fund-style recurring items cannot be linked by match rules.')
+          throw new Error('Match rules cannot link to a spending limit.')
         }
 
         return data

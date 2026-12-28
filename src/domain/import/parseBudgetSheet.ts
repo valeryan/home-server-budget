@@ -41,7 +41,7 @@ function guessCategory(itemType: string, expenseMode: string, name: string): str
   if (itemType === 'income') {
     return /wage|\bpay\b|salary|paycheck/i.test(name) ? 'Regular Pay' : 'Other Income'
   }
-  // A spending pot counts everything in its category, so it needs one to itself
+  // A spending limit counts everything in its category, so it needs one to itself
   if (expenseMode === 'fund') return name
   return CATEGORY_HINTS.find(([pattern]) => pattern.test(name))?.[1] ?? 'Other'
 }

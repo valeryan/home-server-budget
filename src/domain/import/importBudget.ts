@@ -110,7 +110,7 @@ export async function importBudget(
         ...(bill.itemType === 'income'
           ? { incomeCategory: category }
           : { expenseCategory: category, expenseMode: bill.expenseMode }),
-        // Spending pots cover many payees
+        // Spending limits cover many payees
         payee: bill.expenseMode === 'fund' ? null : payees.find(bill.name),
         ...scheduleFields(bill, payday),
       },

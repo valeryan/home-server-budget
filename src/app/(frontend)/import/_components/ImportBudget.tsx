@@ -187,11 +187,15 @@ export function ImportBudget({
       <section className={styles.panel}>
         <h2 className="budget-section-title">{title}</h2>
         {itemType === 'expense' && (
-          <p className={controls.meta}>
-            Choose “One payment” for a bill like rent or a phone plan. Choose “Several purchases”
-            for an amount you spend from over time, like groceries. Every purchase in that line’s
-            category then counts toward its amount.
-          </p>
+          <div className={controls.meta}>
+            <p>
+              <strong>Bill:</strong> One payment when it’s due, like rent or electric.
+            </p>
+            <p>
+              <strong>Spending limit:</strong> The most to spend across several purchases, like
+              groceries or gas. Everything in its category counts toward the limit.
+            </p>
+          </div>
         )}
         <div className={styles.scroll}>
           <table className={styles.table}>
@@ -200,7 +204,7 @@ export function ImportBudget({
                 <th>Add</th>
                 <th>Name</th>
                 <th>Amount</th>
-                {itemType === 'expense' && <th>How it’s paid</th>}
+                {itemType === 'expense' && <th>Type</th>}
                 <th>Category</th>
                 <th>How often</th>
                 <th>A date it happens</th>
@@ -242,7 +246,7 @@ export function ImportBudget({
                     {itemType === 'expense' && (
                       <td>
                         <select
-                          aria-label={`How ${bill.name} is paid`}
+                          aria-label={`Type for ${bill.name}`}
                           value={bill.expenseMode}
                           onChange={(e) =>
                             change(index, {
@@ -250,8 +254,8 @@ export function ImportBudget({
                             })
                           }
                         >
-                          <option value="single">One payment</option>
-                          <option value="fund">Several purchases</option>
+                          <option value="single">Bill</option>
+                          <option value="fund">Spending limit</option>
                         </select>
                       </td>
                     )}

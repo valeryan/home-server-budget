@@ -41,7 +41,7 @@ async function assertRecurringItemCanBeLinked(
     recurringItem.itemType === 'expense' &&
     (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
   ) {
-    throw new Error('Fund-style recurring items cannot be linked to individual transactions.')
+    throw new Error('A spending limit cannot be linked to individual transactions.')
   }
 }
 
@@ -81,8 +81,7 @@ function getExpectedRuleState(
       : null
 
   return {
-    displayTitle:
-      typeof update.displayTitle === 'string' ? (update.displayTitle as string) : null,
+    displayTitle: typeof update.displayTitle === 'string' ? (update.displayTitle as string) : null,
     payeeId: getRelationId(update.payee),
     expenseCategoryId: getRelationId(expenseDetails?.category),
     incomeCategoryId: getRelationId(incomeDetails?.category),
@@ -104,9 +103,10 @@ function isDifferentFromRule(
   if (!expectedRuleState) return false
 
   const currentDisplayTitle =
-    next.displayTitle !== undefined ? next.displayTitle : ((tx.displayTitle as string | null) ?? null)
-  const currentPayeeId =
-    next.payeeId !== undefined ? next.payeeId : getRelationId(tx.payee)
+    next.displayTitle !== undefined
+      ? next.displayTitle
+      : ((tx.displayTitle as string | null) ?? null)
+  const currentPayeeId = next.payeeId !== undefined ? next.payeeId : getRelationId(tx.payee)
   const currentRecurringItemId =
     next.recurringItemId !== undefined
       ? next.recurringItemId
@@ -208,7 +208,11 @@ export async function POST(req: NextRequest) {
       amount: tx.amount as number,
     })
 
-    return NextResponse.json({ transaction: tx, insight: insightDoc, matchedRule: matchedRule ?? null })
+    return NextResponse.json({
+      transaction: tx,
+      insight: insightDoc,
+      matchedRule: matchedRule ?? null,
+    })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to load insight'
     console.error('[transaction-insight]', message)
@@ -291,7 +295,10 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (matchedRule) {
-        Object.assign(resetData, buildRuleUpdate(tx as unknown as Record<string, unknown>, matchedRule))
+        Object.assign(
+          resetData,
+          buildRuleUpdate(tx as unknown as Record<string, unknown>, matchedRule),
+        )
       }
 
       await payload.update({
@@ -356,7 +363,10 @@ export async function PATCH(req: NextRequest) {
 
     if (recurringItemId !== undefined) txUpdate.matchedRecurringItem = recurringItemId || null
 
-    const expectedRuleState = getExpectedRuleState(tx as unknown as Record<string, unknown>, matchedRule)
+    const expectedRuleState = getExpectedRuleState(
+      tx as unknown as Record<string, unknown>,
+      matchedRule,
+    )
     const shouldSetOverride =
       tx.syncSource === 'teller' &&
       !createRule &&
@@ -401,14 +411,19 @@ export async function PATCH(req: NextRequest) {
 
     // Create or update a match-rule from the current form values, then backfill
     if (createRule) {
-      const fullTx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 1 })
+      const fullTx = await payload.findByID({
+        collection: 'transactions',
+        id: transactionId,
+        depth: 1,
+      })
       if (fullTx) {
         const txDescription = fullTx.description as string
         const txType = fullTx.type as string
         const ruleName =
-          (payeeName ?? (payeeId
+          payeeName ??
+          (payeeId
             ? (await payload.findByID({ collection: 'payees', id: payeeId, depth: 0 }))?.name
-            : null)) ??
+            : null) ??
           txDescription
 
         const ruleData: Record<string, unknown> = {
@@ -449,7 +464,10 @@ export async function PATCH(req: NextRequest) {
           collection: 'transactions',
           id: transactionId,
           data: {
-            ...buildRuleUpdate(fullTx as unknown as Record<string, unknown>, savedRule as MatchRule),
+            ...buildRuleUpdate(
+              fullTx as unknown as Record<string, unknown>,
+              savedRule as MatchRule,
+            ),
             ruleOverride: false,
             ruleOverrideAt: null,
           } as never,

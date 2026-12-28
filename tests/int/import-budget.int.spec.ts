@@ -45,7 +45,7 @@ describe('parseBudgetSheet', () => {
     ])
   })
 
-  it('keeps categories apart from expenses, except for spending pots', () => {
+  it('keeps categories apart from expenses, except for spending limits', () => {
     expect(line('House Payment').categoryName).toBe('Housing')
     expect(line('Wages & Tips').categoryName).toBe('Regular Pay')
     expect(line('Other_02').categoryName).toBe('Other')

@@ -423,7 +423,7 @@ export interface RecurringItem {
    */
   incomeCategory?: (string | null) | IncomeCategory;
   /**
-   * Choose "Several purchases" for amounts you spend from over time, like groceries or fuel. Every purchase in the category counts toward the amount.
+   * Bill: one payment when it’s due, like rent or electric. Spending limit: the most to spend across several purchases, like groceries or gas.
    */
   expenseMode?: ('single' | 'fund') | null;
   /**

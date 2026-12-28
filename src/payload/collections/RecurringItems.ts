@@ -48,7 +48,7 @@ export const RecurringItems: CollectionConfig = {
 
         if (next.itemType === 'expense' && next.expenseMode === 'fund') {
           if (!next.expenseCategory) {
-            throw new Error('Fund-style expense recurring items require an expense category.')
+            throw new Error('A spending limit needs an expense category.')
           }
 
           data.payee = null
@@ -112,16 +112,16 @@ export const RecurringItems: CollectionConfig = {
     // Expense-specific fields
     {
       name: 'expenseMode',
-      label: 'How it’s paid',
+      label: 'Expense Type',
       type: 'select',
       defaultValue: 'single',
       options: [
-        { label: 'One payment', value: 'single' },
-        { label: 'Several purchases', value: 'fund' },
+        { label: 'Bill', value: 'single' },
+        { label: 'Spending limit', value: 'fund' },
       ],
       admin: {
         description:
-          'Choose "Several purchases" for amounts you spend from over time, like groceries or fuel. Every purchase in the category counts toward the amount.',
+          'Bill: one payment when it’s due, like rent or electric. Spending limit: the most to spend across several purchases, like groceries or gas.',
         condition: (data) => data.itemType === 'expense',
       },
     },

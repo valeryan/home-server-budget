@@ -44,8 +44,8 @@ Depending on type, a recurring item can reference:
 - from-account and to-account for transfers
 - schedule details
 
-Expense items are either `single` (one bill, paid by one transaction) or `fund` (an amount
-reserved for a category, such as groceries). Projected expenses include actual spending in a
+Expense items are either `single` (shown as "Bill", paid by one transaction) or `fund` (shown as
+"Spending limit", an amount reserved for a category, such as groceries). Projected expenses include actual spending in a
 fund's category plus whatever is left of the fund. Overspending counts in full.
 
 ### Budgets

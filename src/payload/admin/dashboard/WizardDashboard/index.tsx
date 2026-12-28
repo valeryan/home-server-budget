@@ -1069,7 +1069,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                   {editRecurring.itemType === 'expense' && (
                     <div className={styles.formGridSingle}>
                       <div className="field-type select">
-                        <label className="field-label">How it’s paid</label>
+                        <label className="field-label">Expense Type</label>
                         <div className="select-container">
                           <select
                             className="field-input"
@@ -1082,10 +1082,15 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                               })
                             }
                           >
-                            <option value="single">One payment</option>
-                            <option value="fund">Several purchases</option>
+                            <option value="single">Bill</option>
+                            <option value="fund">Spending limit</option>
                           </select>
                         </div>
+                        <p className="field-description">
+                          {editRecurring.expenseMode === 'fund'
+                            ? 'The most to spend across several purchases, like groceries or gas.'
+                            : 'One payment when it’s due, like rent or electric.'}
+                        </p>
                       </div>
                       <div className="field-type select">
                         <label className="field-label">Expense Category</label>
