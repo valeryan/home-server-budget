@@ -8,12 +8,15 @@
                 <nav class="nav" aria-label="Main">
                     <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
                     <NavLink href="spending">Spending <ReviewCount /></NavLink>
+                    <NavLink href="forecast">Forecast</NavLink>
                     <NavLink href="accounts">Accounts</NavLink>
-                    <NavLink href="setup">Setup</NavLink>
+                    <NavLink href="setup" class="wd">Setup</NavLink>
                 </nav>
             </Authorized>
         </AuthorizeView>
         <span class="grow"></span>
+        @* The bar has no room for it on a phone. *@
+        <AuthorizeView><NavLink href="setup" class="ib nw" aria-label="Setup"><Icon Name="settings" /></NavLink></AuthorizeView>
         <button type="button" class="ib" data-theme-toggle aria-label="Switch between light and dark"><Icon Name="sun-moon" /></button>
         <AuthorizeView>
             <Authorized>

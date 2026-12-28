@@ -1,0 +1,93 @@
+@* When everything owed is paid off, and what paying extra changes. *@
+<section class="card go" aria-labelledby="free">
+    <div class="ch row">
+        <div class="grow">
+            <h2 id="free" class="lead">Debt-free by</h2>
+            @if (plan!.DebtFree is { } day)
+            {
+                <p class="num huge">@day.ToString("MMMM yyyy")</p>
+                <p class="@(gain is null ? "mut" : "pos")">@(gain ?? "Slide to see what a little extra does.")</p>
+            }
+            else if (nobodyPays && Extra == 0)
+            {
+                <p class="num huge">Not known yet</p>
+                <p class="mut">Add each payment as a transfer to the loan or card, and the date shows up here. <a href="setup/recurring/new">Add a payment</a></p>
+            }
+            else
+            {
+                <p class="num huge neg">Not at this rate</p>
+                <p class="neg">The payments don't keep up with the interest and what's planned to go on.</p>
+            }
+        </div>
+        @if (Extra > 0) { <div class="leg"><span><i class="key"></i>With extra</span><span><i class="key p"></i>As you pay now</span></div> }
+    </div>
+    @if (!nobodyPays || Extra > 0)
+    {
+        <LineChart Label="@($"Everything owed, month by month. {(plan.DebtFree is { } end ? $"Paid off by {end:MMMM yyyy}." : "It isn't paid off.")}")" Height="230" FromZero="true" Steps="steps"
+                   Main="@([.. plan.Totals.Take(steps + 1)])" Plan="@(Extra > 0 ? [.. now!.Totals.Take(steps + 1)] : [])" Ticks="ticks"
+                   Marks="@([.. plan.Debts.Where(debt => debt.Month <= steps).Select(debt => (debt.Month!.Value, plan.Totals[debt.Month.Value]))])" />
+    }
+    <div class="cr"><label for="extra" class="lb">Extra toward debt each month</label><span class="num big">@Extra.ToString("C0")</span></div>
+    <input id="extra" class="rng" type="range" min="0" max="@Most" step="@Step" value="@Extra.ToString("0", CultureInfo.InvariantCulture)" aria-valuetext="@Extra.ToString("C0")"
+           @oninput="change => ExtraChanged.InvokeAsync(decimal.Parse((string)change.Value!, CultureInfo.InvariantCulture))" />
+    <p class="sm mut">Only to try it out. It doesn't change your budget.@(HasCharges ? " It counts the bills you've planned to put on these accounts." : "")</p>
+    @if (withoutRate.Count > 0)
+    {
+        <p class="sm amb">Interest isn't counted for @foreach (var (debt, i) in withoutRate.Select((debt, i) => (debt, i))) { <text>@(i == 0 ? "" : ", ")</text><a href="setup/accounts/@debt.Id">@debt.Name</a> }, because the rate is missing.</p>
+    }
+</section>
+
+@code {
+    public const int Most = 800, Step = 50;
+
+    [Parameter, EditorRequired] public DebtPlanner Planner { get; set; } = null!;
+    [Parameter] public decimal Extra { get; set; }
+    [Parameter] public EventCallback<decimal> ExtraChanged { get; set; }
+
+    private DebtPlan? now, plan;
+    private DebtPlanner? read;
+    private bool nobodyPays, HasCharges;
+    private List<Account> withoutRate = [];
+    private string? gain;
+    private int steps;
+    private List<(int, string)> ticks = [];
+
+    protected override void OnParametersSet()
+    {
+        if (read != Planner)
+        {
+            (read, now) = (Planner, Planner.Plan());
+            nobodyPays = Planner.Debts.All(debt => Planner.NextPayment(debt) is null);
+            HasCharges = Planner.Debts.Any(Planner.HasCharges);
+            withoutRate = [.. Planner.Debts.Where(debt => debt.InterestRate is null)];
+        }
+        plan = Extra == 0 ? now! : Planner.Plan(Extra);
+
+        gain = null;
+        if (Extra > 0 && plan.DebtFree is not null)
+        {
+            var months = now!.Totals.Count - plan.Totals.Count;
+            var saved = now.Interest - plan.Interest;
+            gain = now.DebtFree is null ? "Without the extra, it never gets there."
+                : months == 0 && saved < 1 ? "That doesn't change much."
+                : $"{(months == 0 ? "The same month" : $"{Show.Months(months)} sooner")}{(saved >= 1 ? $", and {saved:C0} less interest" : "")}";
+        }
+
+        // Something that never ends is only shown for as long as it helps to compare, or for ten years.
+        steps = (now!.DebtFree, plan.DebtFree) switch
+        {
+            (null, null) => 120,
+            (null, _) => Math.Min(now.Totals.Count - 1, plan.Totals.Count * 3 / 2),
+            _ => now.Totals.Count - 1,
+        };
+        var from = Planner.Today;
+        var every = Math.Max(1, (int)Math.Ceiling(steps / 12m / 5));
+        ticks = [(0, "Now")];
+        for (var year = from.Year + 1; ; year++)
+        {
+            var at = (year - from.Year) * 12 - from.Month + 1;
+            if (at > steps) break;
+            if ((year - from.Year) % every == 0 && at * 100 > steps * 18) ticks.Add((at, year.ToString(CultureInfo.InvariantCulture)));
+        }
+    }
+}

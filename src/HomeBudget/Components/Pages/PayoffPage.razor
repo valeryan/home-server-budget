@@ -53,7 +53,7 @@ else if (loaded && account is not null && payoff is not null)
                 @if (payoff.PaidOff is { } day)
                 {
                     <p class="num date">@day.ToString("MMMM yyyy")</p>
-                    <p class="sm pos">If nothing new goes on it.@(sooner is { } then && (then.Year, then.Month) != (day.Year, day.Month) ? $" With {Extra:C0} extra a month, {then:MMMM yyyy}." : "")</p>
+                    <p class="sm pos">@(payoff.HasCharges ? "Counting what's planned to go on it." : "If nothing new goes on it.")@(sooner is { } then && (then.Year, then.Month) != (day.Year, day.Month) ? $" With {Extra:C0} extra a month toward debt, {then:MMMM yyyy}." : "")</p>
                 }
                 else
                 {
@@ -74,6 +74,7 @@ else if (loaded && account is not null && payoff is not null)
                 {
                     <p class="sm amb">This doesn't count interest. <a href="setup/accounts/@account.Id">Add the interest rate</a> for a better date.</p>
                 }
+                <a class="sec wide gap" href="forecast?extra=@Extra.ToString("0", CultureInfo.InvariantCulture)">Try paying extra</a>
             }
         </section>
     </div>

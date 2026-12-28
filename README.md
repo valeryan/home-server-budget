@@ -4,7 +4,8 @@ A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for br
 Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
 It replaces the older Next.js app, which is still on `main`. So far it has logins, the setup pages,
-the Overview, Spending and Accounts pages, bank sync, rules, AI suggestions, a setup guide, the budget calculations and nightly backups.
+the Overview, Spending, Forecast and Accounts pages, bank sync, rules, AI suggestions, a setup guide, the
+budget calculations and nightly backups.
 
 ## Run it on the server
 

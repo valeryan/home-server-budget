@@ -1,0 +1,113 @@
+@page "/forecast"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject HomeClock Clock
+
+<PageTitle>Forecast</PageTitle>
+<div class="head"><h1>Looking ahead</h1></div>
+
+@if (data is not null)
+{
+    @if (cash.Count > 1)
+    {
+        <Choice Label="Account" T="int" Value="account!.Id" ValueChanged="Choose" Options="@([.. cash.Select(one => (one.Id, one.Name))])" />
+    }
+    @if (account is null)
+    {
+        <section class="card">
+            <h2>Left at the end of each budget</h2>
+            <p class="gap">This needs a budget for a checking or savings account. The <a href="setup/guide">setup guide</a> builds one from the bank's history, or you can <a href="accounts">start one under Accounts</a>.</p>
+        </section>
+    }
+    else
+    {
+        <BudgetsAhead Budgets="budgets" Account="account" HasNews="data.ToReview(account) > 0" />
+    }
+
+    <div class="g21">
+        @if (planner!.Debts.Count > 0)
+        {
+            <DebtAhead Planner="planner" Extra="extra" ExtraChanged="value => { extra = value; }" />
+        }
+        <section class="card" aria-labelledby="order">
+            @if (planner.Debts.Count > 0)
+            {
+                var now = planner.Plan();
+                <h2 id="order">Paid off in this order</h2>
+                <p class="sm mut">Anything extra goes to the highest interest first. When one is done, its payment moves to the next.</p>
+                @foreach (var debt in planner.Plan(extra).Debts)
+                {
+                    var before = now.Debts.First(one => one.Account == debt.Account);
+                    <a class="lr" href="accounts/@debt.Account.Id">
+                        <span class="ico"><Icon Name="@Show.Icon(debt.Account.Type)" /></span>
+                        <span class="grow"><b>@debt.Account.Name</b><span class="sm mut">@debt.Owed.ToString("C0")@(debt.Account.InterestRate is { } rate ? $" at {rate:0.###}%" : "")</span></span>
+                        <span class="r"><b>@(debt.PaidOff?.ToString("MMM yyyy") ?? "Not yet")</b>
+                            @if (before.Month > debt.Month) { <span class="sm pos">@Show.Months(before.Month.Value - debt.Month.Value) sooner</span> }
+                            else if (planner.NextPayment(debt.Account) is null) { <span class="sm amb">No payment planned</span> }
+                        </span>
+                    </a>
+                }
+            }
+            else
+            {
+                <h2 id="order">Paying off debt</h2>
+                <p class="mut gap">Nothing is owed right now. When there's a loan, card or line of credit under <a href="accounts">Accounts</a>, this shows when it will be paid off.</p>
+            }
+            <h2 class="later">Bills that come once or twice a year</h2>
+            @foreach (var due in yearly)
+            {
+                <a class="lr slim" href="setup/recurring/@due.Item.Id"><span class="grow">@due.Item.Name</span><span class="sm mut">@Show.Day(due.Date)</span><span class="am">@Show.Money(due.Amount)</span></a>
+            }
+            @if (yearly.Count == 0)
+            {
+                <p class="mut gap">None yet. The bank's history only goes back 90 days, so it can miss these. <a href="setup/recurring/new">Add one</a>, such as property tax or a yearly membership, and it counts in the budgets ahead.</p>
+            }
+        </section>
+    </div>
+}
+
+@code {
+    private const int Ahead = 7;
+
+    [SupplyParameterFromQuery(Name = "extra")] private string? StartExtra { get; set; }
+
+    private SpendingData? data;
+    private List<Account> cash = [];
+    private Account? account;
+    private IReadOnlyList<ComingBudget> budgets = [];
+    private IReadOnlyList<Occurrence> yearly = [];
+    private DebtPlanner? planner;
+    private decimal extra;
+
+    protected override Task OnInitializedAsync()
+    {
+        Changes.Changed += Refresh;
+        extra = int.TryParse(StartExtra, NumberStyles.None, CultureInfo.InvariantCulture, out var asked) ? Math.Min(asked, DebtAhead.Most) / DebtAhead.Step * DebtAhead.Step : 0;
+        return LoadAsync();
+    }
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        var read = await Store.LoadAsync();
+        cash = [.. read.Budgeted.Where(one => !one.IsDebt)];
+        yearly = ComingBudgets.Yearly(read, Clock.Today);
+        planner = new DebtPlanner(read, Clock.Today);
+        data = read;
+        Choose(account?.Id ?? 0);
+    }
+
+    private void Choose(int id)
+    {
+        account = cash.Find(one => one.Id == id) ?? cash.FirstOrDefault();
+        budgets = account is null ? [] : ComingBudgets.Of(data!, account, Clock.Today, Ahead);
+    }
+}

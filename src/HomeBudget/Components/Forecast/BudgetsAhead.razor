@@ -1,0 +1,52 @@
+@* What should be left when each coming budget ends. *@
+<section class="card" aria-labelledby="ahead">
+    <h2 id="ahead">Left at the end of each budget</h2>
+    <p class="@(tightest?.Left < 0 ? "neg" : "mut") under">@words</p>
+    <div class="ba" aria-hidden="true" style="grid-template-rows:@(top > 0 || low == 0 ? $"minmax(0, {Share(Math.Max(top, 1))}fr)" : "0") @(low < 0 ? $"minmax(0, {Share(-low)}fr)" : "0")">
+        @foreach (var one in Budgets)
+        {
+            <div class="up1">@if (one.Left >= 0) { <span class="am sm">@one.Left.ToString("C0")</span><i class="@(one == tightest ? "tight" : "")" style="height:@Height(one.Left, top)"></i> }</div>
+            <div class="dn1">@if (one.Left < 0) { <i style="height:@Height(-one.Left, -low)"></i><span class="am sm neg">-@((-one.Left).ToString("C0"))</span> }</div>
+        }
+    </div>
+    <ul class="xs">
+        @foreach (var one in Budgets)
+        {
+            <li>@Show.Day(one.Budget.Period.End)<span class="vh">, @Show.Money(one.Left) left</span>@if (one.Special is { } special) { <span class="amb">@special.Item.Name</span> }</li>
+        }
+    </ul>
+    <p class="sm mut">For @Account.Name, counting your planned income, bills, transfers and spending limits.@(HasNews ? " Reviewing what's new from the bank may change it." : "")</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ComingBudget> Budgets { get; set; } = [];
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+    [Parameter] public bool HasNews { get; set; }
+
+    private decimal top, low;
+    private ComingBudget? tightest;
+    private string words = "";
+
+    protected override void OnParametersSet()
+    {
+        (top, low) = (Math.Max(0, Budgets.Max(one => one.Left)), Math.Min(0, Budgets.Min(one => one.Left)));
+        tightest = Budgets.MinBy(one => one.Left)!;
+        var isFlat = Budgets.All(one => one.Left == tightest.Left);
+        if (Budgets.All(one => one.Budget.Lines.Count == 0))
+        {
+            (words, tightest) = ("Nothing is planned yet, so nothing changes. Add your paycheck and bills to see where the money goes.", null);
+            return;
+        }
+        // The first time it runs short is the one to do something about, even if a later one is worse.
+        if (Budgets.FirstOrDefault(one => one.Left < 0) is { } shortfall)
+            words = $"You run short by {Show.Money(-shortfall.Left)} on {Show.Day(shortfall.Budget.Period.End)}{(shortfall.Special is { } due ? $", when {due.Item.Name} is due" : "")}.";
+        else if (isFlat) (words, tightest) = ($"Every one leaves {Show.Money(Budgets[0].Left)}.", null);
+        else words = $"The tightest is {Show.Day(tightest.Budget.Period.End)}, with {Show.Money(tightest.Left)} left{(tightest.Special is { } bill ? $" after {bill.Item.Name}" : "")}.";
+    }
+
+    private static string Share(decimal amount) => amount.ToString("0", CultureInfo.InvariantCulture);
+
+    /// <summary>Leaves room for the amount next to the bar, and always shows a sliver.</summary>
+    private static string Height(decimal amount, decimal most) =>
+        $"max(3px, calc((100% - 28px) * {(most > 0 ? amount / most : 0).ToString("0.###", CultureInfo.InvariantCulture)}))";
+}

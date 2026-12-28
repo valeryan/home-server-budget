@@ -17,6 +17,14 @@ public static class Show
     public static string Due(DateOnly due, DateOnly today) =>
         due == today ? "Due today" : due == today.AddDays(1) ? "Due tomorrow" : due < today ? $"Was due {Day(due)}" : $"Due {Day(due)}";
 
+    /// <summary>A number of months, such as "1 year, 4 months".</summary>
+    public static string Months(int months)
+    {
+        static string Count(int number, string one) => number == 1 ? $"1 {one}" : $"{number} {one}s";
+        var (years, rest) = (months / 12, months % 12);
+        return years == 0 ? Count(rest, "month") : rest == 0 ? Count(years, "year") : $"{Count(years, "year")}, {Count(rest, "month")}";
+    }
+
     /// <summary>How long a budget is, inside a sentence.</summary>
     public static string AtATime(BudgetLength length) => length switch
     {

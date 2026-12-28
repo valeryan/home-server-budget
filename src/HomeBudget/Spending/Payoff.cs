@@ -3,47 +3,24 @@ using HomeBudget.Data;
 
 namespace HomeBudget.Spending;
 
-/// <summary>When a debt will be paid off, if nothing new goes on it and the planned payments are made.</summary>
+/// <summary>When one debt will be paid off, going by the plan for all of them.</summary>
 /// <param name="Payments">The transfers that pay it.</param>
 /// <param name="Next">The next payment. Null if none is planned.</param>
 /// <param name="MonthlyInterest">About what a month of interest costs now. Null if the rate isn't known.</param>
 /// <param name="PaidOff">The day of the last payment. Null if the payments never get there.</param>
-public record Payoff(decimal Owed, IReadOnlyList<RecurringItem> Payments, Occurrence? Next, decimal? MonthlyInterest, DateOnly? PaidOff)
+/// <param name="HasCharges">Something is planned to go on it, and counted.</param>
+public record Payoff(decimal Owed, IReadOnlyList<RecurringItem> Payments, Occurrence? Next, decimal? MonthlyInterest, DateOnly? PaidOff, bool HasCharges)
 {
-    private const int MostMonths = 50 * 12;
-
-    /// <param name="extra">More to pay every month.</param>
+    /// <param name="extra">More to pay toward debt every month.</param>
     public static Payoff Of(SpendingData data, Account account, DateOnly today, decimal extra = 0)
     {
-        var owed = -data.BalanceNow(account, today);
-        List<RecurringItem> payments = [.. data.Items.Where(item => item.Kind == ItemKind.Transfer && item.ToAccountId == account.Id && !(item.EndsOn < today))];
-        List<Occurrence> Due(DateOnly start, DateOnly end) =>
-            [.. payments.SelectMany(item => Occurrences.Of(item, data.Book.CalendarFor(item), start, end))
-                .Where(due => due.Amount > 0 && !data.IsSettled(due.Item, due.Scheduled)).OrderBy(due => due.Date)];
-
-        var next = Due(today, today.AddYears(1)).FirstOrDefault();
-        var interest = account.InterestRate is { } rate ? decimal.Round(Math.Max(0, owed) * rate / 1200, 2) : (decimal?)null;
-        return new Payoff(owed, payments, next, interest, next is null ? null : LastPayment());
-
-        DateOnly? LastPayment()
-        {
-            var left = owed;
-            if (left <= 0) return today;
-            for (var month = 0; month < MostMonths; month++)
-            {
-                var (start, end) = (today.AddMonths(month), today.AddMonths(month + 1).AddDays(-1));
-                left += left * (account.InterestRate ?? 0) / 1200;
-                var due = Due(start, end);
-                foreach (var payment in due)
-                {
-                    left -= payment.Amount;
-                    if (left <= 0) return payment.Date;
-                }
-                // Extra goes with that month's payment, and only while there is one to add to.
-                if (due.Count > 0 && (left -= extra) <= 0) return due[^1].Date;
-            }
-            return null;
-        }
+        var planner = new DebtPlanner(data, today);
+        var owed = Math.Max(0, -data.BalanceNow(account, today));
+        var next = planner.NextPayment(account);
+        var interest = account.InterestRate is { } rate ? decimal.Round(owed * rate / 1200, 2) : (decimal?)null;
+        return new Payoff(owed, [.. planner.PaymentsTo(account)], next, interest,
+            owed == 0 ? today : next is null ? null : planner.Plan(extra).Debts.FirstOrDefault(debt => debt.Account == account)?.PaidOff,
+            planner.HasCharges(account));
     }
 
     /// <summary>What was owed on evenly spaced days, up to a year back, ending today. Empty without enough history.</summary>

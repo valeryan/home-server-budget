@@ -22,6 +22,10 @@
             <path d="@Path([Main[^1], .. Ahead], Main.Count - 1)" class="main next"></path>
         }
     </svg>
+    @foreach (var (at, value) in Marks)
+    {
+        <i class="dot" style="left:@X(at)%;top:@Y(value)%"></i>
+    }
     @if (Main.Count > 0)
     {
         @if (HasNow && Ahead.Count > 0)
@@ -63,6 +67,9 @@
 
     /// <summary>What to show when someone points at a step.</summary>
     [Parameter] public RenderFragment<int>? Tip { get; set; }
+
+    /// <summary>Moments on the main line worth a dot.</summary>
+    [Parameter] public IReadOnlyList<(int At, decimal Value)> Marks { get; set; } = [];
 
     [Parameter] public string Class { get; set; } = "";
 
