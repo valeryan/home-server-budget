@@ -169,8 +169,9 @@ Ollama-backed transaction insights are optional.
 Defaults used by the app:
 
 - `OLLAMA_URL=http://ollama:11434`
-- `OLLAMA_MODEL=qwen2.5:0.5b` in code
-- `docker-compose.yml` defaults `OLLAMA_MODEL` to `gemma4:e2b`
+- `OLLAMA_MODEL=gemma4:e4b`, in code and in `docker-compose.yml`
+
+The Ollama container runs on the graphics chip through `/dev/dri`. On a machine without one, remove `devices` from the `ollama` service in `docker-compose.yml`, or the container will not start.
 
 If you want consistent behavior between local code and Docker, set `OLLAMA_MODEL` explicitly in `.env`.
 
