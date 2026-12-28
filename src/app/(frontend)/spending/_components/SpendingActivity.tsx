@@ -19,6 +19,7 @@ interface SpendingActivityProps {
   rows: ActivityRow[]
   openingBalance?: number | null
   budgetId?: string | null
+  isLinkedAccount?: boolean
 }
 
 function toDateLabel(isoStr: string): string {
@@ -33,7 +34,12 @@ function toDateLabel(isoStr: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 }
 
-export function SpendingActivity({ rows, openingBalance, budgetId }: SpendingActivityProps) {
+export function SpendingActivity({
+  rows,
+  openingBalance,
+  budgetId,
+  isLinkedAccount = false,
+}: SpendingActivityProps) {
   const router = useRouter()
   const [activeItem, setActiveItem] = useState<FrontendPlannedItem | null>(null)
   const [activeTransaction, setActiveTransaction] = useState<FrontendTransactionRow | null>(null)
@@ -116,7 +122,27 @@ export function SpendingActivity({ rows, openingBalance, budgetId }: SpendingAct
                     onKeyDown={(e) => e.key === 'Enter' && setActiveTransaction(t)}
                   >
                     <div>
-                      <span className="sp-row-desc">{t.displayTitle || t.description}</span>
+                      <span className="sp-row-desc">
+                        {t.displayTitle || t.description}
+                        {t.isRecurringLinked && (
+                          <span
+                            className="sp-recurring-icon"
+                            aria-label="Linked recurring item"
+                            title="Linked recurring item"
+                          >
+                            ↻
+                          </span>
+                        )}
+                        {t.ruleOverride && (
+                          <span
+                            className="sp-rule-override-badge"
+                            aria-label="Rule override"
+                            title="Manual override: this transaction no longer follows its matching rule"
+                          >
+                            !
+                          </span>
+                        )}
+                      </span>
                       {t.displayTitle && t.displayTitle !== t.description && (
                         <span className="sp-row-sub">{t.description}</span>
                       )}
@@ -154,7 +180,7 @@ export function SpendingActivity({ rows, openingBalance, budgetId }: SpendingAct
                       {p.direction === 'out' ? '-' : '+'}
                       {formatCurrency(p.amount)}
                     </strong>
-                    {budgetId && (
+                    {budgetId && !isLinkedAccount && (
                       <button
                         className="sp-record-btn"
                         type="button"
@@ -188,7 +214,7 @@ export function SpendingActivity({ rows, openingBalance, budgetId }: SpendingAct
         )}
       </div>
 
-      {activeItem && budgetId && (
+      {activeItem && budgetId && !isLinkedAccount && (
         <Modal
           title={`Record ${activeItem.name}`}
           onClose={() => !submitting && setActiveItem(null)}

@@ -120,6 +120,7 @@ export default async function SpendingPage(props: {
           rows={feed}
           openingBalance={proj?.startingBalance ?? null}
           budgetId={data.selectedBudget?.id}
+          isLinkedAccount={data.selectedAccount?.accountSource === 'teller'}
         />
 
         <div className="sp-sidebar">

@@ -28,6 +28,10 @@ export interface MatchRule {
   isActive?: boolean | null
 }
 
+export function isRuleOverridden(tx: Record<string, unknown>): boolean {
+  return Boolean(tx.ruleOverride)
+}
+
 function resolveId(rel: unknown): string | null {
   if (!rel) return null
   if (typeof rel === 'string') return rel
@@ -99,7 +103,7 @@ export async function findMatchingRule(
  * Build the Payload update payload for applying a rule to a transaction.
  * Returns an empty object if the rule has nothing to apply.
  */
-function buildRuleUpdate(
+export function buildRuleUpdate(
   tx: Record<string, unknown>,
   rule: MatchRule,
 ): Record<string, unknown> {
@@ -151,6 +155,8 @@ export async function applyRuleToAllMatching(
 
   let applied = 0
   for (const tx of txResult.docs) {
+    if (isRuleOverridden(tx as unknown as Record<string, unknown>)) continue
+
     if (!matchesRule(tx as unknown as { description: string; type: string; amount: number }, rule))
       continue
 
@@ -204,6 +210,8 @@ export async function applyMatchRules(
 
   let applied = 0
   for (const tx of txResult.docs) {
+    if (isRuleOverridden(tx as unknown as Record<string, unknown>)) continue
+
     for (const rule of rules) {
       if (
         !matchesRule(tx as unknown as { description: string; type: string; amount: number }, rule)

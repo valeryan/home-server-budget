@@ -134,6 +134,13 @@ export async function actualizeBudgetItem(payload: Payload, input: ActualizeBudg
     depth: 1,
   })
 
+  if (
+    recurringItem.itemType === 'expense' &&
+    (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
+  ) {
+    throw new Error('Fund-style recurring items cannot be manually recorded as a transaction.')
+  }
+
   const sourceAccountId =
     recurringItem.itemType === 'transfer'
       ? typeof recurringItem.fromAccount === 'string'

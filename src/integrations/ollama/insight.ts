@@ -12,9 +12,9 @@
  * reused on subsequent syncs instead of calling Ollama again.
  */
 
-import type { Payload } from 'payload'
 import type { RawTellerTransaction } from '@/domain/matching/engine'
 import { getFirstOccurrenceDate, normalizeDate } from '@/domain/schedules/utils'
+import type { Payload } from 'payload'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -162,6 +162,13 @@ export async function findRecurringCandidates(
   const candidates: RecurringCandidate[] = []
 
   for (const item of result.docs) {
+    if (
+      transactionType === 'expense' &&
+      (item as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
+    ) {
+      continue
+    }
+
     const itemData = item as unknown as Record<string, unknown>
     const scheduleType = item.scheduleType as string | null
 
@@ -208,7 +215,7 @@ export async function askOllamaForInsight(
   existingPayeeNames: string[] = [],
 ): Promise<OllamaInsightResult> {
   const ollamaUrl = process.env.OLLAMA_URL || 'http://ollama:11434'
-  const model = process.env.OLLAMA_MODEL || 'qwen2.5:0.5b'
+  const model = process.env.OLLAMA_MODEL || 'gemma4:e4b'
 
   const candidateList =
     recurringCandidates.length > 0
@@ -240,8 +247,29 @@ Known ${transactionType} categories: ${categoryLine}
 Possible recurring items (pre-filtered by amount, name, and timing — only shown if already likely):
 ${candidateList}
 
+Payee extraction rules:
+- Find the most likely merchant or payee substring inside the bank description.
+- Ignore generic bank wrapper text when it is not the merchant, such as: "Point Of Sale Withdrawal", "Electronic Withdrawal", "Debit - Purchase", "Deposit", "Withdrawal", "Card #1234", store numbers, reference numbers, and trailing city/state/location text.
+- Prefer the shortest natural merchant/payee name a human would expect to see in the UI.
+- Normalize obvious ALL CAPS or noisy merchant text into natural display casing.
+- Only use a payee that appears in the description or is a very clear abbreviation of text in the description.
+- If a known payee from the list clearly matches, return that exact known payee name.
+- Do not return generic labels like "other", "purchase", "withdrawal", "deposit", or "point of sale" as the payee.
+- The description may contain non-English or mixed-language text. Still extract the most likely merchant/payee name from the visible text.
+
+Payee examples:
+- "Point Of Sale Withdrawal ARBYS / 5714 SPRINGFIELD USUS Card #1234" -> "Arby's"
+- "Point Of Sale Withdrawal PUBLIX / #1785 SPRINGFIELD USUS Card #1234" -> "Publix"
+- "Point Of Sale Withdrawal SHELL / SERVICE STATION SPRINGFIELD USUS Card #1234" -> "Shell"
+- "Point Of Sale Withdrawal WENDYS / #511 100 MAIN ST SPRINGFIELD USUS Card #1234" -> "Wendy's"
+- "Electronic Withdrawal GOOGLE / 000000000 DEBIT - PURCHASE" -> "Google"
+- "Electronic Withdrawal PwP / Privacy.com - Privacycom" -> "Privacy.com"
+- "Point Of Sale Withdrawal AMAZON / MKTPL*A000X0000 Amzn.com/billWAUS" -> "Amazon"
+- "Withdrawal Internet Transfer TO / : XXXX0000" -> null
+- "Withdrawal Credit Card Payment" -> "Credit Card Payment"
+
 Return JSON with exactly these keys:
-- "payee": Identify the merchant or payee from the transaction description text. ONLY use names that appear in or are clearly abbreviated in the description (e.g. "AFFIRM.COM" -> "Affirm", "WHOLEFDS" -> "Whole Foods", "NETFLIX.COM" -> "Netflix"). If a known payee from the list matches, use the exact name. Do NOT invent names not connected to the description text.
+- "payee": Identify the merchant or payee from the transaction description text. Return the most likely merchant/payee portion, using natural display casing. ONLY use names that appear in or are clearly abbreviated in the description (e.g. "AFFIRM.COM" -> "Affirm", "WHOLEFDS" -> "Whole Foods", "NETFLIX.COM" -> "Netflix"). If a known payee from the list matches, use the exact name. Do NOT invent names not connected to the description text.
 - "category": the best matching category name from the list above based on the transaction description, or null
 - "recurringItem": the name of the best matching recurring item from the candidate list above, or null. Only pick one if it genuinely matches this transaction — do not pick based on amount alone.
 - "confidence": "high", "medium", or "low"`

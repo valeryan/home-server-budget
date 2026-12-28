@@ -317,5 +317,25 @@ export const Transactions: CollectionConfig = {
         readOnly: true,
       },
     },
+    {
+      name: 'ruleOverride',
+      type: 'checkbox',
+      defaultValue: false,
+      admin: {
+        description: 'When enabled, match rules will not be reapplied to this synced transaction.',
+        position: 'sidebar',
+        readOnly: true,
+        condition: (data) => data?.syncSource === 'teller',
+      },
+    },
+    {
+      name: 'ruleOverrideAt',
+      type: 'date',
+      admin: {
+        position: 'sidebar',
+        readOnly: true,
+        condition: (data) => data?.syncSource === 'teller' && data?.ruleOverride,
+      },
+    },
   ],
 }

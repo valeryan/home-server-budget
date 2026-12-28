@@ -332,6 +332,7 @@ export default async function HomePage(props: {
           <UpcomingItemsCard
             budgetId={data.selectedBudget?.id}
             items={data.upcomingItems.slice(0, 8)}
+            isLinkedAccount={data.selectedAccount?.accountSource === 'teller'}
           />
         </article>
       </section>

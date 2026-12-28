@@ -32,12 +32,15 @@ export interface BudgetItem extends BaseItem {
   categoryName: string | null
   payeeId: string | null
   payeeName: string | null
+  recurringItemId?: string | null
+  recurringMode?: 'single' | 'fund' | null
 }
 
 export interface TransferItem extends BaseItem {
   direction: 'in' | 'out'
   otherAccountId: string | null
   otherAccountName: string | null
+  recurringItemId?: string | null
 }
 
 export type TransactionItem = BudgetItem | TransferItem

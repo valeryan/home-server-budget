@@ -44,6 +44,7 @@ interface TransactionDoc {
   expenseDetails?: { payee?: Payee | null; category?: Category | null }
   incomeDetails?: { payee?: Payee | null; category?: Category | null }
   matchedRecurringItem?: RecurringItem | null
+  ruleOverride?: boolean | null
 }
 
 interface TransactionInsightDrawerProps {
@@ -121,8 +122,12 @@ export function TransactionInsightDrawer({
         setCategories(catData.docs || [])
 
         // Load recurring items
+        const recurringFilter =
+          transaction.type === 'expense'
+            ? '&where[or][0][expenseMode][equals]=single&where[or][1][expenseMode][exists]=false'
+            : ''
         const riRes = await fetch(
-          `/api/recurring-items?limit=200&sort=name&where[itemType][equals]=${transaction.type}`,
+          `/api/recurring-items?limit=200&sort=name&where[itemType][equals]=${transaction.type}${recurringFilter}`,
         )
         const riData = await riRes.json()
         setRecurringItems(riData.docs || [])
@@ -192,6 +197,34 @@ export function TransactionInsightDrawer({
     }
   }
 
+  const resetToRule = async () => {
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await fetch('/api/frontend/transaction-insight', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transactionId: transaction.id,
+          resetToRule: true,
+        }),
+      })
+
+      if (!res.ok) {
+        const data = await res.json()
+        throw new Error(data.error || 'Reset failed')
+      }
+
+      onSaved()
+      router.refresh()
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reset failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const save = async (createRule: boolean) => {
     setSaving(true)
     setError(null)
@@ -249,6 +282,7 @@ export function TransactionInsightDrawer({
     ) ?? []
 
   const isTransfer = transaction.type === 'transfer'
+  const isRuleOverride = Boolean(transaction.ruleOverride)
 
   return (
     <Modal title={transaction.displayTitle || transaction.description} onClose={onClose} size="lg">
@@ -265,6 +299,15 @@ export function TransactionInsightDrawer({
             {matchedRule && (
               <span className={drawerStyles.ruleBadge} title={`Pattern: ${matchedRule.descriptionPattern}`}>
                 ⚡ {matchedRule.name}
+              </span>
+            )}
+            {isRuleOverride && (
+              <span
+                className={drawerStyles.overrideBadge}
+                aria-label="Rule override"
+                title="Manual override: this transaction no longer follows its matching rule"
+              >
+                !
               </span>
             )}
             <span className={drawerStyles.date}>{formatDate(transaction.date)}</span>
@@ -485,6 +528,17 @@ export function TransactionInsightDrawer({
                       )}
                     </>
                   )}
+                </button>
+              )}
+
+              {matchedRule && isRuleOverride && (
+                <button
+                  type="button"
+                  className={drawerStyles.resetBtn}
+                  onClick={resetToRule}
+                  disabled={saving || analyzing}
+                >
+                  {saving ? 'Working…' : 'Reset to Rule'}
                 </button>
               )}
 

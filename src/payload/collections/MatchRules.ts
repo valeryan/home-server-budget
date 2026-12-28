@@ -21,6 +21,36 @@ export const MatchRules: CollectionConfig = {
   access: {
     read: () => true,
   },
+  hooks: {
+    beforeChange: [
+      async ({ data, originalDoc, req }) => {
+        const next = {
+          ...(originalDoc && typeof originalDoc === 'object' ? originalDoc : {}),
+          ...(data && typeof data === 'object' ? data : {}),
+        } as { recurringItem?: string | { id?: string } | null }
+
+        const recurringItemId =
+          typeof next.recurringItem === 'string' ? next.recurringItem : next.recurringItem?.id
+
+        if (!recurringItemId) return data
+
+        const recurringItem = await req.payload.findByID({
+          collection: 'recurring-items',
+          id: recurringItemId,
+          depth: 0,
+        })
+
+        if (
+          recurringItem.itemType === 'expense' &&
+          (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
+        ) {
+          throw new Error('Fund-style recurring items cannot be linked by match rules.')
+        }
+
+        return data
+      },
+    ],
+  },
   fields: [
     {
       name: 'name',

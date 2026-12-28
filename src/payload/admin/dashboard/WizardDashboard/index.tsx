@@ -49,6 +49,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
   const [editRecurring, setEditRecurring] = useState<{
     id?: string
     itemType: 'income' | 'expense' | 'transfer'
+    expenseMode?: 'single' | 'fund'
     name: string
     amount: string
     scheduleType: string
@@ -121,6 +122,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
         name: data.name || '',
         amount: String(data.amount ?? ''),
         scheduleType: data.scheduleType || 'monthly',
+        expenseMode: data.expenseMode || 'single',
         dayOfWeek: data.dayOfWeek,
         anchorDate: data.anchorDate ? data.anchorDate.split('T')[0] : undefined,
         dayOfMonth: data.dayOfMonth,
@@ -135,6 +137,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
     } else {
       setEditRecurring({
         itemType: 'expense',
+        expenseMode: 'single',
         name: '',
         amount: '',
         scheduleType: 'monthly',
@@ -758,15 +761,20 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                     }
                   }
                   if (editRecurring.itemType === 'expense') {
-                    if (!editRecurring.expenseCategory || !editRecurring.payee || !editRecurring.account) {
-                      throw new Error('Expense items require Expense Category, Payee, and Account.')
+                    if (!editRecurring.expenseCategory || !editRecurring.account) {
+                      throw new Error('Expense items require Expense Category and Account.')
                     }
                     if (
                       !expenseCategories.some((cat) => String(cat.id) === String(editRecurring.expenseCategory)) ||
-                      !payees.some((p) => String(p.id) === String(editRecurring.payee)) ||
                       !accounts.some((a) => String(a.id) === String(editRecurring.account))
                     ) {
-                      throw new Error('Please select valid Expense Category, Payee, and Account.')
+                      throw new Error('Please select valid Expense Category and Account.')
+                    }
+                    if (
+                      editRecurring.expenseMode !== 'fund' &&
+                      !payees.some((p) => String(p.id) === String(editRecurring.payee))
+                    ) {
+                      throw new Error('Please select a valid Payee for single-transaction expenses.')
                     }
                   }
                   if (editRecurring.itemType === 'transfer') {
@@ -794,7 +802,14 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                     month: editRecurring.month,
                     incomeCategory: normalizeId(editRecurring.incomeCategory),
                     expenseCategory: normalizeId(editRecurring.expenseCategory),
-                    payee: normalizeId(editRecurring.payee),
+                    expenseMode:
+                      editRecurring.itemType === 'expense'
+                        ? (editRecurring.expenseMode ?? 'single')
+                        : undefined,
+                    payee:
+                      editRecurring.itemType === 'expense' && editRecurring.expenseMode === 'fund'
+                        ? null
+                        : normalizeId(editRecurring.payee),
                     account: normalizeId(editRecurring.account),
                     fromAccount: normalizeId(editRecurring.fromAccount),
                     toAccount: normalizeId(editRecurring.toAccount),
@@ -866,6 +881,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                             setEditRecurring({
                               ...editRecurring,
                               itemType: e.target.value as 'income' | 'expense' | 'transfer',
+                              expenseMode: e.target.value === 'expense' ? 'single' : undefined,
                               incomeCategory: '',
                               expenseCategory: '',
                               payee: '',
@@ -939,6 +955,25 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                   {editRecurring.itemType === 'expense' && (
                     <div className={styles.formGridSingle}>
                       <div className="field-type select">
+                        <label className="field-label">Expense Mode</label>
+                        <div className="select-container">
+                          <select
+                            className="field-input"
+                            value={editRecurring.expenseMode || 'single'}
+                            onChange={(e) =>
+                              setEditRecurring({
+                                ...editRecurring,
+                                expenseMode: e.target.value as 'single' | 'fund',
+                                payee: e.target.value === 'fund' ? '' : editRecurring.payee,
+                              })
+                            }
+                          >
+                            <option value="single">Single transaction</option>
+                            <option value="fund">Fund / category bucket</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="field-type select">
                         <label className="field-label">Expense Category</label>
                         <div className="select-container">
                           <select
@@ -954,22 +989,26 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                           </select>
                         </div>
                       </div>
-                      <div className="field-type select">
-                        <label className="field-label">Payee</label>
-                        <div className="select-container">
-                          <select
-                            className="field-input"
-                            value={editRecurring.payee || ''}
-                            onChange={(e) => setEditRecurring({ ...editRecurring, payee: e.target.value })}
-                            required
-                          >
-                            <option value="">Select...</option>
-                            {payees.map((payee) => (
-                              <option key={payee.id} value={String(payee.id)}>{payee.name}</option>
-                            ))}
-                          </select>
+                      {editRecurring.expenseMode !== 'fund' && (
+                        <div className="field-type select">
+                          <label className="field-label">Payee</label>
+                          <div className="select-container">
+                            <select
+                              className="field-input"
+                              value={editRecurring.payee || ''}
+                              onChange={(e) =>
+                                setEditRecurring({ ...editRecurring, payee: e.target.value })
+                              }
+                              required
+                            >
+                              <option value="">Select...</option>
+                              {payees.map((payee) => (
+                                <option key={payee.id} value={String(payee.id)}>{payee.name}</option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
-                      </div>
+                      )}
                       <div className="field-type select">
                         <label className="field-label">Account</label>
                         <div className="select-container">

@@ -16,6 +16,10 @@ function getRelationName(value: NamedRelation): string | null {
   return value.name || null
 }
 
+function getRecurringExpenseMode(value: unknown): 'single' | 'fund' {
+  return value === 'fund' ? 'fund' : 'single'
+}
+
 interface ProjectionArgs {
   startDate: string
   endDate: string
@@ -116,6 +120,11 @@ export async function calculateBudgetProjection(
 
   transactions.docs.forEach((transaction) => {
     const transactionAccountId = getRelationId(transaction.account)
+    const matchedRecurringItemId = getRelationId(transaction.matchedRecurringItem)
+
+    if (matchedRecurringItemId) {
+      actualizedRecurringItemIds.add(matchedRecurringItemId)
+    }
 
     if (transaction.type === 'income') {
       income += transaction.amount
@@ -130,6 +139,8 @@ export async function calculateBudgetProjection(
         payeeName: getRelationName(transaction.incomeDetails?.payee),
         dueDate: transaction.date,
         isActual: true,
+        recurringItemId: matchedRecurringItemId,
+        recurringMode: null,
       })
     } else if (transaction.type === 'expense') {
       expenses += transaction.amount
@@ -144,6 +155,8 @@ export async function calculateBudgetProjection(
         payeeName: getRelationName(transaction.expenseDetails?.payee),
         dueDate: transaction.date,
         isActual: true,
+        recurringItemId: matchedRecurringItemId,
+        recurringMode: null,
       })
     } else if (transaction.type === 'transfer') {
       const toAccountId = getRelationId(transaction.transferDetails?.toAccount)
@@ -160,6 +173,7 @@ export async function calculateBudgetProjection(
           otherAccountName: getRelationName(transaction.transferDetails?.toAccount),
           dueDate: transaction.date,
           isActual: true,
+          recurringItemId: matchedRecurringItemId,
         })
       }
 
@@ -175,6 +189,7 @@ export async function calculateBudgetProjection(
           otherAccountName: getRelationName(transaction.account),
           dueDate: transaction.date,
           isActual: true,
+          recurringItemId: matchedRecurringItemId,
         })
       }
     }
@@ -211,6 +226,8 @@ export async function calculateBudgetProjection(
         payeeName: getRelationName(item.payee),
         dueDate,
         isActual: false,
+        recurringItemId: item.id,
+        recurringMode: 'single',
       }
 
       plannedIncomeItems.push(plannedItem)
@@ -224,6 +241,9 @@ export async function calculateBudgetProjection(
     }
 
     if (item.itemType === 'expense') {
+      const recurringMode = getRecurringExpenseMode(
+        (item as unknown as { expenseMode?: unknown }).expenseMode,
+      )
       const plannedItem: BudgetItem = {
         id: item.id,
         name: item.name,
@@ -234,9 +254,17 @@ export async function calculateBudgetProjection(
         payeeName: getRelationName(item.payee),
         dueDate,
         isActual: false,
+        recurringItemId: item.id,
+        recurringMode,
       }
 
       plannedExpenseItems.push(plannedItem)
+
+      if (recurringMode === 'fund') {
+        expenses += item.amount
+        expenseCount++
+        return
+      }
 
       if (actualizedRecurringItemIds.has(item.id)) return
 
@@ -259,6 +287,7 @@ export async function calculateBudgetProjection(
         otherAccountName: getRelationName(item.toAccount),
         dueDate,
         isActual: false,
+        recurringItemId: item.id,
       }
 
       plannedTransferItems.push(plannedTransfer)
@@ -280,6 +309,7 @@ export async function calculateBudgetProjection(
         otherAccountName: getRelationName(item.fromAccount),
         dueDate,
         isActual: false,
+        recurringItemId: item.id,
       }
 
       plannedTransferItems.push(plannedTransfer)

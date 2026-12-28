@@ -172,3 +172,4 @@ If you want consistent behavior between local code and Docker, set `OLLAMA_MODEL
 
 - [Getting Started](./docs/GETTING_STARTED.md)
 - [Budget Model](./docs/BUDGET_MODEL.md)
+- [Future Work](./docs/FUTURE_WORK.md)

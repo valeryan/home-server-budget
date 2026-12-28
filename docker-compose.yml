@@ -26,7 +26,7 @@ services:
       - HOSTNAME=0.0.0.0
       # Ollama LLM sidecar
       - OLLAMA_URL=http://ollama:11434
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4:e2b}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4:e4b}
     networks:
       - proxy-net
 
@@ -57,7 +57,7 @@ services:
     networks:
       - proxy-net
     # Pull the configured model on startup if it is not already cached.
-    entrypoint: ["/bin/sh", "/usr/local/bin/ollama-entrypoint.sh"]
+    entrypoint: ['/bin/sh', '/usr/local/bin/ollama-entrypoint.sh']
 
 volumes:
   data:

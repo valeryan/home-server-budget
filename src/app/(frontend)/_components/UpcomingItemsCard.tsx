@@ -10,9 +10,14 @@ import styles from './styles.module.scss'
 interface UpcomingItemsCardProps {
   budgetId?: string | null
   items: FrontendPlannedItem[]
+  isLinkedAccount?: boolean
 }
 
-export function UpcomingItemsCard({ budgetId, items }: UpcomingItemsCardProps) {
+export function UpcomingItemsCard({
+  budgetId,
+  items,
+  isLinkedAccount = false,
+}: UpcomingItemsCardProps) {
   const router = useRouter()
   const [activeItem, setActiveItem] = useState<FrontendPlannedItem | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -39,19 +44,21 @@ export function UpcomingItemsCard({ budgetId, items }: UpcomingItemsCardProps) {
             {formatCurrency(item.amount)}
           </strong>
         </div>
-        <div className={styles.actions}>
-          <button
-            className={styles.buttonSecondary}
-            disabled={!budgetId}
-            type="button"
-            onClick={() => {
-              setError(null)
-              setActiveItem(item)
-            }}
-          >
-            Record Now
-          </button>
-        </div>
+        {!isLinkedAccount && (
+          <div className={styles.actions}>
+            <button
+              className={styles.buttonSecondary}
+              disabled={!budgetId}
+              type="button"
+              onClick={() => {
+                setError(null)
+                setActiveItem(item)
+              }}
+            >
+              Record Now
+            </button>
+          </div>
+        )}
       </article>
     )
   }
@@ -79,7 +86,7 @@ export function UpcomingItemsCard({ budgetId, items }: UpcomingItemsCardProps) {
         )}
       </div>
 
-      {activeItem && budgetId ? (
+      {activeItem && budgetId && !isLinkedAccount ? (
         <Modal
           title={`Record ${activeItem.name}`}
           onClose={() => !submitting && setActiveItem(null)}
