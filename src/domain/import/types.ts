@@ -15,6 +15,8 @@ export interface ImportBill {
 export interface ParsedBill extends ImportBill {
   /** Whether the row is worth importing by default */
   include: boolean
+  /** How often it happens when no due date is used */
+  defaultFrequency: ScheduleType
   /** When the due column says this is due, if it says so */
   due: Pick<ImportBill, 'frequency' | 'date'> | null
 }
@@ -38,8 +40,8 @@ export interface ParsedWorkbook {
 export interface ImportRequest {
   /** An existing account, or one to create */
   account: { id: string } | { name: string; balance: number }
-  /** How often pay comes and any payday. Null when the account already has budget periods. */
-  pay: { frequency: DatedScheduleType; date: string } | null
+  /** How often a new budget starts, and a day one does. Null when the account has a schedule. */
+  budgets: { frequency: DatedScheduleType; date: string } | null
   bills: ImportBill[]
   /** Expense categories to add besides the ones the bills use */
   categories: string[]

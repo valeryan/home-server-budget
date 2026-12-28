@@ -1,14 +1,5 @@
 import type { ImportBill, ImportRequest } from '@/domain/import/types'
-import { getSchedule, scheduleRequiresDetails, type DatedScheduleType } from '@/domain/schedules'
-
-/** The schedules someone can be paid on */
-export const PAY_FREQUENCIES: DatedScheduleType[] = [
-  'weekly',
-  'biweekly',
-  'bimonthly_1_15',
-  'bimonthly_15_last',
-  'monthly',
-]
+import { getSchedule, getScheduleOptions, scheduleRequiresDetails } from '@/domain/schedules'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -42,8 +33,14 @@ export function validateBill(bill: ImportBill): string | null {
   return null
 }
 
-export function validatePay(pay: NonNullable<ImportRequest['pay']>): string | null {
-  if (!PAY_FREQUENCIES.includes(pay.frequency)) return 'Choose how often pay comes.'
-  if (scheduleRequiresDetails(pay.frequency) && !isCalendarDay(pay.date)) return 'Enter a payday.'
+export function validateBudgetSchedule(
+  budgets: NonNullable<ImportRequest['budgets']>,
+): string | null {
+  if (!getScheduleOptions().some(({ value }) => value === budgets.frequency)) {
+    return 'Choose how often to start a new budget.'
+  }
+  if (scheduleRequiresDetails(budgets.frequency) && !isCalendarDay(budgets.date)) {
+    return 'Enter a day a budget starts.'
+  }
   return null
 }

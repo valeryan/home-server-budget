@@ -25,6 +25,8 @@ const PLACEHOLDER = /^other_?\s*\d+$/i
 /** Lines that are usually several purchases rather than one bill */
 const FUND = /grocer|fuel|\bgas\b|din+ing|allowance|entertainment|maintenance|education/i
 
+const REGULAR_PAY = /wage|\bpay\b|salary|paycheck/i
+
 /** First match wins. Names on the right are the app's starter categories. */
 const CATEGORY_HINTS: [RegExp, string][] = [
   [/insurance/i, 'Insurance'],
@@ -39,7 +41,7 @@ const CATEGORY_HINTS: [RegExp, string][] = [
 
 function guessCategory(itemType: string, expenseMode: string, name: string): string {
   if (itemType === 'income') {
-    return /wage|\bpay\b|salary|paycheck/i.test(name) ? 'Regular Pay' : 'Other Income'
+    return REGULAR_PAY.test(name) ? 'Regular Pay' : 'Other Income'
   }
   // A spending limit counts everything in its category, so it needs one to itself
   if (expenseMode === 'fund') return name
@@ -109,6 +111,9 @@ export function parseBudgetSheet(
     if (seen.has(key)) return []
     seen.add(key)
 
+    // Pay comes on its own days, however long the budgets are
+    const defaultFrequency =
+      itemType === 'income' && REGULAR_PAY.test(name) ? 'biweekly' : 'every_budget'
     const expenseMode = itemType === 'expense' && FUND.test(name) ? 'fund' : 'single'
     return [
       {
@@ -117,7 +122,8 @@ export function parseBudgetSheet(
         amount,
         expenseMode,
         categoryName: guessCategory(itemType, expenseMode, name),
-        frequency: 'paycheck',
+        frequency: defaultFrequency,
+        defaultFrequency,
         date: '',
         include: amount > 0,
         due: differenceColumn === -1 ? null : readDue(row[differenceColumn + 1], today),

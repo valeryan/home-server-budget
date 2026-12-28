@@ -13,7 +13,7 @@ export default async function ImportPage() {
   if (!user) redirect('/admin/login')
 
   const all = { depth: 0, pagination: false } as const
-  const [accounts, incomeCategories, expenseCategories, recurringItems, payees, payPeriods] =
+  const [accounts, incomeCategories, expenseCategories, recurringItems, payees, budgetSchedules] =
     await Promise.all([
       payload.find({ collection: 'accounts', sort: 'name', ...all }),
       payload.find({ collection: 'income-categories', sort: 'name', ...all }),
@@ -40,7 +40,7 @@ export default async function ImportPage() {
         accounts={accounts.docs.map(({ id, name }) => ({
           id,
           name,
-          hasPayPeriods: payPeriods.docs.some((period) => period.account === id),
+          hasBudgetSchedule: budgetSchedules.docs.some((schedule) => schedule.account === id),
         }))}
         defaultAccountId={(accounts.docs.find((a) => a.isDefault) ?? accounts.docs[0])?.id ?? ''}
         incomeCategories={incomeCategories.docs.map((c) => c.name)}

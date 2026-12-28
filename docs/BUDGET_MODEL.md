@@ -42,7 +42,7 @@ Depending on type, a recurring item can reference:
 - payee
 - account
 - from-account and to-account for transfers
-- schedule details, or the `paycheck` schedule, which has none and occurs once in every budget
+- schedule details, or the `every_budget` schedule, which has none and occurs once in every budget
   period
 
 Expense items are either `single` (shown as "Bill", paid by one transaction) or `fund` (shown as

@@ -1,10 +1,10 @@
 /**
- * Saves a reviewed spreadsheet import: the account, its pay periods, the recurring
+ * Saves a reviewed spreadsheet import: the account, its budget schedule, the recurring
  * items, their categories and the payees. Anything that already exists is reused or skipped, so
  * running an import again, or after a failure part way, is safe.
  */
 
-import { billKey, validateBill, validatePay } from '@/domain/import/billRules'
+import { billKey, validateBill, validateBudgetSchedule } from '@/domain/import/billRules'
 import type { ImportRequest, ImportResult } from '@/domain/import/types'
 import type { ScheduleType } from '@/domain/schedules'
 import type { RecurringItem } from '@/payload-types'
@@ -32,7 +32,7 @@ function scheduleFields<T extends ScheduleType>(scheduleType: T, day: string) {
       return { scheduleType, anchorDate: anchorDate() }
     case 'annually':
       return { scheduleType, month, dayOfMonth }
-    case 'paycheck':
+    case 'every_budget':
     case 'bimonthly_1_15':
     case 'bimonthly_15_last':
       return { scheduleType }
@@ -42,7 +42,13 @@ function scheduleFields<T extends ScheduleType>(scheduleType: T, day: string) {
 const isNameList = (names: unknown) =>
   Array.isArray(names) && names.every((name) => typeof name === 'string' && name.trim())
 
-function findProblem({ account, pay, bills, categories, payees }: ImportRequest): string | null {
+function findProblem({
+  account,
+  budgets,
+  bills,
+  categories,
+  payees,
+}: ImportRequest): string | null {
   if (!Array.isArray(bills) || bills.length === 0) return 'Choose at least one line to add.'
   if (!isNameList(categories)) return 'Every category needs a name.'
   if (!isNameList(payees)) return 'Every payee needs a name.'
@@ -53,8 +59,8 @@ function findProblem({ account, pay, bills, categories, payees }: ImportRequest)
     if (typeof account.name !== 'string' || !account.name.trim()) return 'Name the account.'
     if (!Number.isFinite(account.balance)) return 'Enter the account balance.'
   }
-  if (pay) {
-    const problem = validatePay(pay)
+  if (budgets) {
+    const problem = validateBudgetSchedule(budgets)
     if (problem) return problem
   }
   return bills.map(validateBill).find(Boolean) ?? null
@@ -67,11 +73,11 @@ export async function importBudget(
   const problem = findProblem(request)
   if (problem) throw new Error(problem)
 
-  const { pay, bills } = request
-  // Without budget periods the account has no budget to show the imported items in
+  const { budgets, bills } = request
+  // Without a schedule the account has no budget to show the imported items in
   const existingId = 'id' in request.account ? request.account.id : null
-  if (!pay && !(existingId && (await hasPayPeriods(payload, existingId)))) {
-    throw new Error('Enter a payday.')
+  if (!budgets && !(existingId && (await hasBudgetSchedule(payload, existingId)))) {
+    throw new Error('Choose how often to start a new budget.')
   }
   const accountId = await resolveAccount(payload, request.account)
 
@@ -122,14 +128,14 @@ export async function importBudget(
 
   for (const name of request.categories) await categories.expense.findOrCreate(name)
 
-  if (pay && !(await hasPayPeriods(payload, accountId))) {
+  if (budgets && !(await hasBudgetSchedule(payload, accountId))) {
     await payload.create({
       collection: 'budget-schedules',
       data: {
-        name: 'Paychecks',
+        name: 'Budgets',
         account: accountId,
         isActive: true,
-        ...scheduleFields(pay.frequency, pay.date),
+        ...scheduleFields(budgets.frequency, budgets.date),
       },
     })
   }
@@ -165,7 +171,7 @@ async function resolveAccount(
   return created.id
 }
 
-async function hasPayPeriods(payload: Payload, accountId: string): Promise<boolean> {
+async function hasBudgetSchedule(payload: Payload, accountId: string): Promise<boolean> {
   const { totalDocs } = await payload.find({
     collection: 'budget-schedules',
     where: { account: { equals: accountId } },

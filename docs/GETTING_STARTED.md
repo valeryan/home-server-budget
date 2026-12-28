@@ -34,14 +34,14 @@ It starts by asking whether to use a spreadsheet or set up by hand.
 If you budget in a copy of the [Vertex42 weekly budget template](https://www.vertex42.com/ExcelTemplates/weekly-budget.html), upload it as an `.xlsx` file and pick a tab. The app reads the income and expense lists and creates:
 
 - a checking account, if you don't have one yet
-- budget periods that follow how often you are paid
+- budget periods as long as you choose, such as every two weeks or monthly
 - a recurring item for each line with an amount
 - the payees you pick from the names in the Payee columns
 - any categories those need
 
 The template files transactions under its expense lines. The app keeps categories separate, so each line gets a suggested category that you can change. Each expense is either a **Bill** (one payment when it's due, like rent) or a **Spending limit** (the most to spend across several purchases, like groceries). A spending limit gets a category of its own, because everything in that category counts toward it.
 
-Lines are set to **Every paycheck** unless you change them. Those happen once in every budget period and have no date of their own, so they follow whatever pay schedule the account's budget automation uses. You can also choose any other schedule the app has. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
+Budgets don't have to match your paychecks, so regular pay has its own schedule and needs a payday. Other lines are set to **Every budget** unless you change them. Those happen once in every budget and have no date of their own. You can also choose any other schedule the app has. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
 
 You check and edit the list before it is saved. Running the import again skips what is already there. It stays available later as **Import Spreadsheet** on the dashboard.
 

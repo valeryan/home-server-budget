@@ -64,9 +64,9 @@ function getScheduleData(item: ItemWithScheduleData) {
 }
 
 export const SCHEDULES: Record<string, ScheduleDefinition> = {
-  paycheck: {
-    type: 'paycheck',
-    name: 'Every paycheck',
+  every_budget: {
+    type: 'every_budget',
+    name: 'Every budget',
     description: 'Occurs once in every budget period',
     requiredFields: [],
     matchesPeriod: () => true,
@@ -455,7 +455,7 @@ export function getSchedule(type: string): ScheduleDefinition | undefined {
  */
 export function getScheduleOptions(): { label: string; value: DatedScheduleType }[] {
   return Object.values(SCHEDULES).flatMap(({ name, type }) =>
-    type === 'paycheck' ? [] : [{ label: name, value: type }],
+    type === 'every_budget' ? [] : [{ label: name, value: type }],
   )
 }
 

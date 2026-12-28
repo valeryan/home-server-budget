@@ -19,8 +19,8 @@ export type DatedScheduleType =
   | 'semiannually'
   | 'annually'
 
-/** "paycheck" has no date of its own: it happens once in every budget period */
-export type ScheduleType = 'paycheck' | DatedScheduleType
+/** "every_budget" has no date of its own: it happens once in every budget period */
+export type ScheduleType = 'every_budget' | DatedScheduleType
 
 export interface ScheduleDefinition {
   type: ScheduleType

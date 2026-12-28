@@ -106,6 +106,35 @@ function calculateNextPeriod(
 }
 
 /**
+ * A day that a past period could have ended on, at least one whole period before today
+ */
+function earlierPeriodEnd(schedule: BudgetSchedule, now: Date): Date {
+  const year = now.getUTCFullYear() - 1
+  switch (schedule.scheduleType) {
+    case 'quarterly':
+    case 'semiannually': {
+      // These repeat on the same dates every year
+      const anchor = new Date(schedule.anchorDate ?? now)
+      return new Date(Date.UTC(year, anchor.getUTCMonth(), anchor.getUTCDate() - 1, 23, 59, 59, 999))
+    }
+    case 'annually': {
+      const month = parseInt(schedule.month ?? '1')
+      const day =
+        schedule.dayOfMonth === 'last'
+          ? new Date(Date.UTC(year, month, 0)).getUTCDate()
+          : parseInt(schedule.dayOfMonth ?? '1')
+      return new Date(Date.UTC(year, month - 1, day - 1, 23, 59, 59, 999))
+    }
+    default: {
+      // The other schedules find their own start day
+      const end = new Date(now)
+      end.setUTCDate(end.getUTCDate() - 62)
+      return end
+    }
+  }
+}
+
+/**
  * Format budget name from pattern
  */
 function formatBudgetName(pattern: string, startDate: Date, endDate: Date): string {
@@ -231,15 +260,12 @@ export async function autoAdvanceBudgets(
     lastEndDate = new Date(now.getTime() - 24 * 60 * 60 * 1000)
     lastEndDate.setHours(23, 59, 59, 999)
 
-    if (['weekly', 'monthly', 'bimonthly_1_15', 'bimonthly_15_last'].includes(schedule.scheduleType)) {
-      // Periods starting today would skip ahead to the next payday, so step through
-      // them from before the last one to find the period covering today
-      let previousEnd = new Date(lastEndDate)
-      previousEnd.setUTCDate(previousEnd.getUTCDate() - 62)
-      while (previousEnd < now) {
-        lastEndDate = previousEnd
-        previousEnd = calculateNextPeriod(schedule, previousEnd).endDate
-      }
+    // Periods starting today would ignore the schedule's own dates, so step through
+    // them from an earlier one to find the period covering today
+    let previousEnd = earlierPeriodEnd(schedule, now)
+    while (previousEnd < now) {
+      lastEndDate = previousEnd
+      previousEnd = calculateNextPeriod(schedule, previousEnd).endDate
     }
   }
 

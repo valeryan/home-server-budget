@@ -1,5 +1,4 @@
 import { autoAdvanceBudgets } from '@/domain/budgets/autoAdvance'
-import { PAY_FREQUENCIES } from '@/domain/import/billRules'
 import { importBudget } from '@/domain/import/importBudget'
 import { parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
 import type { ImportBill, ImportRequest } from '@/domain/import/types'
@@ -31,7 +30,11 @@ const rows = [
 
 const parse = (today = '2026-12-28') => parseBudgetSheet('Week 1', rows, today)!
 const line = (name: string, today?: string) => parse(today).bills.find((b) => b.name === name)!
-const withDue = (name: string): ImportBill => ({ ...line(name), ...line(name).due })
+const withDue = (name: string): ImportBill => ({
+  ...line(name),
+  date: '2026-12-18',
+  ...line(name).due,
+})
 
 describe('parseBudgetSheet', () => {
   it('reads the income and expense lists without the template’s bookkeeping rows', () => {
@@ -55,8 +58,13 @@ describe('parseBudgetSheet', () => {
   })
 
   it('picks the lines with an amount', () => {
-    expect(line('House Payment')).toMatchObject({ frequency: 'paycheck', include: true })
+    expect(line('House Payment')).toMatchObject({ frequency: 'every_budget', include: true })
     expect(line('Dining').include).toBe(false)
+  })
+
+  it('gives pay a schedule of its own', () => {
+    expect(line('Wages & Tips')).toMatchObject({ frequency: 'biweekly', date: '' })
+    expect(line('Refunds').frequency).toBe('every_budget')
   })
 
   it('offers days and dates after Difference as due dates', () => {
@@ -127,7 +135,7 @@ function fakePayload(initial: Record<string, Record<string, unknown>[]> = {}) {
 const run = (payload: ReturnType<typeof fakePayload>, request: Partial<ImportRequest> = {}) =>
   importBudget(payload as never, {
     account: { name: 'Checking', balance: 500 },
-    pay: { frequency: 'biweekly', date: '2026-12-18' },
+    budgets: { frequency: 'biweekly', date: '2026-12-18' },
     bills: [withDue('Wages & Tips'), withDue('House Payment'), withDue('Prime')],
     categories: ['Dining'],
     payees: ['Prime', 'Corner Shop'],
@@ -148,7 +156,7 @@ describe('importBudget', () => {
     expect(names(payload.db['expense-categories'])).toEqual(['housing', 'Other', 'Dining'])
     expect(names(payload.db.payees)).toEqual(['Prime', 'Corner Shop'])
     expect(payload.db['recurring-items']).toMatchObject([
-      { name: 'Wages & Tips', scheduleType: 'paycheck', payee: null },
+      { name: 'Wages & Tips', scheduleType: 'biweekly', dayOfWeek: '5', payee: null },
       { name: 'House Payment', expenseCategory: 'housing', payee: null },
       { name: 'Prime', payee: 'payees-1' },
     ])
@@ -158,12 +166,12 @@ describe('importBudget', () => {
     expect(payload.db['app-settings']).toMatchObject([{ wizardComplete: true }])
   })
 
-  it('uses the pay periods an account already has', async () => {
+  it('uses the budget schedule an account already has', async () => {
     const payload = fakePayload({
       accounts: [{ id: 'checking', name: 'Checking' }],
       'budget-schedules': [{ id: 'weekly', account: 'checking', scheduleType: 'weekly' }],
     })
-    await run(payload, { account: { id: 'checking' }, pay: null })
+    await run(payload, { account: { id: 'checking' }, budgets: null })
 
     expect(payload.db['budget-schedules']).toHaveLength(1)
     expect(payload.db['recurring-items']).toHaveLength(3)
@@ -184,9 +192,14 @@ describe('importBudget', () => {
 
   it.each([
     ['a bad date', { bills: [{ ...withDue('Prime'), date: '2026-02-30' }] }, 'Prime'],
-    ['no payday', { pay: { frequency: 'biweekly', date: '' } }, 'payday'],
-    ['no pay schedule', { pay: null }, 'payday'],
-    ['a yearly payday', { pay: { frequency: 'annually', date: '2026-12-18' } }, 'how often'],
+    ['no budget start', { budgets: { frequency: 'biweekly', date: '' } }, 'budget starts'],
+    ['no budget schedule', { budgets: null }, 'how often'],
+    [
+      'a budget schedule that follows budgets',
+      { budgets: { frequency: 'every_budget' as never, date: '' } },
+      'how often',
+    ],
+    ['no payday', { bills: [line('Wages & Tips')] }, 'Wages & Tips'],
     ['no lines', { bills: [] }, 'at least one'],
     ['no balance', { account: { name: 'Checking', balance: NaN } }, 'balance'],
     ['an unknown account', { account: { id: 'nope' } }, 'Not Found'],
@@ -251,19 +264,19 @@ describe('importBudget', () => {
     }
   })
 
-  describe('pay periods', () => {
+  describe('budget periods', () => {
     afterEach(() => vi.useRealTimers())
 
-    it('never follow the paycheck themselves', () => {
-      expect(getScheduleOptions().map(({ value }) => value as string)).not.toContain('paycheck')
+    it('never follow budgets themselves', () => {
+      expect(getScheduleOptions().map(({ value }) => value as string)).not.toContain('every_budget')
     })
 
-    it.each(PAY_FREQUENCIES)(
-      'start with the one covering today when pay is %s',
+    it.each(getScheduleOptions().map(({ value }) => value))(
+      'start with the one covering today when %s',
       async (frequency) => {
         vi.useFakeTimers({ now: new Date('2026-12-28T12:00:00.000Z') })
         const payload = fakePayload()
-        const { accountId } = await run(payload, { pay: { frequency, date: '2026-12-18' } })
+        const { accountId } = await run(payload, { budgets: { frequency, date: '2026-12-18' } })
         Object.assign(payload.db['budget-schedules'][0], { lookAhead: 1, budgetNamePattern: '' })
         await autoAdvanceBudgets(payload as never, accountId)
 
@@ -282,7 +295,10 @@ describe('importBudget', () => {
             bimonthly_1_15: '2026-12-15 2026-12-31',
             bimonthly_15_last: '2026-12-15 2026-12-31',
             monthly: '2026-12-18 2027-01-17',
-          }[frequency as string],
+            quarterly: '2026-12-18 2027-03-17',
+            semiannually: '2026-12-18 2027-06-17',
+            annually: '2026-12-18 2027-12-17',
+          }[frequency],
         )
       },
     )
