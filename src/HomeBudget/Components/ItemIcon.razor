@@ -1,0 +1,20 @@
+<span class="item-icon" style="--hue: @Hue"><Icon Name="@Name" /></span>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+
+    private int Hue => Name switch
+    {
+        "banknote" or "shopping-cart" => 160,
+        "users" or "phone" or "wifi" => 235,
+        "fuel" or "zap" => 85,
+        "utensils" or "paw-print" => 55,
+        "heart-handshake" or "gift" => 15,
+        "tv" or "gamepad-2" => 300,
+        "house" or "landmark" => 200,
+        "shield" or "car" => 265,
+        "piggy-bank" or "wallet" => 340,
+        "graduation-cap" or "credit-card" => 120,
+        _ => 250,
+    };
+}

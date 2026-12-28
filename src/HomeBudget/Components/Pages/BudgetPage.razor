@@ -1,0 +1,129 @@
+@page "/"
+@page "/budget"
+@page "/budget/{Start:datetime}"
+@inherits LiveBudgetPage
+
+<PageTitle>Budget</PageTitle>
+
+@if (period is null)
+{
+    <h1>No budget here</h1>
+    <p><a href="">Go to today's budget</a></p>
+    return;
+}
+
+<PeriodHeader Period="period" Today="Store.Today" Path="budget" />
+
+<p class="outlook">
+    @if (period.HasEnded)
+    {
+        <text>This budget ended with <strong>@Show.Money(period.ExpectedLeft)</strong> left.</text>
+    }
+    else
+    {
+        @if (period.ExpectedLeft < 0)
+        {
+            <text>You'd be <strong class="bad" id="expected">@Show.Money(-period.ExpectedLeft)</strong> short on @Show.Day(period.End).</text>
+        }
+        else
+        {
+            <text>You should have <strong id="expected">@Show.Money(period.ExpectedLeft)</strong> left on @Show.Day(period.End).</text>
+        }
+        <span>@StillToCome</span>
+    }
+</p>
+
+<table class="sheet" data-grid>
+    <thead>
+        <tr>
+            <th scope="col">Item</th>
+            <th scope="col">Budget</th>
+            <th scope="col">Actual</th>
+            <th scope="col" class="difference">Difference</th>
+        </tr>
+        <tr class="net">
+            <th scope="row">Left over</th>
+            <td id="net-planned">@period.Planned.Left.ToString("N2")</td>
+            <td>@Actual(period.Actual.Left)</td>
+            <td class="difference"></td>
+        </tr>
+    </thead>
+    <tbody>
+        <tr class="group">
+            <th scope="rowgroup">Income</th>
+            <td>@period.Planned.In.ToString("N2")</td>
+            <td>@Actual(period.Actual.In)</td>
+            <td class="difference">@Actual(period.Actual.In - period.Planned.In)</td>
+        </tr>
+        <tr>
+            <th scope="row"><div class="item"><ItemIcon Name="wallet" /><div><span class="name">Previous balance</span><span class="status">From the budget before</span></div></div></th>
+            <td class="number">@period.PreviousBalance.ToString("N2")</td>
+            <td class="number">@Actual(period.PreviousBalance)</td>
+            <td class="number difference"></td>
+        </tr>
+        @foreach (var line in period.Income)
+        {
+            <BudgetRow @key="line.Id" Line="line" Period="period" HasMatchWaiting="@matchWaiting.Contains(line.Id)" />
+        }
+    </tbody>
+    <tbody>
+        <tr class="group">
+            <th scope="rowgroup">Expenses</th>
+            <td>@period.Planned.Out.ToString("N2")</td>
+            <td>@Actual(period.Actual.Out)</td>
+            <td class="difference">@Actual(period.Planned.Out - period.Actual.Out)</td>
+        </tr>
+        @foreach (var line in period.Expenses)
+        {
+            <BudgetRow @key="line.Id" Line="line" Period="period" HasMatchWaiting="@matchWaiting.Contains(line.Id)" />
+        }
+    </tbody>
+</table>
+
+<form class="add" @onsubmit="AddAsync" @onsubmit:preventDefault>
+    <label>Something just for this budget <input @bind="newName" maxlength="100" placeholder="Oil change" /></label>
+    <label>Amount <input @bind="newAmount" inputmode="decimal" placeholder="0.00" /></label>
+    <button type="submit" disabled="@(!RendererInfo.IsInteractive)"><Icon Name="plus" />Add</button>
+    @if (addError is not null)
+    {
+        <p class="bad" role="alert">@addError</p>
+    }
+</form>
+
+@code {
+    [Parameter] public DateTime? Start { get; set; }
+
+    private BudgetPeriod? period;
+    private HashSet<int> matchWaiting = [];
+    private string? newName, newAmount, addError;
+
+    protected override async Task LoadAsync()
+    {
+        period = await Store.LoadAsync(Start is { } start ? DateOnly.FromDateTime(start) : null);
+        matchWaiting = await Store.LoadLinesWithMatchWaitingAsync();
+    }
+
+    private string Actual(decimal amount) => period!.HasStarted ? amount.ToString("N2") : "";
+
+    private string StillToCome
+    {
+        get
+        {
+            var bills = period!.Expenses.Where(line => line.Kind == LineKind.Bill && line.Transactions.Count == 0).ToList();
+            var limits = period.Expenses.Where(line => line.Kind == LineKind.SpendingLimit && !line.PaysHeloc).Sum(line => Math.Max(line.Left, 0m));
+            var heloc = Math.Max(period.Heloc.Payment?.Left ?? 0m, 0m);
+            return $"That sets aside {Show.Money(bills.Sum(line => line.Planned))} for {bills.Count} unpaid {(bills.Count == 1 ? "bill" : "bills")}, {Show.Money(heloc)} for the HELOC and {Show.Money(limits)} for the rest of your spending limits.";
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(newName)) addError = "Give it a name.";
+        else if (!AmountCell.TryParse(newAmount, out var amount)) addError = "Enter an amount, like 45.00.";
+        else
+        {
+            await Store.AddItemAsync(period!.Id, newName.Trim(), amount);
+            newName = newAmount = addError = null;
+        }
+    }
+}

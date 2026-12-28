@@ -27,7 +27,7 @@
     protected override async Task OnInitializedAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        itemCount = await db.Items.CountAsync();
+        itemCount = await db.Lines.CountAsync();
         sqliteVersion = await db.Database.SqlQueryRaw<string>("SELECT sqlite_version() AS Value").SingleAsync();
     }
 

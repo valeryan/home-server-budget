@@ -1,4 +1,5 @@
 using System.Globalization;
+using HomeBudget.Budgeting;
 using HomeBudget.Cli;
 using HomeBudget.Components;
 using HomeBudget.Data;
@@ -19,6 +20,7 @@ builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.Configure<CircuitOptions>(config.GetSection("Circuit"));
 
 builder.Services.AddDbContextFactory<BudgetDb>(options => options.UseSqlite(config.GetConnectionString("Budget")));
+builder.Services.AddSingleton<BudgetStore>();
 
 // These keys sign the login cookie. Kept next to the database so logins survive a new container.
 var keyPath = Directory.CreateDirectory(config.GetRequiredSection("DataProtection:KeyPath").Value!);
@@ -53,11 +55,13 @@ var app = builder.Build();
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
-    var database = scope.ServiceProvider.GetRequiredService<BudgetDb>().Database;
+    var db = scope.ServiceProvider.GetRequiredService<BudgetDb>();
+    var database = db.Database;
     if (new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(database.GetConnectionString()).DataSource is { } file &&
         Path.GetDirectoryName(Path.GetFullPath(file)) is { } folder)
         Directory.CreateDirectory(folder);
     await database.MigrateAsync();
+    if (!await db.Budgets.AnyAsync()) await DemoData.SeedAsync(db);
 }
 
 if (args is [CreateUserCommand.Name, .. var rest])

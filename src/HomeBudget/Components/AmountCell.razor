@@ -1,9 +1,10 @@
-<input type="text" inputmode="decimal" autocomplete="off" class="amount"
+<input id="@Id" type="text" inputmode="decimal" autocomplete="off" class="amount"
        data-column="@Column" aria-label="@Label" disabled="@(!RendererInfo.IsInteractive)"
        @bind:get="Text" @bind:set="SetAsync" />
 
 @code {
     [Parameter, EditorRequired] public decimal Value { get; set; }
+    [Parameter] public string? Id { get; set; }
     [Parameter] public EventCallback<decimal> ValueChanged { get; set; }
     [Parameter, EditorRequired] public string Column { get; set; } = "";
     [Parameter, EditorRequired] public string Label { get; set; } = "";
@@ -15,11 +16,14 @@
     // Anything that isn't a sensible amount is ignored, and the cell goes back to what it was.
     private async Task SetAsync(string? text)
     {
-        if (!decimal.TryParse(text, NumberStyles.Currency, CultureInfo.CurrentCulture, out var amount) ||
-            amount is < 0 or > Max)
-            return;
+        if (TryParse(text, out var amount) && amount != Value) await ValueChanged.InvokeAsync(amount);
+    }
 
+    public static bool TryParse(string? text, out decimal amount)
+    {
+        var isAmount = decimal.TryParse(text, NumberStyles.Currency, CultureInfo.CurrentCulture, out amount) &&
+            amount is >= 0 and <= Max;
         amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
-        if (amount != Value) await ValueChanged.InvokeAsync(amount);
+        return isAmount;
     }
 }

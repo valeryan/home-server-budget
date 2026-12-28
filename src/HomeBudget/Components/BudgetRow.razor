@@ -1,0 +1,91 @@
+<tr class="@(Line.IsOver ? "over" : null)">
+    <th scope="row">
+        <div class="item">
+            <ItemIcon Name="@Line.Icon" />
+            <div>
+                @if (Line.Transactions.Count > 0)
+                {
+                    <button type="button" class="name" aria-expanded="@(isOpen ? "true" : "false")" @onclick="() => isOpen = !isOpen">
+                        @Line.Name <Icon Name="chevron-down" />
+                    </button>
+                }
+                else
+                {
+                    <span class="name">@Line.Name</span>
+                }
+                <span class="status @StatusTone">@Status</span>
+                @if (HasMatchWaiting)
+                {
+                    <a class="status" href="review">1 to review</a>
+                }
+                @if (Line.PaysHeloc)
+                {
+                    <a class="status" href="@($"heloc/{Period.Start:yyyy-MM-dd}")">See the bills it covers</a>
+                }
+                @if (Line.Usual is { } usual && usual != Line.Planned)
+                {
+                    <span class="status">
+                        Changed for this budget.
+                        <button type="button" class="link" @onclick="() => Store.SetPlannedAsync(Line.Id, usual)">Back to @usual.ToString("N2")</button>
+                    </span>
+                }
+                @if (Line.Usual is null && Line.Transactions.Count == 0)
+                {
+                    <button type="button" class="link status" @onclick="() => Store.RemoveItemAsync(Line.Id)">Remove</button>
+                }
+            </div>
+        </div>
+    </th>
+    <td>
+        <AmountCell Column="planned" Label="@($"{Line.Name} budget")" Value="Line.Planned"
+                    ValueChanged="amount => Store.SetPlannedAsync(Line.Id, amount)" />
+    </td>
+    <td class="number">@(Line.Transactions.Count > 0 ? Line.Actual.ToString("N2") : "")</td>
+    <td class="number difference">@(Line.Transactions.Count > 0 ? Difference.ToString("N2") : "")</td>
+</tr>
+@if (isOpen)
+{
+    @foreach (var transaction in Line.Transactions.OrderBy(transaction => transaction.Date))
+    {
+        <tr class="purchase" @key="transaction.Id">
+            <th scope="row" colspan="2"><span>@Show.Day(transaction.Date)</span> @transaction.Description</th>
+            <td class="number">@transaction.Amount.ToString("N2")</td>
+            <td class="difference"></td>
+        </tr>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public BudgetLine Line { get; set; } = null!;
+    [Parameter, EditorRequired] public BudgetPeriod Period { get; set; } = null!;
+    [Parameter] public bool HasMatchWaiting { get; set; }
+    [Inject] private BudgetStore Store { get; set; } = null!;
+
+    private bool isOpen;
+
+    private decimal Difference => Line.Kind == LineKind.Income ? -Line.Left : Line.Left;
+
+    private DateOnly LastPaid => Line.Transactions.Max(transaction => transaction.Date);
+
+    private bool IsPaid => Line.Transactions.Count > 0;
+
+    private string Status => (Line.Kind, IsPaid) switch
+    {
+        (LineKind.Income, true) => $"In on {Show.Day(LastPaid)}",
+        (LineKind.Income, false) => Line.Due is { } day ? $"Expected {Show.Day(day)}" : "Not in yet",
+        (LineKind.Bill, true) => $"Paid {Show.Day(LastPaid)}",
+        (LineKind.Bill, false) when Line.Due is { } day => day < Store.Today ? $"Was due {Show.Day(day)}"
+            : day == Store.Today ? "Due today"
+            : $"Due {Show.Day(day)}",
+        (LineKind.Bill, false) => "Not paid yet",
+        _ when Line.PaysHeloc => IsPaid ? $"{Show.Money(Line.Actual)} sent, {LeftOrOver}" : "Nothing sent yet",
+        _ => IsPaid ? LeftOrOver : "Nothing spent yet",
+    };
+
+    private string LeftOrOver => Line.Left < 0 ? $"{Show.Money(-Line.Left)} over" : $"{Show.Money(Line.Left)} left";
+
+    private string? StatusTone =>
+        Line.IsOver && Line.Kind == LineKind.SpendingLimit ? "bad"
+        : Line.Kind == LineKind.Bill && !IsPaid && Line.Due <= Store.Today.AddDays(2) ? "due"
+        : null;
+}

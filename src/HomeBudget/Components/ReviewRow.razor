@@ -1,0 +1,51 @@
+<li>
+    <div class="what">
+        <span>@Transaction.Description</span>
+        <span class="status">@Show.Day(Transaction.Date) from @(Transaction.Account == Account.Heloc ? "the HELOC" : "checking")</span>
+    </div>
+    <span class="money">@Transaction.Amount.ToString("N2")</span>
+    <div class="match">
+        <select aria-label="@($"Where {Transaction.Description} goes")" @bind="choice" disabled="@(!RendererInfo.IsInteractive)">
+            <option value="">Choose where it goes</option>
+            @foreach (var line in Lines)
+            {
+                <option value="@line.Id">@line.Name</option>
+            }
+            <option value="@Unplanned">Something we didn't plan for</option>
+        </select>
+        <span class="status">@Explanation</span>
+    </div>
+    <button type="button" disabled="@(choice == "")" @onclick="AcceptAsync"><Icon Name="check" />Looks right</button>
+</li>
+
+@code {
+    [Parameter, EditorRequired] public BankTransaction Transaction { get; set; } = null!;
+    [Parameter, EditorRequired] public BudgetPeriod Period { get; set; } = null!;
+    [Inject] private BudgetStore Store { get; set; } = null!;
+
+    private const string Unplanned = "new";
+    private string choice = "";
+
+    protected override void OnInitialized() => choice = Transaction.SuggestedLineId?.ToString() ?? "";
+
+    private IEnumerable<BudgetLine> Lines =>
+        Transaction.Account == Account.Heloc ? Period.Heloc.Bills.Select(bill => bill.Line)
+        : Transaction.IsMoneyIn ? Period.Income
+        : Period.Expenses;
+
+    private string Explanation
+    {
+        get
+        {
+            if (choice == Unplanned) return "Adds it to this budget as its own item";
+            if (choice == "" || choice == Transaction.SuggestedLineId?.ToString()) return Transaction.Reason ?? "";
+            var line = Lines.Single(line => line.Id.ToString() == choice);
+            var left = line.Left - Transaction.Amount;
+            return left < 0 ? $"Puts {line.Name} {Show.Money(-left)} over" : $"Leaves {Show.Money(left)} for {line.Name}";
+        }
+    }
+
+    private Task AcceptAsync() => choice == Unplanned
+        ? Store.AssignToNewItemAsync(Transaction.Id, Period.Id)
+        : Store.AssignAsync(Transaction.Id, int.Parse(choice, CultureInfo.InvariantCulture));
+}

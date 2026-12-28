@@ -17,14 +17,92 @@ namespace HomeBudget.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
-            modelBuilder.Entity("HomeBudget.Data.BudgetItem", b =>
+            modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Actual")
+                    b.Property<string>("Account")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Amount")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsMoneyIn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LineId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("NeededReview")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("SuggestedLineId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LineId");
+
+                    b.HasIndex("SuggestedLineId");
+
+                    b.ToTable("Transactions");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.Budget", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("End")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("Start")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Start")
+                        .IsUnique();
+
+                    b.ToTable("Budgets");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BudgetLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Account")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("BudgetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("Due")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Kind")
                         .IsRequired()
@@ -35,89 +113,20 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("PaysHeloc")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Planned")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int>("SortOrder")
+                    b.Property<long?>("Usual")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
 
-                    b.ToTable("Items");
+                    b.HasIndex("BudgetId");
 
-                    b.HasData(
-                        new
-                        {
-                            Id = 1,
-                            Actual = 240000L,
-                            Kind = "Income",
-                            Name = "Paycheck",
-                            Planned = 240000L,
-                            SortOrder = 1
-                        },
-                        new
-                        {
-                            Id = 2,
-                            Actual = 85000L,
-                            Kind = "Bill",
-                            Name = "Rent",
-                            Planned = 85000L,
-                            SortOrder = 2
-                        },
-                        new
-                        {
-                            Id = 3,
-                            Actual = 11342L,
-                            Kind = "Bill",
-                            Name = "Electric",
-                            Planned = 12000L,
-                            SortOrder = 3
-                        },
-                        new
-                        {
-                            Id = 4,
-                            Actual = 6500L,
-                            Kind = "Bill",
-                            Name = "Internet",
-                            Planned = 6500L,
-                            SortOrder = 4
-                        },
-                        new
-                        {
-                            Id = 5,
-                            Actual = 0L,
-                            Kind = "Bill",
-                            Name = "Car insurance",
-                            Planned = 9850L,
-                            SortOrder = 5
-                        },
-                        new
-                        {
-                            Id = 6,
-                            Actual = 21287L,
-                            Kind = "SpendingLimit",
-                            Name = "Groceries",
-                            Planned = 40000L,
-                            SortOrder = 6
-                        },
-                        new
-                        {
-                            Id = 7,
-                            Actual = 4710L,
-                            Kind = "SpendingLimit",
-                            Name = "Gas",
-                            Planned = 12000L,
-                            SortOrder = 7
-                        },
-                        new
-                        {
-                            Id = 8,
-                            Actual = 9125L,
-                            Kind = "SpendingLimit",
-                            Name = "Eating out",
-                            Planned = 8000L,
-                            SortOrder = 8
-                        });
+                    b.ToTable("Lines");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUser", b =>
@@ -248,6 +257,32 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
+                {
+                    b.HasOne("HomeBudget.Data.BudgetLine", "Line")
+                        .WithMany("Transactions")
+                        .HasForeignKey("LineId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("HomeBudget.Data.BudgetLine", null)
+                        .WithMany()
+                        .HasForeignKey("SuggestedLineId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Line");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BudgetLine", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Budget", "Budget")
+                        .WithMany("Lines")
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Budget");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityUserClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
@@ -273,6 +308,16 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.Budget", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BudgetLine", b =>
+                {
+                    b.Navigation("Transactions");
                 });
 #pragma warning restore 612, 618
         }
