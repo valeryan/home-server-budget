@@ -27,7 +27,9 @@ docker compose exec payload npm run create-admin
 
 The admin dashboard opens into a setup wizard until setup is marked complete.
 
-It starts by asking whether to use a spreadsheet or set up by hand.
+It starts with categories. A category is a label for grouping money, such as Food or Housing. It has no amount of its own. Bills and spending limits do, and each one goes in a category. The app creates a default set, which you can edit here or later.
+
+It then asks whether to use a spreadsheet or set up by hand.
 
 ### Use a spreadsheet
 
@@ -37,24 +39,21 @@ If you budget in a copy of the [Vertex42 weekly budget template](https://www.ver
 - budget periods as long as you choose, such as every two weeks or monthly
 - a recurring item for each line with an amount
 - the payees you pick from the names in the Payee columns
-- the categories you pick from the sheet's own lines, on top of the app's starter set
+- the categories you pick from the sheet's own lines, on top of the ones from the first step
 
 The template files transactions under its expense lines. The app keeps categories separate, so a line goes to the category with the same name if there is one, and to **Other** if not. You can change that, or tick lines from the sheet to make them categories too. Each expense is either a **Bill** (one payment when it's due, like rent) or a **Spending limit** (the most to spend across several purchases, like groceries). A line starts as a spending limit if it had more than one transaction in at least half of the tabs that use it. It gets a category of its own, because everything in that category counts toward it.
 
 Budgets don't have to match your paychecks, so give a paycheck its own schedule and payday. Lines are set to **Every budget** unless you change them, which adds them once to each budget. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
 
-You check and edit the list before it is saved. Running the import again skips what is already there. It stays available later as **Import Spreadsheet** on the dashboard.
+You check and edit the list before it is saved. Running the import again skips what is already there, even if you moved it to another account since. It stays available later as **Import Spreadsheet** on the dashboard.
 
 ### Set up by hand
 
 Work through these sections:
 
-1. Categories
-2. Payees
-3. Accounts
-4. Recurring Items
-
-The app seeds income and expense categories automatically, so this step is mostly for review and customization.
+1. Payees
+2. Accounts
+3. Recurring Items
 
 ## 3. Add Accounts
 
@@ -63,8 +62,11 @@ Create the accounts you want to budget against, such as:
 - checking
 - savings
 - credit cards
+- loans and lines of credit, such as a HELOC
 
-Make sure each account has a realistic starting balance.
+Make sure each account has a realistic starting balance. For a credit card or loan, enter the amount you owe as a positive number. An account that pays bills also needs a budget schedule of its own.
+
+The spreadsheet import puts every line on one account. To move a bill, open it under **Recurring Items** and change its account. If a line only moves money to another account, such as savings or a payment on a loan, change its type to **Transfer**.
 
 ## 4. Add Recurring Items
 

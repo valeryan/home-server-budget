@@ -1,5 +1,6 @@
 'use client'
 
+import { ACCOUNT_TYPES, flipIfOwed, isDebtAccount } from '@/domain/accounts/balance'
 import { Gutter } from '@payloadcms/ui'
 import React, { useEffect, useMemo, useState } from 'react'
 import { getRecurringScheduleOptions, getSchedule } from '@/domain/schedules'
@@ -48,6 +49,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
     description?: string
   } | null>(null)
   const [showAccountModal, setShowAccountModal] = useState(false)
+  const [accountType, setAccountType] = useState('checking')
   const [editAccount, setEditAccount] = useState<{
     id: string
     name: string
@@ -184,13 +186,14 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
 
   const canCompleteWizard = steps.every((s) => s.complete)
 
-  if (!byHand) {
+  if (!byHand && currentStep !== 'categories') {
     return (
       <Gutter>
         <div className={styles.header}>
           <h1 className={styles.title}>Setup Guide</h1>
           <p className={styles.intro}>
-            How would you like to start? You can change everything afterwards.
+            Your categories are ready. How would you like to add your income and bills? You can
+            change everything afterwards.
           </p>
         </div>
         <div className={styles.twoColGrid}>
@@ -198,7 +201,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
             <h2 className={styles.sectionTitle}>Use a weekly budget spreadsheet</h2>
             <p className={styles.sectionDesc}>
               If you budget in a copy of the Vertex42 weekly budget template, upload it to bring in
-              your income, bills and payees in one go.
+              your income, bills and payees in one go. You can pick a category for each line there.
             </p>
             <a className="btn btn--style-primary btn--size-medium" href="/import">
               Upload a spreadsheet
@@ -207,7 +210,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
           <div className={styles.card}>
             <h2 className={styles.sectionTitle}>Set up by hand</h2>
             <p className={styles.sectionDesc}>
-              Add your categories, payees, accounts and recurring items step by step.
+              Add your payees, accounts and recurring items step by step.
             </p>
             <button
               className="btn btn--style-secondary btn--size-medium"
@@ -216,6 +219,11 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
               Start step by step
             </button>
           </div>
+        </div>
+        <div className={styles.wizardFooter}>
+          <button className="btn btn--style-secondary" onClick={handleBack}>
+            Back
+          </button>
         </div>
       </Gutter>
     )
@@ -227,42 +235,55 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
         <div className={styles.header}>
           <h1 className={styles.title}>Setup Guide</h1>
           <p className={styles.intro}>
-            Let&apos;s configure your budget system step by step. Progress saves as you go.{' '}
-            <a href="/import">Use a spreadsheet instead</a>.
+            {byHand ? (
+              <>
+                Let&apos;s configure your budget system step by step. Progress saves as you go.{' '}
+                <a href="/import">Use a spreadsheet instead</a>.
+              </>
+            ) : (
+              'Start with your categories. Next, you can upload a spreadsheet or set up by hand.'
+            )}
           </p>
         </div>
 
-        <div className={styles.stepper}>
-          {steps.map((step, idx) => (
-            <React.Fragment key={step.key}>
-              <button
-                className={`${styles.stepDot} ${
-                  step.complete ? styles.stepComplete : styles.stepIncomplete
-                } ${step.key === currentStep ? styles.stepActive : ''}`}
-                onClick={() => setCurrentStep(step.key)}
-              >
-                {step.complete ? '✓' : idx + 1}
-              </button>
-              {idx < steps.length - 1 && <div className={styles.stepLine} />}
-            </React.Fragment>
-          ))}
-        </div>
-        <div className={styles.stepLabels}>
-          {steps.map((step) => (
-            <span
-              key={step.key}
-              className={`${styles.stepLabel} ${step.key === currentStep ? styles.stepLabelActive : ''}`}
-            >
-              {step.label}
-            </span>
-          ))}
-        </div>
+        {byHand && (
+          <>
+            <div className={styles.stepper}>
+              {steps.map((step, idx) => (
+                <React.Fragment key={step.key}>
+                  <button
+                    className={`${styles.stepDot} ${
+                      step.complete ? styles.stepComplete : styles.stepIncomplete
+                    } ${step.key === currentStep ? styles.stepActive : ''}`}
+                    onClick={() => setCurrentStep(step.key)}
+                  >
+                    {step.complete ? '✓' : idx + 1}
+                  </button>
+                  {idx < steps.length - 1 && <div className={styles.stepLine} />}
+                </React.Fragment>
+              ))}
+            </div>
+            <div className={styles.stepLabels}>
+              {steps.map((step) => (
+                <span
+                  key={step.key}
+                  className={`${styles.stepLabel} ${step.key === currentStep ? styles.stepLabelActive : ''}`}
+                >
+                  {step.label}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
 
         {currentStep === 'categories' && (
           <div className={styles.stepPanel}>
             <h2 className={styles.sectionTitle}>Step 1: Categories</h2>
             <p className={styles.sectionDesc}>
-              We&apos;ve seeded categories to get you started. You can edit or add more here.
+              A category is a label for grouping money, like Food or Housing, so you can see where
+              it goes. It has no amount or due date. Bills and spending limits do, and each one goes
+              in a category: rent is a bill in Housing. Here is a set to start with, which you can
+              change now or later.
             </p>
             <div className={styles.twoColGrid}>
               <div className={styles.card}>
@@ -418,7 +439,11 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                 <h3>Accounts</h3>
                 <button
                   className="btn btn--style-primary btn--size-small"
-                  onClick={() => setShowAccountModal(true)}
+                  onClick={() => {
+                    setEditAccount(null)
+                    setAccountType('checking')
+                    setShowAccountModal(true)
+                  }}
                 >
                   Add
                 </button>
@@ -428,13 +453,16 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                   <li key={account.id} className={styles.listRow}>
                     <div>
                       <div>{account.name}</div>
-                      <div className={styles.listMuted}>{account.accountType}</div>
+                      <div className={styles.listMuted}>
+                        {ACCOUNT_TYPES.find(({ value }) => value === account.accountType)?.label}
+                      </div>
                     </div>
                     <div className={styles.listActions}>
                       <button
                         className="btn btn--style-secondary btn--size-small"
                         onClick={() => {
                           setEditAccount(account)
+                          setAccountType(account.accountType)
                           setShowAccountModal(true)
                         }}
                       >
@@ -519,16 +547,18 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
           >
             Back
           </button>
-          <div className={styles.footerStatus}>
-            {steps.map((step) => (
-              <span
-                key={step.key}
-                className={`${styles.footerBadge} ${step.complete ? styles.footerComplete : styles.footerIncomplete}`}
-              >
-                {step.label}
-              </span>
-            ))}
-          </div>
+          {byHand && (
+            <div className={styles.footerStatus}>
+              {steps.map((step) => (
+                <span
+                  key={step.key}
+                  className={`${styles.footerBadge} ${step.complete ? styles.footerComplete : styles.footerIncomplete}`}
+                >
+                  {step.label}
+                </span>
+              ))}
+            </div>
+          )}
           {currentIndex < steps.length - 1 ? (
             <button
               className="btn btn--style-primary"
@@ -721,7 +751,10 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                 ).value
 
                 try {
-                  const starting = parseFloat(startingBalanceValue || '0')
+                  const starting = flipIfOwed(
+                    accountTypeValue,
+                    parseFloat(startingBalanceValue || '0'),
+                  )
                   if (editAccount) {
                     await fetch(`/api/accounts/${editAccount.id}`, {
                       method: 'PATCH',
@@ -777,28 +810,33 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                       <select
                         className="field-input"
                         name="accountType"
-                        defaultValue={editAccount?.accountType || 'checking'}
+                        value={accountType}
+                        onChange={(e) => setAccountType(e.target.value)}
                         required
                       >
-                        <option value="checking">Checking</option>
-                        <option value="savings">Savings</option>
-                        <option value="credit_card">Credit Card</option>
-                        <option value="cash">Cash</option>
-                        <option value="investment">Investment</option>
-                        <option value="other">Other</option>
+                        {ACCOUNT_TYPES.map(({ label, value }) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
                 </div>
                 <div className={styles.formGrid}>
                   <div className="field-type number">
-                    <label className="field-label">Starting Balance</label>
+                    <label className="field-label">
+                      {isDebtAccount(accountType) ? 'Amount Owed' : 'Starting Balance'}
+                    </label>
                     <input
                       className="field-input"
                       name="startingBalance"
                       type="number"
                       step="0.01"
-                      defaultValue={editAccount?.startingBalance ?? 0}
+                      defaultValue={flipIfOwed(
+                        editAccount?.accountType,
+                        editAccount?.startingBalance ?? 0,
+                      )}
                       required
                     />
                   </div>

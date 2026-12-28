@@ -63,12 +63,12 @@ export const BudgetItemsList: React.FC<BudgetItemsListProps> = ({
       }
 
       // Add type-specific fields
-      if (itemType === 'income' && 'categoryId' in item) {
+      if (itemType === 'income' && 'payeeId' in item) {
         transactionData.incomeDetails = {
           category: item.categoryId,
           payee: item.payeeId,
         }
-      } else if (itemType === 'expense' && 'categoryId' in item) {
+      } else if (itemType === 'expense' && 'payeeId' in item) {
         transactionData.expenseDetails = {
           category: item.categoryId,
           payee: item.payeeId,

@@ -17,6 +17,18 @@ function toUtcMidnight(value: unknown): string | undefined {
   return `${y}-${m}-${day}T00:00:00.000Z`
 }
 
+type TransferData = Partial<Record<'itemType' | 'account' | 'fromAccount' | 'toAccount', unknown>>
+
+/** Both ends of a transfer are needed, or it would not show up in any budget */
+const validateTransferAccount = (
+  value: unknown,
+  { siblingData: { itemType, fromAccount, toAccount } }: { siblingData: TransferData },
+) => {
+  if (itemType !== 'transfer') return true
+  if (!value) return 'Choose an account.'
+  return String(fromAccount) !== String(toAccount) || 'Choose two different accounts.'
+}
+
 export const RecurringItems: CollectionConfig = {
   slug: 'recurring-items',
   admin: {
@@ -40,6 +52,17 @@ export const RecurringItems: CollectionConfig = {
           itemType?: string
           expenseMode?: string
           expenseCategory?: unknown
+          account?: unknown
+          fromAccount?: unknown
+          toAccount?: unknown
+        }
+
+        // Turning an item into a transfer keeps the account it already had as one end
+        if (next.itemType === 'transfer') {
+          const account = next.account || originalDoc?.account
+          if (originalDoc?.itemType === 'income') data.toAccount = next.toAccount || account
+          else data.fromAccount = next.fromAccount || account
+          data.account = null
         }
 
         if (next.itemType === 'expense' && !next.expenseMode) {
@@ -161,8 +184,12 @@ export const RecurringItems: CollectionConfig = {
       name: 'fromAccount',
       type: 'relationship',
       relationTo: 'accounts',
+      // While the item still has its old account, saving fills this in from it
+      validate: (value: unknown, options: { siblingData: TransferData }) =>
+        (!value && Boolean(options.siblingData.account)) || validateTransferAccount(value, options),
       admin: {
-        description: 'Account to transfer from',
+        description:
+          'Account to transfer from. When you turn an expense into a transfer, leave this empty to keep its account.',
         condition: (data) => data.itemType === 'transfer',
       },
     },
@@ -170,6 +197,7 @@ export const RecurringItems: CollectionConfig = {
       name: 'toAccount',
       type: 'relationship',
       relationTo: 'accounts',
+      validate: validateTransferAccount,
       admin: {
         description: 'Account to transfer to',
         condition: (data) => data.itemType === 'transfer',

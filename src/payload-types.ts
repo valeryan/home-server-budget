@@ -226,7 +226,7 @@ export interface Payee {
   createdAt: string;
 }
 /**
- * Bank accounts, credit cards, and cash accounts
+ * Bank accounts, credit cards, loans, and cash accounts
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "accounts".
@@ -243,7 +243,7 @@ export interface Account {
    */
   isDefault?: boolean | null;
   description?: string | null;
-  accountType: 'checking' | 'savings' | 'credit_card' | 'cash' | 'investment' | 'other';
+  accountType: 'checking' | 'savings' | 'credit_card' | 'loan' | 'cash' | 'investment' | 'other';
   /**
    * The initial balance of this account
    */
@@ -439,7 +439,7 @@ export interface RecurringItem {
    */
   account?: (string | null) | Account;
   /**
-   * Account to transfer from
+   * Account to transfer from. When you turn an expense into a transfer, leave this empty to keep its account.
    */
   fromAccount?: (string | null) | Account;
   /**

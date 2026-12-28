@@ -103,6 +103,8 @@ export interface FrontendDashboardData {
   transactionOptions: {
     incomeCategories: FrontendTransactionOption[]
     expenseCategories: FrontendTransactionOption[]
+    /** Recurring items that are spending limits in this budget */
+    spendingLimits: FrontendTransactionOption[]
     payees: FrontendTransactionOption[]
     accounts: FrontendAccountOption[]
   }
@@ -143,7 +145,7 @@ function asCurrencyOption(doc: { id: string; name: string }) {
 
 function buildCategoryBreakdown(
   plannedItems: BudgetItem[],
-  actualItems: BudgetItem[],
+  actualItems: Pick<BudgetItem | TransferItem, 'amount' | 'categoryName'>[],
 ): FrontendCategoryBreakdown[] {
   const map = new Map<string, FrontendCategoryBreakdown>()
 
@@ -408,7 +410,7 @@ export async function getFrontendDashboardData(args?: {
       upcomingItems: [],
       categoryBreakdown: [],
       trend: [],
-      transactionOptions,
+      transactionOptions: { ...transactionOptions, spendingLimits: [] },
     }
   }
 
@@ -464,7 +466,9 @@ export async function getFrontendDashboardData(args?: {
   }
   const toUtcDayEnd = (iso: string) => {
     const d = new Date(iso)
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999)).toISOString()
+    return new Date(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999),
+    ).toISOString()
   }
 
   const budgetStart = selectedBudget ? toUtcDayStart(selectedBudget.startDate) : null
@@ -602,6 +606,12 @@ export async function getFrontendDashboardData(args?: {
     }
   })
 
+  const spendingLimits = new Map<string, FrontendTransactionOption>()
+  projection?.plannedItems.expenses.forEach(({ recurringMode, recurringItemId, name }) => {
+    if (recurringMode !== 'fund' || !recurringItemId) return
+    spendingLimits.set(recurringItemId, { id: recurringItemId, name })
+  })
+
   return {
     wizardComplete,
     setupStatus,
@@ -620,12 +630,12 @@ export async function getFrontendDashboardData(args?: {
         )
       : [],
     categoryBreakdown: projection
-      ? buildCategoryBreakdown(
-          projection.plannedItems.expenses,
-          projection.items.expenses.filter((item) => item.isActual),
-        )
+      ? buildCategoryBreakdown(projection.plannedItems.expenses, [
+          ...projection.items.expenses.filter((item) => item.isActual),
+          ...projection.items.transfers.filter((item) => item.isActual && item.categoryId),
+        ])
       : [],
     trend: Array.from(trendMap.values()),
-    transactionOptions,
+    transactionOptions: { ...transactionOptions, spendingLimits: [...spendingLimits.values()] },
   }
 }

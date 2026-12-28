@@ -17,7 +17,7 @@ export type ActivityRow =
 
 interface SpendingActivityProps {
   rows: ActivityRow[]
-  openingBalance?: number | null
+  openingBalance?: string | null
   budgetId?: string | null
   isLinkedAccount?: boolean
 }
@@ -101,7 +101,7 @@ export function SpendingActivity({
             <span className="sp-row-category">—</span>
             <span className="sp-row-date">Period start</span>
             <div className="sp-row-amount">
-              <strong>{formatCurrency(openingBalance!)}</strong>
+              <strong>{openingBalance}</strong>
             </div>
           </div>
         )}
@@ -208,7 +208,7 @@ export function SpendingActivity({
             <span className="sp-row-category">—</span>
             <span className="sp-row-date">Period start</span>
             <div className="sp-row-amount">
-              <strong>{formatCurrency(openingBalance!)}</strong>
+              <strong>{openingBalance}</strong>
             </div>
           </div>
         )}

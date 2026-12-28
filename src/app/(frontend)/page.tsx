@@ -1,6 +1,8 @@
 import { FrontendToolbar } from '@/app/(frontend)/_components/FrontendToolbar'
 import { UpcomingItemsCard } from '@/app/(frontend)/_components/UpcomingItemsCard'
 import { getFrontendDashboardData } from '@/app/(frontend)/_lib/dashboard'
+import { formatBalance } from '@/domain/accounts/balance'
+import { getBudgetRemaining } from '@/domain/budgets/budgetRemaining'
 import { formatCurrency, formatDate } from '@/shared/formatting'
 import Link from 'next/link'
 
@@ -52,18 +54,6 @@ function renderSetupPage(data: Awaited<ReturnType<typeof getFrontendDashboardDat
   )
 }
 
-function getBudgetRemaining(data: Awaited<ReturnType<typeof getFrontendDashboardData>>) {
-  if (!data.projection) return 0
-  const plannedExpenses = data.projection.plannedItems.expenses.reduce(
-    (sum, item) => sum + item.amount,
-    0,
-  )
-  const actualExpenses = data.projection.items.expenses
-    .filter((item) => item.isActual)
-    .reduce((sum, item) => sum + item.amount, 0)
-  return plannedExpenses - actualExpenses
-}
-
 export default async function HomePage(props: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>
 }) {
@@ -113,7 +103,7 @@ export default async function HomePage(props: {
     )
   }
 
-  const budgetRemaining = getBudgetRemaining(data)
+  const budgetRemaining = data.projection ? getBudgetRemaining(data.projection) : 0
   const trendMax = Math.max(...data.trend.map((item) => Math.max(item.income, item.expenses)), 1)
 
   return (
@@ -143,7 +133,10 @@ export default async function HomePage(props: {
         <article className="budget-stat-card budget-card-glow">
           <span className="budget-stat-label">Current Balance</span>
           <strong className="budget-stat-value">
-            {formatCurrency(data.selectedAccount?.currentBalance || 0)}
+            {formatBalance(
+              data.selectedAccount?.accountType,
+              data.selectedAccount?.currentBalance || 0,
+            )}
           </strong>
         </article>
         <article className="budget-stat-card">
@@ -161,7 +154,10 @@ export default async function HomePage(props: {
         <article className="budget-stat-card">
           <span className="budget-stat-label">Projected End</span>
           <strong className="budget-stat-value">
-            {formatCurrency(data.projection?.projectedBalance || 0)}
+            {formatBalance(
+              data.selectedAccount?.accountType,
+              data.projection?.projectedBalance || 0,
+            )}
           </strong>
         </article>
         <article className="budget-stat-card">
@@ -188,7 +184,10 @@ export default async function HomePage(props: {
             <div>
               <span className="budget-metric-label">Starting Balance</span>
               <strong className="budget-metric-value">
-                {formatCurrency(data.projection?.startingBalance || 0)}
+                {formatBalance(
+                  data.selectedAccount?.accountType,
+                  data.projection?.startingBalance || 0,
+                )}
               </strong>
             </div>
             <div>

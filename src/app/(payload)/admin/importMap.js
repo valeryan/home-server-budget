@@ -1,9 +1,11 @@
-import { CurrencyCell as CurrencyCell_187d8c6b2be9afa35666da4bac633952 } from '@/payload/admin/cells/CurrencyCell'
+import { BalanceCell as BalanceCell_dbf6faa7d7b0c342987cd05a2672471f } from '@/payload/admin/cells/BalanceCell'
+import { BalanceField as BalanceField_2e4c7f4a601e31578520e13ab0a5169e } from '@/payload/admin/fields/BalanceField'
 import { RecalculateBalanceButton as RecalculateBalanceButton_ec735b5abea6ad3ddd1c1073ac68978a } from '@/payload/admin/actions/RecalculateBalanceButton'
 import { CompoundingScheduleLabel as CompoundingScheduleLabel_e55c38b0610799dff194927497887f8f } from '@/payload/admin/fields/FieldsetLabel'
 import { ScheduleDetailsLabel as ScheduleDetailsLabel_e55c38b0610799dff194927497887f8f } from '@/payload/admin/fields/FieldsetLabel'
 import { TellerConnectButton as TellerConnectButton_aa6f7d1d9e3738771cf89ffcf9a9753c } from '@/payload/admin/actions/TellerConnectButton'
 import { SyncedTransactionBadge as SyncedTransactionBadge_8bd5e25f5160be951ad8245de997ab79 } from '@/payload/admin/cells/SyncedTransactionBadge'
+import { CurrencyCell as CurrencyCell_187d8c6b2be9afa35666da4bac633952 } from '@/payload/admin/cells/CurrencyCell'
 import { RecurringItemCategoryCell as RecurringItemCategoryCell_67442fdd1acccaaf9e1aeabee746048c } from '@/payload/admin/cells/RecurringItemCategoryCell'
 import { RecurringScheduleLabel as RecurringScheduleLabel_e55c38b0610799dff194927497887f8f } from '@/payload/admin/fields/FieldsetLabel'
 import { BudgetProjections as BudgetProjections_1f852a8a3ee13da5fd63fe96ef1eca8a } from '@/payload/admin/dashboard/BudgetProjections'
@@ -37,12 +39,14 @@ import { CollectionCards as CollectionCards_f9c02e79a4aed9a3924487c0cd4cafb1 } f
 
 /** @type import('payload').ImportMap */
 export const importMap = {
-  "@/payload/admin/cells/CurrencyCell#CurrencyCell": CurrencyCell_187d8c6b2be9afa35666da4bac633952,
+  "@/payload/admin/cells/BalanceCell#BalanceCell": BalanceCell_dbf6faa7d7b0c342987cd05a2672471f,
+  "@/payload/admin/fields/BalanceField#BalanceField": BalanceField_2e4c7f4a601e31578520e13ab0a5169e,
   "@/payload/admin/actions/RecalculateBalanceButton#RecalculateBalanceButton": RecalculateBalanceButton_ec735b5abea6ad3ddd1c1073ac68978a,
   "@/payload/admin/fields/FieldsetLabel#CompoundingScheduleLabel": CompoundingScheduleLabel_e55c38b0610799dff194927497887f8f,
   "@/payload/admin/fields/FieldsetLabel#ScheduleDetailsLabel": ScheduleDetailsLabel_e55c38b0610799dff194927497887f8f,
   "@/payload/admin/actions/TellerConnectButton#TellerConnectButton": TellerConnectButton_aa6f7d1d9e3738771cf89ffcf9a9753c,
   "@/payload/admin/cells/SyncedTransactionBadge#SyncedTransactionBadge": SyncedTransactionBadge_8bd5e25f5160be951ad8245de997ab79,
+  "@/payload/admin/cells/CurrencyCell#CurrencyCell": CurrencyCell_187d8c6b2be9afa35666da4bac633952,
   "@/payload/admin/cells/RecurringItemCategoryCell#RecurringItemCategoryCell": RecurringItemCategoryCell_67442fdd1acccaaf9e1aeabee746048c,
   "@/payload/admin/fields/FieldsetLabel#RecurringScheduleLabel": RecurringScheduleLabel_e55c38b0610799dff194927497887f8f,
   "@/payload/admin/dashboard/BudgetProjections#BudgetProjections": BudgetProjections_1f852a8a3ee13da5fd63fe96ef1eca8a,

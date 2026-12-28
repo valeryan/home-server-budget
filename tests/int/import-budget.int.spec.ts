@@ -190,6 +190,16 @@ describe('importBudget', () => {
     expect(payload.db).toEqual(before)
   })
 
+  it('skips items that were moved to another account or made a transfer', async () => {
+    const payload = fakePayload()
+    await run(payload)
+    const items = payload.db['recurring-items']
+    items[1].account = 'credit-line'
+    Object.assign(items[2], { itemType: 'transfer', account: null })
+
+    expect(await run(payload)).toMatchObject({ created: 0 })
+  })
+
   it.each([
     ['a bad date', { bills: [{ ...withDue('Prime'), date: '2026-02-30' }] }, 'Prime'],
     ['no budget start', { budgets: { frequency: 'biweekly', date: '' } }, 'budget starts'],

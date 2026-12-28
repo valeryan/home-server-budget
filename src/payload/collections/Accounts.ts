@@ -3,6 +3,7 @@ import {
   getScheduleOptions,
   scheduleRequiresDetails,
 } from '@/domain/schedules'
+import { ACCOUNT_TYPES } from '@/domain/accounts/balance'
 import type { CollectionConfig } from 'payload'
 import { authenticatedOnly } from '@/payload/access'
 
@@ -11,10 +12,17 @@ export const Accounts: CollectionConfig = {
   admin: {
     useAsTitle: 'name',
     defaultColumns: ['name', 'accountType', 'currentBalance'],
-    description: 'Bank accounts, credit cards, and cash accounts',
+    description: 'Bank accounts, credit cards, loans, and cash accounts',
     group: '⚙️ System',
   },
   access: authenticatedOnly,
+  hooks: {
+    beforeChange: [
+      // Until there are transactions, the account holds what it started with
+      ({ data, operation }) =>
+        operation === 'create' ? { ...data, currentBalance: data.startingBalance } : data,
+    ],
+  },
   fields: [
     {
       name: 'name',
@@ -54,14 +62,7 @@ export const Accounts: CollectionConfig = {
       name: 'accountType',
       type: 'select',
       required: true,
-      options: [
-        { label: 'Checking', value: 'checking' },
-        { label: 'Savings', value: 'savings' },
-        { label: 'Credit Card', value: 'credit_card' },
-        { label: 'Cash', value: 'cash' },
-        { label: 'Investment', value: 'investment' },
-        { label: 'Other', value: 'other' },
-      ],
+      options: [...ACCOUNT_TYPES],
     },
     {
       name: 'startingBalance',
@@ -71,7 +72,8 @@ export const Accounts: CollectionConfig = {
       admin: {
         description: 'The initial balance of this account',
         components: {
-          Cell: '@/payload/admin/cells/CurrencyCell#CurrencyCell',
+          Cell: '@/payload/admin/cells/BalanceCell#BalanceCell',
+          Field: '@/payload/admin/fields/BalanceField#BalanceField',
         },
       },
     },
@@ -84,7 +86,8 @@ export const Accounts: CollectionConfig = {
         description: 'The current balance (updated automatically by transactions)',
         readOnly: true,
         components: {
-          Cell: '@/payload/admin/cells/CurrencyCell#CurrencyCell',
+          Cell: '@/payload/admin/cells/BalanceCell#BalanceCell',
+          Field: '@/payload/admin/fields/BalanceField#BalanceField',
         },
       },
     },

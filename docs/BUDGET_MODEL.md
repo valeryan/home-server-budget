@@ -6,7 +6,7 @@ This document describes the main collections and how they relate to each other i
 
 ### Accounts
 
-Financial accounts that hold balances, such as checking, savings, and credit cards.
+Financial accounts that hold balances, such as checking, savings, credit cards, and loans.
 
 Important fields include:
 
@@ -15,6 +15,10 @@ Important fields include:
 - `startingBalance`
 - `currentBalance`
 - optional Teller connection fields
+
+A balance is what the account is worth, so a credit card, loan, or line of credit has a negative one.
+The app asks for and shows these as the amount owed. Spending from the account raises that amount,
+and a transfer to it lowers it.
 
 ### Income Categories and Expense Categories
 
@@ -48,6 +52,9 @@ Depending on type, a recurring item can reference:
 Expense items are either `single` (shown as "Bill", paid by one transaction) or `fund` (shown as
 "Spending limit", an amount reserved for a category, such as groceries). Projected expenses include actual spending in a
 fund's category plus whatever is left of the fund. Overspending counts in full.
+
+An expense or a transfer can also be linked to a spending limit to count toward it, whatever its
+category. An allowance is used up the same way whether it is spent or moved to savings.
 
 ### Budgets
 

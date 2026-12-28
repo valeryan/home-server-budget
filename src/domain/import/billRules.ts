@@ -3,9 +3,18 @@ import { getSchedule, getScheduleOptions, scheduleRequiresDetails } from '@/doma
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
-/** Identifies a recurring item, so an import never adds the same one to an account twice. */
-export function billKey(accountId: string, bill: { itemType: string; name: string }): string {
-  return `${accountId}/${bill.itemType}:${bill.name.trim().toLowerCase()}`
+/** Identifies a line, so an import never adds the same one twice. */
+export function billKey(bill: { itemType: string; name: string }): string {
+  return `${bill.itemType}:${bill.name.trim().toLowerCase()}`
+}
+
+/**
+ * The lines a recurring item stands for. Imported items may since have moved to another account
+ * or become a transfer, so the account doesn't matter and a transfer stands for either kind.
+ */
+export function itemKeys({ itemType, name }: { itemType: string; name: string }): string[] {
+  const kinds = itemType === 'transfer' ? ['income', 'expense'] : [itemType]
+  return kinds.map((kind) => billKey({ itemType: kind, name }))
 }
 
 export function isCalendarDay(value: unknown): value is string {

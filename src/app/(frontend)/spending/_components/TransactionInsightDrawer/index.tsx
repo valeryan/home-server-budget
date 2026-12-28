@@ -18,6 +18,7 @@ interface Category {
   name: string
 }
 interface RecurringItem {
+  expenseMode?: 'single' | 'fund' | null
   id: string
   name: string
   amount: number
@@ -65,6 +66,7 @@ export function TransactionInsightDrawer({
   onSaved,
 }: TransactionInsightDrawerProps) {
   const router = useRouter()
+  const isTransfer = transaction.type === 'transfer'
 
   const [loading, setLoading] = useState(true)
   const [analyzing, setAnalyzing] = useState(false)
@@ -122,12 +124,11 @@ export function TransactionInsightDrawer({
         setCategories(catData.docs || [])
 
         // Load recurring items
-        const recurringFilter =
-          transaction.type === 'expense'
-            ? '&where[or][0][expenseMode][equals]=single&where[or][1][expenseMode][exists]=false'
-            : ''
+        // A transfer can use up a spending limit, just like an expense
+        const limits =
+          transaction.type === 'transfer' ? '&where[or][1][expenseMode][equals]=fund' : ''
         const riRes = await fetch(
-          `/api/recurring-items?limit=200&sort=name&where[itemType][equals]=${transaction.type}${recurringFilter}`,
+          `/api/recurring-items?limit=200&sort=name&where[or][0][itemType][equals]=${transaction.type}${limits}`,
         )
         const riData = await riRes.json()
         setRecurringItems(riData.docs || [])
@@ -236,9 +237,11 @@ export function TransactionInsightDrawer({
       const body: Record<string, unknown> = {
         transactionId: transaction.id,
         insightId: insightDoc?.id,
-        displayTitle: derivedDisplayTitle,
-        payeeId: matchedPayee?.id || null,
-        payeeName: !matchedPayee && payeeText.trim() ? payeeText.trim() : undefined,
+        ...(!isTransfer && {
+          displayTitle: derivedDisplayTitle,
+          payeeId: matchedPayee?.id || null,
+          payeeName: !matchedPayee && payeeText.trim() ? payeeText.trim() : undefined,
+        }),
         recurringItemId: recurringItemId || null,
         createRule,
       }
@@ -281,7 +284,6 @@ export function TransactionInsightDrawer({
       (r): r is RecurringItem => typeof r === 'object' && r !== null && 'id' in r,
     ) ?? []
 
-  const isTransfer = transaction.type === 'transfer'
   const isRuleOverride = Boolean(transaction.ruleOverride)
 
   return (
@@ -388,24 +390,28 @@ export function TransactionInsightDrawer({
                     ))}
                   </select>
                 </div>
+              </div>
+            )}
 
-                {recurringItems.length > 0 && (
-                  <div className={styles.field}>
-                    <label className={styles.label}>Link to recurring item</label>
-                    <select
-                      className={styles.select}
-                      value={recurringItemId}
-                      onChange={(e) => setRecurringItemId(e.target.value)}
-                    >
-                      <option value="">— none —</option>
-                      {recurringItems.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name} ({formatCurrency(r.amount)})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+            {recurringItems.length > 0 && (
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="linked-item">
+                  Link to recurring item
+                </label>
+                <select
+                  id="linked-item"
+                  className={styles.select}
+                  value={recurringItemId}
+                  onChange={(e) => setRecurringItemId(e.target.value)}
+                >
+                  <option value="">— none —</option>
+                  {recurringItems.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.expenseMode === 'fund' ? 'limit ' : ''}
+                      {formatCurrency(r.amount)})
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

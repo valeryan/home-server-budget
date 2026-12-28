@@ -1,5 +1,5 @@
 import { ImportBudget } from '@/app/(frontend)/import/_components/ImportBudget'
-import { billKey } from '@/domain/import/billRules'
+import { itemKeys } from '@/domain/import/billRules'
 import { getPayloadClient } from '@/payload/client'
 import { seed } from '@/payload/seed'
 import { headers as getHeaders } from 'next/headers'
@@ -50,7 +50,7 @@ export default async function ImportPage() {
         incomeCategories={incomeCategories.docs.map((c) => c.name)}
         expenseCategories={expenseCategories.docs.map((c) => c.name)}
         existingPayees={payees.docs.map((p) => p.name)}
-        existing={recurringItems.docs.map((item) => billKey(String(item.account), item))}
+        existing={recurringItems.docs.flatMap(itemKeys)}
       />
     </div>
   )

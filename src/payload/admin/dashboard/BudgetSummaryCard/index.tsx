@@ -1,4 +1,5 @@
 import React from 'react'
+import { formatBalance } from '@/domain/accounts/balance'
 import type { BudgetProjection } from '@/domain/budgets/types'
 import { formatCurrency } from '@/shared/formatting'
 import styles from './styles.module.scss'
@@ -45,7 +46,7 @@ export const BudgetSummaryCard: React.FC<BudgetSummaryCardProps> = ({
         {nav && <div className={styles.headerNav}>{nav}</div>}
         <div className={styles.currentBalance}>
           <span className={styles.label}>Account Balance:</span>
-          <span className={styles.value}>{formatCurrency(projections.currentAccountBalance)}</span>
+          <span className={styles.value}>{formatBalance(projections.accountType, projections.currentAccountBalance)}</span>
         </div>
       </div>
       
@@ -54,7 +55,7 @@ export const BudgetSummaryCard: React.FC<BudgetSummaryCardProps> = ({
         <div className={styles.card}>
             <div className={styles.cardLabel}>Starting Balance</div>
             <div className={styles.cardValue}>
-               {formatCurrency(projections.startingBalance)}
+               {formatBalance(projections.accountType, projections.startingBalance)}
             </div>
         </div>
 
@@ -110,7 +111,7 @@ export const BudgetSummaryCard: React.FC<BudgetSummaryCardProps> = ({
                       : ''
                   }`}
                 >
-                  {formatCurrency(projections.projectedBalance)}
+                  {formatBalance(projections.accountType, projections.projectedBalance)}
                 </div>
             </div>
              {/* Subtle indicator bar at the bottom */}

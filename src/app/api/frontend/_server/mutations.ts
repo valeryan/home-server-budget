@@ -16,6 +16,7 @@ export interface CreateFrontendTransactionInput {
   payeeId?: string | null
   payeeName?: string | null
   toAccountId?: string | null
+  /** The planned item this is for, or the spending limit it uses */
   recurringItemId?: string
 }
 

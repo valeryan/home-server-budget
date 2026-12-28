@@ -25,24 +25,17 @@ import { getPayloadClient } from '@/payload/client'
 import type { NextRequest } from 'next/server'
 import { NextResponse } from 'next/server'
 
-async function assertRecurringItemCanBeLinked(
+async function isSpendingLimit(
   payload: Awaited<ReturnType<typeof getPayloadClient>>,
   recurringItemId?: string | null,
-) {
-  if (!recurringItemId) return
-
-  const recurringItem = await payload.findByID({
+): Promise<boolean> {
+  if (!recurringItemId) return false
+  const item = await payload.findByID({
     collection: 'recurring-items',
     id: recurringItemId,
     depth: 0,
   })
-
-  if (
-    recurringItem.itemType === 'expense' &&
-    (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
-  ) {
-    throw new Error('A spending limit cannot be linked to individual transactions.')
-  }
+  return item.itemType === 'expense' && item.expenseMode === 'fund'
 }
 
 function getRelationId(value: unknown): string | null {
@@ -275,12 +268,13 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'transactionId is required' }, { status: 400 })
     }
 
-    if (recurringItemId !== undefined) {
-      await assertRecurringItemCanBeLinked(payload, recurringItemId)
-    }
+    const linksToLimit = await isSpendingLimit(payload, recurringItemId)
 
     const tx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 1 })
     if (!tx) return NextResponse.json({ error: 'Transaction not found' }, { status: 404 })
+    if (linksToLimit && tx.type === 'income') {
+      throw new Error('Income cannot be linked to a spending limit.')
+    }
 
     const matchedRule = await findMatchingRule(payload, {
       description: tx.description as string,
@@ -407,7 +401,7 @@ export async function PATCH(req: NextRequest) {
       if (payeeId) insightUpdate.acceptedPayee = payeeId
       if (expenseCategoryId) insightUpdate.acceptedExpenseCategory = expenseCategoryId
       if (incomeCategoryId) insightUpdate.acceptedIncomeCategory = incomeCategoryId
-      if (recurringItemId) insightUpdate.acceptedRecurringItem = recurringItemId
+      if (recurringItemId && !linksToLimit) insightUpdate.acceptedRecurringItem = recurringItemId
       if (accept) insightUpdate.status = 'accepted'
 
       if (Object.keys(insightUpdate).length > 0) {
@@ -446,7 +440,8 @@ export async function PATCH(req: NextRequest) {
         if (payeeId) ruleData.payee = payeeId
         if (expenseCategoryId) ruleData.expenseCategory = expenseCategoryId
         if (incomeCategoryId) ruleData.incomeCategory = incomeCategoryId
-        if (recurringItemId) ruleData.recurringItem = recurringItemId
+        // Linking to a spending limit is a choice about this transaction only
+        if (recurringItemId && !linksToLimit) ruleData.recurringItem = recurringItemId
 
         const existingRules = await payload.find({
           collection: 'match-rules',

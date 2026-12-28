@@ -1,10 +1,12 @@
 'use client'
 
+import { formatBalance } from '@/domain/accounts/balance'
 import { useDocumentInfo, useFormFields } from '@payloadcms/ui'
 import React, { useEffect, useState } from 'react'
 import styles from './styles.module.scss'
 
 interface Projections {
+  accountType?: string
   startingBalance: number
   currentAccountBalance: number
   income: number
@@ -98,12 +100,12 @@ export const BudgetProjections: React.FC = () => {
       <div className={styles.grid}>
         <div className={styles.row}>
           <span className={styles.label}>Starting Balance:</span>
-          <span className={styles.value}>${projections.startingBalance.toFixed(2)}</span>
+          <span className={styles.value}>{formatBalance(projections.accountType, projections.startingBalance)}</span>
         </div>
 
         <div className={styles.row}>
           <span className={styles.label}>Current Account Balance:</span>
-          <span className={styles.value}>${projections.currentAccountBalance.toFixed(2)}</span>
+          <span className={styles.value}>{formatBalance(projections.accountType, projections.currentAccountBalance)}</span>
         </div>
 
         <div className={styles.row}>
@@ -142,7 +144,7 @@ export const BudgetProjections: React.FC = () => {
               projections.projectedBalance >= 0 ? styles.income : styles.expense
             }`}
           >
-            ${projections.projectedBalance.toFixed(2)}
+            {formatBalance(projections.accountType, projections.projectedBalance)}
           </span>
         </div>
       </div>

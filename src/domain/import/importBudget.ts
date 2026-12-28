@@ -4,7 +4,7 @@
  * running an import again, or after a failure part way, is safe.
  */
 
-import { billKey, validateBill, validateBudgetSchedule } from '@/domain/import/billRules'
+import { billKey, itemKeys, validateBill, validateBudgetSchedule } from '@/domain/import/billRules'
 import type { ImportRequest, ImportResult } from '@/domain/import/types'
 import type { ScheduleType } from '@/domain/schedules'
 import type { RecurringItem } from '@/payload-types'
@@ -88,11 +88,10 @@ export async function importBudget(
 
   const existing = await payload.find({
     collection: 'recurring-items',
-    where: { account: { equals: accountId } },
     depth: 0,
     pagination: false,
   })
-  const seen = new Set(existing.docs.map((item) => billKey(accountId, item)))
+  const seen = new Set(existing.docs.flatMap(itemKeys))
   const skipped: string[] = []
   let created = 0
 
@@ -104,7 +103,7 @@ export async function importBudget(
   for (const name of request.payees) await payees.findOrCreate(name)
 
   for (const bill of bills) {
-    const key = billKey(accountId, bill)
+    const key = billKey(bill)
     if (seen.has(key)) {
       skipped.push(bill.name.trim())
       continue

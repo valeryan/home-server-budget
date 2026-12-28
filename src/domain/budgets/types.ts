@@ -40,12 +40,16 @@ export interface TransferItem extends BaseItem {
   direction: 'in' | 'out'
   otherAccountId: string | null
   otherAccountName: string | null
+  /** Set when money moved out is linked to a spending limit */
+  categoryId?: string | null
+  categoryName?: string | null
   recurringItemId?: string | null
 }
 
 export type TransactionItem = BudgetItem | TransferItem
 
 export interface BudgetProjection {
+  accountType: string
   startingBalance: number
   currentAccountBalance: number
   income: number

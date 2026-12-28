@@ -29,14 +29,15 @@ interface ImportBudgetProps {
   incomeCategories: string[]
   expenseCategories: string[]
   existingPayees: string[]
-  /** billKey of every recurring item already in the app */
+  /** itemKeys of every recurring item already in the app */
   existing: string[]
 }
 
 const lower = (names: string[]) => names.map((name) => name.trim().toLowerCase())
 
-const usesOwnCategory = (bill: ParsedBill) =>
-  bill.categoryName.trim().toLowerCase() === bill.name.trim().toLowerCase()
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+const usesOwnCategory = (bill: ParsedBill) => sameName(bill.categoryName, bill.name)
 
 async function readError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null)
@@ -66,7 +67,7 @@ export function ImportBudget({
   const [result, setResult] = useState<ImportResult | null>(null)
 
   const existingKeys = new Set(existing)
-  const alreadyAdded = (bill: ParsedBill) => existingKeys.has(billKey(accountId, bill))
+  const alreadyAdded = (bill: ParsedBill) => existingKeys.has(billKey(bill))
 
   const needsBudgets = !accounts.find(({ id }) => id === accountId)?.hasBudgetSchedule
   const budgets = needsBudgets ? { frequency: budgetFrequency, date: budgetStart } : null
@@ -87,6 +88,23 @@ export function ImportBudget({
     )
     .sort((a, b) => b.bill.used - a.bill.used)
   const addedCategories = newCategories.filter(({ bill }) => usesOwnCategory(bill))
+
+  /** The app's categories, then the ones ticked from the sheet and any others already picked for a line */
+  const categoryOptions = (itemType: ParsedBill['itemType']) => {
+    const names = [
+      ...(itemType === 'income' ? incomeCategories : expenseCategories),
+      ...addedCategories
+        .filter(({ bill }) => bill.itemType === itemType)
+        .map(({ bill }) => bill.name.trim()),
+      ...(sheet?.bills ?? [])
+        .filter((bill) => bill.itemType === itemType && !alreadyAdded(bill))
+        .map((bill) => bill.categoryName.trim()),
+    ].filter(Boolean)
+    const lowerNames = lower(names)
+    return names
+      .filter((name, index) => lowerNames.indexOf(name.toLowerCase()) === index)
+      .sort((a, b) => a.localeCompare(b))
+  }
 
   const applyDueDates = (use: boolean, all: ParsedSheet[]) => {
     setUseDueDates(use)
@@ -184,12 +202,19 @@ export function ImportBudget({
         {result.skipped.length > 0 && (
           <p className={controls.meta}>Already there, so skipped: {result.skipped.join(', ')}.</p>
         )}
+        <p className={controls.meta}>
+          Is something paid from another account, or moved to one, like savings or a loan payment?
+          Add that account, then open the item to change its account or make it a transfer.
+        </p>
         <div className={controls.actions}>
           <Link className="budget-button" href={`/?account=${result.accountId}`}>
             See the budget
           </Link>
           <Link className="budget-button-secondary" href="/admin/collections/recurring-items">
             Edit recurring items
+          </Link>
+          <Link className="budget-button-secondary" href="/admin/collections/accounts/create">
+            Add an account
           </Link>
         </div>
       </section>
@@ -201,6 +226,7 @@ export function ImportBudget({
       .map((bill, index) => ({ bill, index }))
       .filter(({ bill }) => bill.itemType === itemType)
     if (rows.length === 0) return null
+    const options = categoryOptions(itemType)
 
     return (
       <section className={styles.panel}>
@@ -293,12 +319,17 @@ export function ImportBudget({
                       </td>
                     )}
                     <td>
-                      <input
+                      <select
                         aria-label={`Category for ${bill.name}`}
-                        list={`${itemType}-categories`}
-                        value={bill.categoryName}
+                        value={options.find((name) => sameName(name, bill.categoryName)) ?? ''}
                         onChange={(e) => change(index, { categoryName: e.target.value })}
-                      />
+                      >
+                        {options.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td>
                       <select
@@ -344,8 +375,10 @@ export function ImportBudget({
           Categories from your sheet ({addedCategories.length} to add)
         </h2>
         <p className={controls.meta}>
-          You already have the app’s own categories. These lines aren’t among them, shown with how
-          many transactions use each. Tick a line to make it a category too.
+          A category is a label for grouping money, like Food or Housing. Bills and spending limits
+          are the amounts you plan, and each one goes in a category. Every line below can use the
+          categories you already have. These lines aren’t categories yet, so tick any you want to
+          add to the Category lists too. The number is how many transactions use the line.
         </p>
         <div className={styles.payees}>
           {newCategories.map(({ bill, index }) => (
@@ -520,16 +553,6 @@ export function ImportBudget({
 
       {sheet && (
         <>
-          <datalist id="income-categories">
-            {incomeCategories.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-          <datalist id="expense-categories">
-            {expenseCategories.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
           {dueCount > 0 && (
             <label className={styles.option}>
               <input
@@ -541,9 +564,9 @@ export function ImportBudget({
               dates
             </label>
           )}
+          {renderCategories()}
           {renderGroup('income', 'Income')}
           {renderGroup('expense', 'Bills and spending')}
-          {renderCategories()}
           {renderPayees()}
         </>
       )}

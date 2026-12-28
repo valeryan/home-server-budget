@@ -345,6 +345,19 @@ export async function calculateBudgetProjection(
   // actual expenses, so only the unspent part is added. Overspending adds nothing.
   const fundItems = plannedExpenseItems.filter((item) => item.recurringMode === 'fund')
   const fundIds = new Set(fundItems.map((item) => item.recurringItemId))
+
+  // An expense or a transfer out can be linked to a fund, whatever its own category is
+  const actualItems = [
+    ...expenseItems,
+    ...transferItems.filter((item) => item.direction === 'out'),
+  ].filter((item) => item.isActual)
+  actualItems.forEach((item) => {
+    const fund = fundItems.find((fundItem) => fundItem.recurringItemId === item.recurringItemId)
+    if (!item.recurringItemId || !fund) return
+    item.categoryId = fund.categoryId
+    item.categoryName = fund.categoryName
+  })
+
   const fundTotals = new Map<string | null, number>()
 
   fundItems.forEach((item) => {
@@ -352,9 +365,9 @@ export async function calculateBudgetProjection(
   })
 
   fundTotals.forEach((total, categoryId) => {
-    const spent = expenseItems
+    const spent = actualItems
       .filter((item) => {
-        if (!item.isActual || !categoryId || item.categoryId !== categoryId) return false
+        if (!categoryId || item.categoryId !== categoryId) return false
         // Transactions that pay a specific recurring bill don't draw from the fund
         const billId = item.recurringItemId || recordedByTransaction.get(item.id)
         return !billId || fundIds.has(billId)
@@ -368,6 +381,7 @@ export async function calculateBudgetProjection(
   })
 
   return {
+    accountType: account.accountType,
     startingBalance: balanceAtPeriodStart,
     currentAccountBalance: account.currentBalance || 0,
     income,
