@@ -55,6 +55,12 @@ services:
     volumes:
       - ollama_data:/root/.ollama
       - ./scripts/ollama-entrypoint.sh:/usr/local/bin/ollama-entrypoint.sh:ro
+    # Run the model on the graphics chip. Remove `devices` on a machine without /dev/dri.
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      # Ollama ignores integrated graphics unless this is set
+      - OLLAMA_IGPU_ENABLE=1
     networks:
       - proxy-net
     # Pull the configured model on startup if it is not already cached.

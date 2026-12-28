@@ -289,8 +289,9 @@ Return JSON with exactly these keys:
     const res = await fetch(`${ollamaUrl}/api/generate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, prompt, stream: false, format: 'json' }),
-      // CPU inference on 7GB model needs time — 90s is safe
+      // think: false stops the model writing hundreds of hidden reasoning tokens first
+      body: JSON.stringify({ model, prompt, stream: false, think: false, format: 'json' }),
+      // Leaves room for loading the model, and for CPU-only machines
       signal: AbortSignal.timeout(90000),
     })
 
