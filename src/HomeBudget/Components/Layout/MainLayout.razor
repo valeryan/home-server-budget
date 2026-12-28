@@ -1,0 +1,19 @@
+@inherits LayoutComponentBase
+
+<header class="topbar">
+    <strong>Home Budget <span class="tag">demo</span></strong>
+    <AuthorizeView>
+        <nav>
+            <NavLink href="" Match="NavLinkMatch.All">Budget</NavLink>
+            <NavLink href="stack">Stack check</NavLink>
+        </nav>
+        <form method="post" action="logout" data-enhance="false">
+            <AntiforgeryToken />
+            <button type="submit" class="link">Log out @context.User.Identity?.Name</button>
+        </form>
+    </AuthorizeView>
+</header>
+
+<main>
+    @Body
+</main>

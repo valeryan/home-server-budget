@@ -1,0 +1,52 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@inject SignInManager<IdentityUser> SignIn
+@inject NavigationManager Navigation
+
+<PageTitle>Log in</PageTitle>
+
+<section class="login">
+    <h1>Log in</h1>
+    <form method="post" @formname="login" @onsubmit="LogInAsync">
+        <AntiforgeryToken />
+        @if (error is not null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>Name <input name="Form.Name" value="@Form.Name" autocomplete="username" required /></label>
+        <label>Password <input name="Form.Password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">Log in</button>
+    </form>
+</section>
+
+@code {
+    private string? error;
+
+    [SupplyParameterFromForm(FormName = "login")]
+    private LoginForm Form { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    protected override void OnInitialized() => Form ??= new();
+
+    private async Task LogInAsync()
+    {
+        var result = await SignIn.PasswordSignInAsync(
+            Form.Name ?? "", Form.Password ?? "", isPersistent: true, lockoutOnFailure: true);
+
+        if (result.Succeeded) Navigation.NavigateTo(SafeReturnUrl(), forceLoad: true);
+        else error = "That name and password didn't work. After five wrong tries, wait 15 minutes.";
+    }
+
+    // Only ever go to a page in this app.
+    private string SafeReturnUrl() =>
+        ReturnUrl is ['/', ..] and not ['/', '/' or '\\', ..] ? ReturnUrl : "/";
+
+    private sealed class LoginForm
+    {
+        public string? Name { get; set; }
+        public string? Password { get; set; }
+    }
+}

@@ -1,181 +1,52 @@
-# Home Server Budget
+# Home Budget
 
-A household budgeting app built with Payload CMS, Next.js, and MongoDB.
+A Blazor demo that proves out the stack for a rebuild of the budget app: ASP.NET Core and Blazor on
+.NET 10, SQLite, TypeScript for browser code, and one Podman container behind the proxy from
+[valeryan/home-server](https://github.com/valeryan/home-server). The numbers in it are made up.
 
-This project is intended to run on a home server behind an existing reverse proxy. In your setup, the app is exposed at `https://${HOST}` from `.env`, for example `https://budget.example.com`.
+The current app is on `main`.
 
-It depends on the separate home-server proxy stack here:
+## Run it on the server
 
-- https://github.com/valeryan/home-server
-
-The app gives you:
-
-- an admin UI for managing accounts, categories, payees, recurring items, budgets, and transactions
-- a setup wizard for first-run configuration
-- budget planning and ledger views
-- optional Teller sync and optional Ollama-powered transaction insights
-
-## Deployment Model
-
-The primary deployment path for this repo is:
-
-- Docker Compose on your home server
-- attached to the proxy Docker network provided by `valeryan/home-server`
-- publicly routed through the hostname in `HOST`
-
-The proxy-related variables in `.env` are part of the normal setup for this project, not optional extras for a separate deployment mode.
-
-## Requirements
-
-- Node.js `24.x`
-- `npm` `10+`
-- MongoDB
-
-## Environment
-
-Copy the example file and fill in the values you need:
-
-```bash
-cp .env.example .env
+```sh
+cp .env.example .env   # then fill in the address
+podman-compose build
+podman-compose up -d --force-recreate
+podman exec -it budget-demo dotnet HomeBudget.dll create-user NAME
 ```
 
-Required for the app:
+`--force-recreate` matters after a rebuild. Without it the old container keeps running.
 
-- `DATABASE_URI`
-- `PAYLOAD_SECRET`
+`create-user` is the only way to add a login. Run it again with the same name to change the password.
 
-Required for your home-server proxy deployment:
+## Settings
 
-- `HOST`
-- `PROXY_HOST`
-- `LE_EMAIL`
+- `.env` holds container values only: the address, the proxy network and the certificate email.
+- `src/HomeBudget/appsettings.json` holds everything the app reads. `Proxy:TrustedNetworks` must match
+  the proxy network's subnet, or the app won't know it is being served over HTTPS.
+- `appsettings.Development.json` is not tracked. Copy `appsettings.Development.example.json` to start one.
 
-Optional integrations:
+The database and the keys that sign the login cookie live in the `data` volume, mounted at `/data`.
 
-- `NEXT_PUBLIC_TELLER_APP_ID`
-- `NEXT_PUBLIC_TELLER_ENV`
-- `OLLAMA_URL`
-- `OLLAMA_MODEL`
+## Develop
 
-## Run On The Server
+Needs the .NET 10 SDK, the ASP.NET Core runtime and targeting pack, and Node, which only compiles
+`src/HomeBudget/Scripts` to JavaScript.
 
-1. Copy the example env file:
-
-```bash
-cp .env.example .env
+```sh
+cd src/HomeBudget
+cp appsettings.Development.example.json appsettings.Development.json
+dotnet run
 ```
 
-2. Set the public hostname and proxy values in `.env`.
+The app applies database migrations when it starts. To add one after changing the model:
 
-3. Make sure the `valeryan/home-server` stack is running and its proxy network matches `PROXY_HOST`.
-
-4. Start the stack:
-
-```bash
-docker compose up -d
+```sh
+dotnet tool restore
+dotnet ef migrations add NAME -o Data/Migrations
 ```
 
-5. Open the app at:
+[docs/BUDGET_MODEL.md](docs/BUDGET_MODEL.md) describes the current app's model, kept for reference.
 
-`https://${HOST}`
-
-6. Open the admin at:
-
-`https://${HOST}/admin`
-
-7. Create your first admin user from the server. This can only be done from the command line:
-
-```bash
-docker compose exec payload npm run create-admin
-```
-
-8. Log in and complete the setup wizard. Once logged in, you can add more users under System → Users.
-
-## Local Development
-
-Local development is supported, but it is not the primary workflow for this project.
-
-1. Install dependencies:
-
-```bash
-npm install
-```
-
-2. Start the app:
-
-```bash
-npm run dev
-```
-
-3. Open the admin locally:
-
-`http://localhost:3000/admin`
-
-4. Create your admin user with `npm run create-admin`, then log in.
-
-5. Use the setup wizard in the admin dashboard to add or review:
-
-- income categories
-- expense categories
-- payees
-- accounts
-- recurring items
-
-The app seeds default income and expense categories on startup, so you can edit those instead of creating everything from scratch.
-
-## Production Build
-
-```bash
-npm run build
-npm start
-```
-
-## Docker Notes
-
-`docker-compose.yml` assumes the app will join the external proxy network created by:
-
-- https://github.com/valeryan/home-server
-
-Make sure:
-
-- `.env` contains the proxy-related values used by `docker-compose.yml`
-- `DATABASE_URI` points at the `mongo` service
-- the external Docker network referenced by `PROXY_HOST` exists because the home-server stack created it
-
-Start the stack with:
-
-```bash
-docker compose up
-```
-
-## Optional Integrations
-
-### Teller
-
-Teller sync requires:
-
-- `NEXT_PUBLIC_TELLER_APP_ID`
-- optional `NEXT_PUBLIC_TELLER_ENV`
-- client certificates at:
-  - `certs/certificate.pem`
-  - `certs/private_key.pem`
-
-Without those, the rest of the app still works.
-
-### Ollama
-
-Ollama-backed transaction insights are optional.
-
-Defaults used by the app:
-
-- `OLLAMA_URL=http://ollama:11434`
-- `OLLAMA_MODEL=qwen2.5:0.5b` in code
-- `docker-compose.yml` defaults `OLLAMA_MODEL` to `gemma4:e2b`
-
-If you want consistent behavior between local code and Docker, set `OLLAMA_MODEL` explicitly in `.env`.
-
-## Docs
-
-- [Getting Started](./docs/GETTING_STARTED.md)
-- [Budget Model](./docs/BUDGET_MODEL.md)
-- [Future Work](./docs/FUTURE_WORK.md)
+`.claude/skills/impeccable` is the [Impeccable](https://github.com/pbakaus/impeccable) design skill,
+version 4.13.21 at commit 4216d6b, copied without its automatic edit hook.

@@ -1,0 +1,25 @@
+<input type="text" inputmode="decimal" autocomplete="off" class="amount"
+       data-column="@Column" aria-label="@Label" disabled="@(!RendererInfo.IsInteractive)"
+       @bind:get="Text" @bind:set="SetAsync" />
+
+@code {
+    [Parameter, EditorRequired] public decimal Value { get; set; }
+    [Parameter] public EventCallback<decimal> ValueChanged { get; set; }
+    [Parameter, EditorRequired] public string Column { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    private const decimal Max = 9_999_999.99m;
+
+    private string Text => Value.ToString("N2");
+
+    // Anything that isn't a sensible amount is ignored, and the cell goes back to what it was.
+    private async Task SetAsync(string? text)
+    {
+        if (!decimal.TryParse(text, NumberStyles.Currency, CultureInfo.CurrentCulture, out var amount) ||
+            amount is < 0 or > Max)
+            return;
+
+        amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (amount != Value) await ValueChanged.InvokeAsync(amount);
+    }
+}
