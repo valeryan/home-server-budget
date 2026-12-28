@@ -67,7 +67,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'accountId is required' }, { status: 400 })
     }
 
-    const account = await payload.findByID({ collection: 'accounts', id: accountId })
+    const account = await payload.findByID({
+      collection: 'accounts',
+      id: accountId,
+      showHiddenFields: true,
+    })
     if (!account) {
       return NextResponse.json({ error: 'Account not found' }, { status: 404 })
     }

@@ -57,6 +57,8 @@ export default buildConfig({
     AppSettings,
     TellerInsights,
   ],
+  // Only accept the login cookie from the app's own origin.
+  csrf: process.env.SERVER_URL ? [process.env.SERVER_URL] : [],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: {

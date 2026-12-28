@@ -19,8 +19,8 @@ services:
       - VIRTUAL_PATH=/ # serve Payload at root
       - VIRTUAL_NETWORK=${PROXY_HOST} # network exposed by the home-server proxy stack
       - VIRTUAL_PORT=3000
-      - LETSENCRYPT_HOST=${HOST}
-      - LETSENCRYPT_EMAIL=${LE_EMAIL}
+      - ACME_HOST=${HOST}
+      - ACME_EMAIL=${LE_EMAIL}
       - SERVER_URL=https://${HOST}
       # Tell Next.js it's behind a proxy
       - HOSTNAME=0.0.0.0
@@ -36,7 +36,8 @@ services:
     container_name: budget-mongo
     restart: unless-stopped
     ports:
-      - '27017:27017'
+      # MongoDB has no password, so only expose it to this machine.
+      - '127.0.0.1:27017:27017'
     command:
       - --storageEngine=wiredTiger
     volumes:
@@ -68,5 +69,5 @@ networks:
   proxy-net:
     # This external network is created and managed by:
     # https://github.com/valeryan/home-server
-    name: home-server_proxy-tier
+    name: proxy-tier
     external: true

@@ -11,6 +11,10 @@ export async function POST(request: NextRequest) {
     }
 
     const payload = await getPayload({ config })
+    const { user } = await payload.auth({ headers: request.headers })
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     // Get all transactions for this account, sorted by date
     const transactions = await payload.find({

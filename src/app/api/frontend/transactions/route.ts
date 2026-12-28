@@ -4,8 +4,13 @@ import { NextRequest, NextResponse } from 'next/server'
 
 export async function POST(request: NextRequest) {
   try {
-    const input = await request.json()
     const payload = await getPayloadClient()
+    const { user } = await payload.auth({ headers: request.headers })
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const input = await request.json()
     const transaction = await createFrontendTransaction(payload, input)
 
     return NextResponse.json({ doc: transaction }, { status: 201 })

@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 export const Payees: CollectionConfig = {
   slug: 'payees',
@@ -7,9 +8,7 @@ export const Payees: CollectionConfig = {
     description: 'People and companies you transact with',
     group: '⚙️ System',
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'name',

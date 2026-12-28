@@ -154,6 +154,7 @@ export interface User {
   resetPasswordExpiration?: string | null;
   salt?: string | null;
   hash?: string | null;
+  resetPasswordRequestedAt?: string | null;
   loginAttempts?: number | null;
   lockUntil?: string | null;
   sessions?:
@@ -330,9 +331,6 @@ export interface Account {
    * Bank/institution name from Teller
    */
   tellerInstitutionName?: string | null;
-  /**
-   * Teller access token (set during Teller Connect)
-   */
   tellerAccessToken?: string | null;
   /**
    * When transactions were last pulled from Teller
@@ -979,6 +977,7 @@ export interface UsersSelect<T extends boolean = true> {
   resetPasswordExpiration?: T;
   salt?: T;
   hash?: T;
+  resetPasswordRequestedAt?: T;
   loginAttempts?: T;
   lockUntil?: T;
   sessions?:

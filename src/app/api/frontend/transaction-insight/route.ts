@@ -24,6 +24,10 @@ import { NextResponse } from 'next/server'
 export async function POST(req: NextRequest) {
   try {
     const payload = await getPayloadClient()
+    const { user } = await payload.auth({ headers: req.headers })
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     const body = (await req.json()) as {
       transactionId?: string
@@ -119,6 +123,10 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const payload = await getPayloadClient()
+    const { user } = await payload.auth({ headers: req.headers })
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     const body = (await req.json()) as {
       insightId?: string

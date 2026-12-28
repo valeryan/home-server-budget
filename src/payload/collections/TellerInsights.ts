@@ -1,4 +1,5 @@
 import type { CollectionAfterChangeHook, CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 /**
  * TellerInsights stores the results of Ollama analysis for bank transaction descriptions.
@@ -130,9 +131,7 @@ export const TellerInsights: CollectionConfig = {
     ],
     listSearchableFields: ['exampleDescription', 'suggestedPayee'],
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   hooks: {
     afterChange: [applyOnAccept],
   },
