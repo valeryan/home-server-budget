@@ -66,7 +66,11 @@ function getExpectedRuleState(
 } | null {
   if (!matchedRule) return null
 
-  const update = buildRuleUpdate(tx, matchedRule)
+  // Start from empty details so only values that come from the rule are expected
+  const update = buildRuleUpdate(
+    { ...tx, expenseDetails: undefined, incomeDetails: undefined },
+    matchedRule,
+  )
   const expenseDetails =
     update.expenseDetails && typeof update.expenseDetails === 'object'
       ? (update.expenseDetails as Record<string, unknown>)
@@ -117,12 +121,16 @@ function isDifferentFromRule(
       ? next.incomeCategoryId
       : getRelationId((tx.incomeDetails as { category?: unknown } | undefined)?.category)
 
+  // Only fields the rule sets can conflict with it; the rest are free to edit
+  const differs = (current: string | null, expected: string | null) =>
+    expected !== null && current !== expected
+
   return (
-    currentDisplayTitle !== expectedRuleState.displayTitle ||
-    currentPayeeId !== expectedRuleState.payeeId ||
-    currentExpenseCategoryId !== expectedRuleState.expenseCategoryId ||
-    currentIncomeCategoryId !== expectedRuleState.incomeCategoryId ||
-    currentRecurringItemId !== expectedRuleState.recurringItemId
+    differs(currentDisplayTitle, expectedRuleState.displayTitle) ||
+    differs(currentPayeeId, expectedRuleState.payeeId) ||
+    differs(currentExpenseCategoryId, expectedRuleState.expenseCategoryId) ||
+    differs(currentIncomeCategoryId, expectedRuleState.incomeCategoryId) ||
+    differs(currentRecurringItemId, expectedRuleState.recurringItemId)
   )
 }
 

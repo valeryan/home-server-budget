@@ -27,6 +27,7 @@ describe('transaction insight route overrides', () => {
 
   it('marks a synced transaction as overridden when saved values differ from the matching rule', async () => {
     const payload = {
+      auth: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
       findByID: vi
         .fn()
         .mockResolvedValueOnce({
@@ -64,6 +65,7 @@ describe('transaction insight route overrides', () => {
 
     const { PATCH } = await import('@/app/api/frontend/transaction-insight/route')
     const response = await PATCH({
+      headers: new Headers(),
       json: async () => ({
         transactionId: 'tx-1',
         displayTitle: 'Amazon',
@@ -88,6 +90,7 @@ describe('transaction insight route overrides', () => {
 
   it('resets an overridden transaction back to the current rule', async () => {
     const payload = {
+      auth: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
       findByID: vi.fn().mockResolvedValue({
         id: 'tx-1',
         description: 'AMAZON PURCHASE',
@@ -122,6 +125,7 @@ describe('transaction insight route overrides', () => {
 
     const { PATCH } = await import('@/app/api/frontend/transaction-insight/route')
     const response = await PATCH({
+      headers: new Headers(),
       json: async () => ({
         transactionId: 'tx-1',
         resetToRule: true,
@@ -141,5 +145,57 @@ describe('transaction insight route overrides', () => {
         }),
       }),
     )
+  })
+
+  // The rule sets only a category; the transaction already has other values
+  async function saveWithCategoryOnlyRule(expenseCategoryId: string) {
+    const payload = {
+      auth: vi.fn().mockResolvedValue({ user: { id: 'user-1' } }),
+      findByID: vi.fn().mockResolvedValue({
+        id: 'tx-1',
+        description: 'SHELL STATION',
+        type: 'expense',
+        amount: 30,
+        syncSource: 'teller',
+        expenseDetails: { category: { id: 'cat-rule' } },
+      }),
+      find: vi.fn().mockResolvedValue({
+        docs: [
+          {
+            id: 'rule-1',
+            name: 'Shell',
+            descriptionPattern: 'SHELL',
+            transactionType: 'expense',
+            expenseCategory: { id: 'cat-rule' },
+          },
+        ],
+        totalDocs: 1,
+      }),
+      update: vi.fn().mockResolvedValue({}),
+      create: vi.fn(),
+    }
+    getPayloadClientMock.mockResolvedValue(payload)
+
+    const { PATCH } = await import('@/app/api/frontend/transaction-insight/route')
+    await PATCH({
+      headers: new Headers(),
+      json: async () => ({
+        transactionId: 'tx-1',
+        displayTitle: 'SHELL STATION',
+        payeeId: null,
+        recurringItemId: null,
+        expenseCategoryId,
+      }),
+    } as never)
+
+    return payload.update.mock.calls[0][0].data.ruleOverride
+  }
+
+  it('does not flag an override for fields the rule does not set', async () => {
+    expect(await saveWithCategoryOnlyRule('cat-rule')).toBe(false)
+  })
+
+  it('flags an override when a field the rule sets is changed', async () => {
+    expect(await saveWithCategoryOnlyRule('cat-other')).toBe(true)
   })
 })

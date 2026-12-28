@@ -50,6 +50,8 @@ export async function calculateBudgetProjection(
   )
 
   const actualizedRecurringItemIds = new Set<string>()
+  // Transactions recorded against a budget item, mapped to that item's recurring item
+  const budgetItemTransactions = new Map<string, string>()
 
   if (budgetId) {
     const budgetItems = await payload.find({
@@ -64,6 +66,9 @@ export async function calculateBudgetProjection(
       const recurringItemId = getRelationId(budgetItem.recurringItem)
       if (recurringItemId) {
         actualizedRecurringItemIds.add(recurringItemId)
+
+        const transactionId = getRelationId(budgetItem.transaction)
+        if (transactionId) budgetItemTransactions.set(transactionId, recurringItemId)
       }
     })
   }
@@ -261,8 +266,7 @@ export async function calculateBudgetProjection(
       plannedExpenseItems.push(plannedItem)
 
       if (recurringMode === 'fund') {
-        expenses += item.amount
-        expenseCount++
+        // Counted per category below, once actual spending is known
         return
       }
 
@@ -319,6 +323,32 @@ export async function calculateBudgetProjection(
         transferInCount++
         transferItems.push(plannedTransfer)
       }
+    }
+  })
+
+  // A fund reserves money for a category. Spending from it is already counted as
+  // actual expenses, so only the unspent part is added. Overspending adds nothing.
+  const fundItems = plannedExpenseItems.filter((item) => item.recurringMode === 'fund')
+  const fundIds = new Set(fundItems.map((item) => item.id))
+  const fundTotals = new Map<string | null, number>()
+
+  fundItems.forEach((item) => {
+    fundTotals.set(item.categoryId, (fundTotals.get(item.categoryId) ?? 0) + item.amount)
+  })
+
+  fundTotals.forEach((total, categoryId) => {
+    const spent = expenseItems
+      .filter((item) => {
+        if (!item.isActual || !categoryId || item.categoryId !== categoryId) return false
+        // Transactions that pay a specific recurring bill don't draw from the fund
+        const billId = item.recurringItemId || budgetItemTransactions.get(item.id)
+        return !billId || fundIds.has(billId)
+      })
+      .reduce((sum, item) => sum + item.amount, 0)
+
+    if (spent < total) {
+      expenses += total - spent
+      expenseCount++
     }
   })
 

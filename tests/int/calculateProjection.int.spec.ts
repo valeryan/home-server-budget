@@ -179,4 +179,70 @@ describe('calculateBudgetProjection', () => {
     expect(projection.expenses).toBe(600)
     expect(projection.expenseCount).toBe(1)
   })
+
+  const fund = (id: string, amount: number) => ({
+    id,
+    itemType: 'expense',
+    expenseMode: 'fund',
+    name: id,
+    amount,
+    scheduleType: 'monthly',
+    expenseCategory: { id: 'cat-food', name: 'Food' },
+    account: { id: 'acct-1' },
+  })
+  const spend = (id: string, amount: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    type: 'expense',
+    amount,
+    date: '2026-04-09T12:00:00.000Z',
+    account: { id: 'acct-1' },
+    expenseDetails: { category: { id: 'cat-food', name: 'Food' } },
+    ...extra,
+  })
+
+  async function project(
+    recurring: unknown[],
+    transactions: unknown[],
+    budgetItems: unknown[] = [],
+  ) {
+    payload.find.mockImplementation(async ({ collection }: { collection: string }) => {
+      const docs =
+        { 'recurring-items': recurring, transactions, 'budget-items': budgetItems }[collection] ?? []
+      return { docs, totalDocs: docs.length }
+    })
+
+    return calculateBudgetProjection(payload as never, {
+      accountId: 'acct-1',
+      budgetId: 'budget-1',
+      startDate: '2026-04-01T00:00:00.000Z',
+      endDate: '2026-04-30T23:59:59.999Z',
+    })
+  }
+
+  it('counts spending from a fund once', async () => {
+    const projection = await project([fund('groceries', 400)], [spend('tx-1', 130)])
+    expect(projection.expenses).toBe(400)
+  })
+
+  it('counts actual spending when a fund is overspent', async () => {
+    const projection = await project([fund('groceries', 400)], [spend('tx-1', 450)])
+    expect(projection.expenses).toBe(450)
+  })
+
+  it('combines funds that share a category', async () => {
+    const projection = await project(
+      [fund('groceries', 400), fund('dining', 100)],
+      [spend('tx-1', 130)],
+    )
+    expect(projection.expenses).toBe(500)
+  })
+
+  it('does not draw specific bills in the same category from the fund', async () => {
+    const projection = await project(
+      [fund('groceries', 400)],
+      [spend('linked', 50, { matchedRecurringItem: { id: 'meal-kit' } }), spend('recorded', 25)],
+      [{ recurringItem: 'csa-box', transaction: 'recorded' }],
+    )
+    expect(projection.expenses).toBe(475)
+  })
 })
