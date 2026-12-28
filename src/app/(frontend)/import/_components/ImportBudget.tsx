@@ -186,6 +186,13 @@ export function ImportBudget({
     return (
       <section className={styles.panel}>
         <h2 className="budget-section-title">{title}</h2>
+        {itemType === 'expense' && (
+          <p className={controls.meta}>
+            Choose “One payment” for a bill like rent or a phone plan. Choose “Several purchases”
+            for an amount you spend from over time, like groceries. Every purchase in that line’s
+            category then counts toward its amount.
+          </p>
+        )}
         <div className={styles.scroll}>
           <table className={styles.table}>
             <thead>
@@ -193,7 +200,7 @@ export function ImportBudget({
                 <th>Add</th>
                 <th>Name</th>
                 <th>Amount</th>
-                {itemType === 'expense' && <th>Kind</th>}
+                {itemType === 'expense' && <th>How it’s paid</th>}
                 <th>Category</th>
                 <th>How often</th>
                 <th>A date it happens</th>
@@ -235,7 +242,7 @@ export function ImportBudget({
                     {itemType === 'expense' && (
                       <td>
                         <select
-                          aria-label={`Kind for ${bill.name}`}
+                          aria-label={`How ${bill.name} is paid`}
                           value={bill.expenseMode}
                           onChange={(e) =>
                             change(index, {
@@ -243,8 +250,8 @@ export function ImportBudget({
                             })
                           }
                         >
-                          <option value="single">One bill</option>
-                          <option value="fund">Spending pot</option>
+                          <option value="single">One payment</option>
+                          <option value="fund">Several purchases</option>
                         </select>
                       </td>
                     )}
@@ -456,10 +463,6 @@ export function ImportBudget({
             </label>
           )}
           {renderPayees()}
-          <p className={controls.meta}>
-            Use a spending pot for things like groceries, where several purchases come out of one
-            amount. Everything in its category counts toward it.
-          </p>
         </>
       )}
 

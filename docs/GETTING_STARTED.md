@@ -39,7 +39,7 @@ If you budget in a copy of the [Vertex42 weekly budget template](https://www.ver
 - the payees you pick from the names in the Payee columns
 - any categories those need
 
-The template files transactions under its expense lines. The app keeps categories separate, so each line gets a suggested category that you can change. Spending pots such as groceries get a category of their own, because everything in it counts toward the pot.
+The template files transactions under its expense lines. The app keeps categories separate, so each line gets a suggested category that you can change. Each expense is either **One payment**, such as rent, or **Several purchases**, such as groceries. A line with several purchases gets a category of its own, because every purchase in that category counts toward its amount.
 
 Lines are set to every paycheck unless you change them. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
 

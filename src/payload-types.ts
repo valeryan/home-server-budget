@@ -423,7 +423,7 @@ export interface RecurringItem {
    */
   incomeCategory?: (string | null) | IncomeCategory;
   /**
-   * Use "Fund" for categories like groceries or fuel that usually span multiple transactions.
+   * Choose "Several purchases" for amounts you spend from over time, like groceries or fuel. Every purchase in the category counts toward the amount.
    */
   expenseMode?: ('single' | 'fund') | null;
   /**

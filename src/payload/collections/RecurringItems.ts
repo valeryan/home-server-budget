@@ -112,15 +112,16 @@ export const RecurringItems: CollectionConfig = {
     // Expense-specific fields
     {
       name: 'expenseMode',
+      label: 'How it’s paid',
       type: 'select',
       defaultValue: 'single',
       options: [
-        { label: 'Single Transaction', value: 'single' },
-        { label: 'Fund / Category Bucket', value: 'fund' },
+        { label: 'One payment', value: 'single' },
+        { label: 'Several purchases', value: 'fund' },
       ],
       admin: {
         description:
-          'Use "Fund" for categories like groceries or fuel that usually span multiple transactions.',
+          'Choose "Several purchases" for amounts you spend from over time, like groceries or fuel. Every purchase in the category counts toward the amount.',
         condition: (data) => data.itemType === 'expense',
       },
     },
