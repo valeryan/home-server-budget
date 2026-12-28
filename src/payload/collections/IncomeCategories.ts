@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 export const IncomeCategories: CollectionConfig = {
   slug: 'income-categories',
@@ -7,9 +8,7 @@ export const IncomeCategories: CollectionConfig = {
     description: '✅ Auto-seeded • Income categories (edit or add more as needed)',
     group: '⚙️ System',
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'name',

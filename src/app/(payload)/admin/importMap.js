@@ -35,6 +35,7 @@ import { DashboardNavLink as DashboardNavLink_34f4f063f1ac43b73109be1af4599a7d }
 import { default as default_59709678b921aca4b81cd3c7cb59209a } from '@/payload/admin/dashboard/Dashboard'
 import { CollectionCards as CollectionCards_f9c02e79a4aed9a3924487c0cd4cafb1 } from '@payloadcms/next/rsc'
 
+/** @type import('payload').ImportMap */
 export const importMap = {
   "@/payload/admin/cells/CurrencyCell#CurrencyCell": CurrencyCell_187d8c6b2be9afa35666da4bac633952,
   "@/payload/admin/actions/RecalculateBalanceButton#RecalculateBalanceButton": RecalculateBalanceButton_ec735b5abea6ad3ddd1c1073ac68978a,

@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import { updateAccountBalance } from '@/payload/hooks/updateAccountBalance'
+import { authenticatedOnly } from '@/payload/access'
 
 export const Transactions: CollectionConfig = {
   slug: 'transactions',
@@ -10,16 +11,9 @@ export const Transactions: CollectionConfig = {
     group: '💰 Budgeting',
   },
   access: {
-    read: () => true,
-    // Synced transactions may still be updated (category, notes, reconciled)
-    // but the immutable ledger fields are protected in the beforeChange hook
-    update: () => true,
+    ...authenticatedOnly,
     // Synced transactions cannot be deleted — only manual ones can
-    delete: ({ data }) => {
-      // data is the doc being deleted
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return (data as any)?.syncSource !== 'teller'
-    },
+    delete: ({ req, data }) => Boolean(req.user) && data?.syncSource !== 'teller',
   },
   hooks: {
     beforeChange: [

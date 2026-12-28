@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 /**
  * Match rules define how incoming synced transactions get auto-categorized
@@ -18,9 +19,7 @@ export const MatchRules: CollectionConfig = {
     group: '⚙️ System',
     defaultColumns: ['name', 'descriptionPattern', 'transactionType', 'recurringItem'],
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'name',

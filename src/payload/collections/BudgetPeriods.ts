@@ -1,5 +1,6 @@
 import type { CollectionConfig } from 'payload'
 import { enforceOneActiveBudgetPerAccount } from '@/payload/hooks/budgetPeriodHooks'
+import { authenticatedOnly } from '@/payload/access'
 
 /** Normalize a Payload date value (ISO string or Date) to UTC midnight date string */
 function toUtcMidnight(value: unknown): string | undefined {
@@ -21,9 +22,7 @@ export const Budgets: CollectionConfig = {
     description: 'Time-based budget periods (paycheck to paycheck)',
     group: '💰 Budgeting',
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   hooks: {
     beforeChange: [
       enforceOneActiveBudgetPerAccount,

@@ -4,6 +4,7 @@ import {
   getScheduleOptions,
   scheduleRequiresDetails,
 } from '@/domain/schedules'
+import { authenticatedOnly } from '@/payload/access'
 
 export const BudgetSchedules: CollectionConfig = {
   slug: 'budget-schedules',
@@ -17,9 +18,7 @@ export const BudgetSchedules: CollectionConfig = {
     singular: 'Budget Automation',
     plural: 'Budget Automations',
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'name',

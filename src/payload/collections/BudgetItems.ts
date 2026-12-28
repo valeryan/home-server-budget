@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 export const BudgetItems: CollectionConfig = {
   slug: 'budget-items',
@@ -9,9 +10,7 @@ export const BudgetItems: CollectionConfig = {
     group: '💰 Budgeting',
     hidden: true, // Hidden from main nav since these are managed through budgets
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'budget',
