@@ -11,14 +11,6 @@ public abstract class SetupPage : ComponentBase
     [Inject] protected NavigationManager Navigation { get; set; } = null!;
     [Inject] protected HomeClock Clock { get; set; } = null!;
 
-    /// <summary>The step of the setup guide someone came from, so they end up back there and not somewhere new.</summary>
-    [SupplyParameterFromQuery] protected int? Guide { get; set; }
-
-    /// <summary>Which account the guide was on.</summary>
-    [SupplyParameterFromQuery(Name = "account")] protected int? GuideAccount { get; set; }
-
-    protected string BackTo(string page) => Guide is >= 1 and <= 7 ? $"setup/guide/{Guide}{(GuideAccount is { } id ? $"?account={id}" : "")}" : page;
-
     protected string? Problem { get; set; }
     protected string? Done { get; set; }
     protected bool IsSaving { get; private set; }
@@ -45,4 +37,19 @@ public abstract class SetupPage : ComponentBase
             IsSaving = false;
         }
     }
+}
+
+/// <summary>
+/// A setup page the guide can send people to. Only pages read the address. Blazor ends the connection if a part of a
+/// page that does is added or removed while the address changes.
+/// </summary>
+public abstract class GuidedPage : SetupPage
+{
+    /// <summary>The step of the setup guide someone came from, so they end up back there and not somewhere new.</summary>
+    [SupplyParameterFromQuery] protected int? Guide { get; set; }
+
+    /// <summary>Which account the guide was on.</summary>
+    [SupplyParameterFromQuery(Name = "account")] protected int? GuideAccount { get; set; }
+
+    protected string BackTo(string page) => Guide is >= 1 and <= 7 ? $"setup/guide/{Guide}{(GuideAccount is { } id ? $"?account={id}" : "")}" : page;
 }

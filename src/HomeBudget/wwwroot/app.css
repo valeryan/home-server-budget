@@ -414,6 +414,8 @@ summary { min-height: 32px; cursor: pointer; }
 .tl .side { display: block; }
 .toast { position: fixed; bottom: 18px; left: 50%; z-index: 5; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 32px); padding: 7px 8px 7px 18px; border-radius: 16px; background: light-dark(#17231c, #eef4ee); color: light-dark(#f3f8f2, #17231c); font-weight: 600; box-shadow: 0 14px 34px rgb(0 0 0 / .22); transform: translateX(-50%); }
 .toast button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 11px; background: light-dark(#f2b632, #1d5a40); color: light-dark(#2a1c00, #f6fbf5); font-weight: 700; }
+.toast.stop { display: none; }
+.toast.stop[style*=block] { display: flex !important; }
 .toast .tx { display: grid; place-items: center; padding: 0 10px; background: none; color: inherit; }
 
 /* Rules */

@@ -1,6 +1,6 @@
 @page "/setup/recurring/new"
 @page "/setup/recurring/{Id:int}"
-@inherits SetupPage
+@inherits GuidedPage
 
 <SetupHead Title="@(Id is null ? "Add recurring item" : item?.Name ?? "Recurring item")" Back="@BackTo("setup/recurring")">
     @if (item is not null)

@@ -27,5 +27,24 @@
             </Authorized>
         </AuthorizeView>
     </header>
-    <main>@Body</main>
+    <main>
+        @* Keeps a problem on one page from taking the rest of the app with it. The details go to the server log. *@
+        <ErrorBoundary @ref="boundary">
+            <ChildContent>@Body</ChildContent>
+            <ErrorContent>
+                <section class="card col" role="alert">
+                    <h1>Something went wrong on this page</h1>
+                    <p>Everything you saved is still there. Anything you hadn't saved yet may need to be entered again.</p>
+                    <div class="act"><button type="button" class="pri" @onclick="() => boundary?.Recover()">Open the page again</button><a class="sec" href="">Go to the overview</a></div>
+                </section>
+            </ErrorContent>
+        </ErrorBoundary>
+    </main>
 </div>
+
+@code {
+    private ErrorBoundary? boundary;
+
+    /// <summary>Going to another page leaves the problem behind.</summary>
+    protected override void OnParametersSet() => boundary?.Recover();
+}

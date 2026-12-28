@@ -20,6 +20,10 @@
 <body>
     <Routes @rendermode="PageRenderMode" />
     <ReconnectNotice />
+    @* Blazor looks for this id, and shows it when the page has stopped working. Its button reloads the page. *@
+    <div id="blazor-error-ui" class="toast stop" role="alert" data-nosnippet>
+        <span>This page stopped working. What you saved is still there.</span><button type="button" class="reload">Reload</button>
+    </div>
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script type="module" src="@Assets["js/reconnect.js"]"></script>
 </body>

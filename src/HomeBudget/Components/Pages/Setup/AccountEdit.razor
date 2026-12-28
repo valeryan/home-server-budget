@@ -1,6 +1,6 @@
 @page "/setup/accounts/new"
 @page "/setup/accounts/{Id:int}"
-@inherits SetupPage
+@inherits GuidedPage
 
 <SetupHead Title="@(Id is null ? "Add account" : account?.Name ?? "Account")" Back="@BackTo("setup/accounts")">
     @if (account?.IsRetired == true)
