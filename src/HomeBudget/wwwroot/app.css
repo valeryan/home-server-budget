@@ -440,7 +440,7 @@ summary { min-height: 32px; cursor: pointer; }
   .acc .act { grid-column: 1 / -1; }
   .acc .act > * { flex: 1; padding: 0 10px; }
   h1 { font-size: 28px; }
-  .head h1 { flex: 1; }
+  .head h1 { flex: 1 1 50%; }
   .head.per h1 { flex-basis: 100%; }
   .up .ico { display: none; }
   .head > .grow { display: none; }
