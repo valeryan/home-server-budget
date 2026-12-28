@@ -39,12 +39,13 @@ public record Rhythm(Repeats Repeats, DateOnly Next, int? SecondDay = null)
 /// <param name="Text">What they share. A rule looks for it.</param>
 /// <param name="Smallest">Set when the text alone also covers something else, so the amount has to tell them apart.</param>
 /// <param name="Other">The account on the other side, when they are transfers.</param>
+/// <param name="AlsoTexts">What else the bank writes for the same transfer, because a note someone typed can take the place of its own words.</param>
 public record Pattern(
     Account Account, bool IsMoneyIn, string Text, IReadOnlyList<BankTransaction> Seen, Rhythm? Rhythm = null,
-    decimal? Smallest = null, decimal? Largest = null, Account? Other = null)
+    decimal? Smallest = null, decimal? Largest = null, Account? Other = null, IReadOnlyList<string>? AlsoTexts = null)
 {
     /// <summary>Tells one pattern from another on a page, and when an answer about it is saved.</summary>
-    public string Key => $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|{Text}|{Smallest}";
+    public string Key => AlsoTexts is null ? $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|{Text}|{Smallest}" : $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|account {Other!.Id}|";
 
     public BankTransaction Last => Seen[^1];
     public decimal Total => Seen.Sum(bank => Math.Abs(bank.Amount));
@@ -117,6 +118,24 @@ public static class Patterns
         }
         if (rest.Count > 0) found.Add(all with { Seen = rest });
         return found;
+    }
+
+    /// <summary>Transfers to one account are one thing to a person, whatever each of them was called. One with a schedule of its own stays apart.</summary>
+    public static IEnumerable<Pattern> Together(IEnumerable<Pattern> patterns)
+    {
+        var all = patterns.ToList();
+        foreach (var group in all.Where(pattern => pattern is { Other: not null, Rhythm: null }).GroupBy(pattern => (pattern.Account, pattern.IsMoneyIn, pattern.Other)).Where(group => group.Count() > 1).ToList())
+        {
+            var last = group.MaxBy(pattern => pattern.Last.Date)!;
+            var one = last with
+            {
+                Seen = [.. group.SelectMany(pattern => pattern.Seen).OrderBy(bank => bank.Date).ThenBy(bank => bank.Id)], Smallest = null, Largest = null,
+                AlsoTexts = [.. group.Select(pattern => pattern.Text).Distinct().Where(text => text != last.Text)],
+            };
+            all.RemoveAll(group.Contains);
+            all.Add(one with { Rhythm = FindRhythm(one) });
+        }
+        return all;
     }
 
     private static List<List<BankTransaction>> ByAmount(IEnumerable<BankTransaction> seen)

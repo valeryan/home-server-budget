@@ -436,6 +436,9 @@ summary { min-height: 32px; cursor: pointer; }
 .gst a.on { border-color: transparent; background: var(--pri); color: var(--prit); }
 .gst i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--chip); color: var(--ink); font-size: 13px; font-style: normal; }
 .fnd { border-top: 1px solid var(--l1); }
+.svc { margin: 10px 0; padding: 14px 16px 4px; border: 1px solid var(--l2); border-radius: 14px; }
+.svc p { margin: 0 0 10px; }
+.nm { display: grid; grid-template-columns: auto minmax(0, 320px); align-items: center; gap: 12px; padding: 0 0 12px 33px; }
 .fnh { display: flex; align-items: flex-start; gap: 10px; }
 .fnh > .ck { padding-top: 6px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

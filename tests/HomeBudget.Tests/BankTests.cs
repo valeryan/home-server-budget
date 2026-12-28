@@ -624,6 +624,51 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task A_new_fund_stays_with_its_amount_when_its_last_place_is_taken_out()
+    {
+        await ConnectAsync([.. Every("a", -40, "GAS STOP", "2026-12-01", "2026-12-09", "2026-12-20").Select((one, i) => one with { Amount = -40 - i })]);
+        List<Draft> drafts = [new((await FoundAsync()).Everyday.Single()) { CategoryId = utilities }];
+        var board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts);
+        var fund = board.Kept.Single();
+        var amount = fund.Amount;
+        board.Move(fund.Places.Single(), null);
+        board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts, board);
+        Assert.Same(fund, board.Kept.Single());
+        Assert.Equal((0, amount), (fund.Places.Count, fund.Amount));
+        await Wizard().AcceptAsync(board.Sorted(), board.NewFunds(_ => D("2026-12-18")), board.ToAsk());
+        Assert.Equal(amount, (await ViewAsync()).Funds.Single().Planned);
+    }
+
+    [Fact]
+    public async Task Transfers_to_one_account_are_one_thing_whatever_they_were_called()
+    {
+        bank.Sends("S", 500, Sent("4", "2026-11-03", 100, "Deposit House fund"), Sent("5", "2026-11-19", 130, "Deposit Car and roof"), Sent("6", "2026-12-20", 90, "Deposit House fund"));
+        await ConnectAsync(Sent("1", "2026-11-03", -100, "Withdrawal House fund"), Sent("2", "2026-11-19", -130, "Withdrawal Car and roof"), Sent("3", "2026-12-20", -90, "Withdrawal House fund"));
+        var one = (await FoundAsync()).Everyday.Single();
+        Assert.Equal((3, savings), (one.Pattern.Seen.Count, one.Suggestion.Other!.Id));
+
+        // Each way the bank writes it gets a rule, so both are recognized from now on.
+        await Wizard().AnswerAsync([one.Key], PatternKind.Recurring);
+        var draft = new Draft((await FoundAsync()).Recurring.Single());
+        Assert.Equal(Repeats.EveryBudget, draft.Repeats);
+        await Wizard().AcceptAsync([draft.Agree(D("2026-12-18"))]);
+        var data = await spending.LoadAsync();
+        Assert.Equal(["WITHDRAWAL CAR AND ROOF", "WITHDRAWAL HOUSE FUND"], data.Rules.Select(rule => rule.Contains).Order());
+        Assert.Equal((ItemKind.Transfer, checking, savings), (data.Items.Single().Kind, data.Items.Single().FromAccountId!.Value, data.Items.Single().ToAccountId!.Value));
+        Assert.Equal(2, data.Transactions.Single(t => t.Amount == 90).BankTransactions.Count);
+        Assert.Empty((await FoundAsync()).Everyday);
+    }
+
+    [Fact]
+    public async Task What_is_left_of_a_service_that_takes_several_payments_is_not_a_bill()
+    {
+        await ConnectAsync([.. Every("a", -4.35m, "CARD SERVICE", "2026-10-02", "2026-11-04", "2026-12-02"), .. Every("b", -29.42m, "CARD SERVICE", "2026-10-13", "2026-11-12", "2026-12-11"), Sent("c", "2026-12-02", -43.59m, "CARD SERVICE")]);
+        var found = await FoundAsync();
+        Assert.Equal([4.35m, 29.42m], found.Recurring.Select(one => one.Pattern.Usual).Order());
+        Assert.Equal(43.59m, found.Everyday.Single().Pattern.Usual);
+    }
+
+    [Fact]
     public async Task Merging_categories_keeps_a_fund_from_covering_one_twice()
     {
         await ConnectAsync();

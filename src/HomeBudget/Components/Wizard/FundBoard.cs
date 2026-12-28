@@ -122,7 +122,7 @@ public class FundBoard
         {
             fund.Average = Math.Round(perBudget(fund.AccountId, fund.Places.Where(place => !place.IsTransfer).Sum(place => place.Total) + (fund.Item is null ? 0 : sorted(fund.Item))));
             if (fund.Item is not null) continue;
-            if (!fund.IsAmountSet) fund.Amount = Rounded(fund.Average);
+            if (!fund.IsAmountSet && fund.Places.Count > 0) fund.Amount = Rounded(fund.Average);
             if (fund.IsTouched) continue;
             // Once there are funds, someone has already decided what gets one.
             // "Other" is what nobody could place, so it says nothing about what the money is for.
@@ -175,6 +175,8 @@ public class FundBoard
 
     private void Choose(Place place, Choice choice, FundPlan? fund)
     {
+        // Someone who empties a new fund still wants the fund.
+        if (place.Fund is { Item: null, IsKept: true } left && left != fund) left.IsTouched = true;
         foreach (var draft in place.Drafts)
         {
             draft.IsTouched = true;
@@ -248,7 +250,7 @@ public class FundBoard
         {
             Name = place.IsTransfer ? $"Transfer to {place.Name}" : draft.Payee, Payee = place.IsTransfer ? null : draft.Payee, CategoryId = category,
             RecurringItemId = null, SpendingFundId = fund?.Item?.Id, OtherAccountId = suggestion.Other?.Id,
-        }, Fund: fund is { Item: null } ? made[fund] : null);
+        }, Fund: fund is { Item: null } ? made[fund] : null, AlsoTexts: draft.Finding.Pattern.AlsoTexts);
     }))];
 
     /// <summary>What a person said to look at each time.</summary>

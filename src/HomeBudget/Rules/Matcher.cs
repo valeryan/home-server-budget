@@ -90,12 +90,14 @@ public class Matcher(SpendingData data)
     {
         var account = bank.BankAccount.AccountId;
         var isTransfer = rule.Type == MoneyType.Transfer;
+        // A rule for a recurring transfer leaves the other account to the transfer itself.
+        var other = !isTransfer ? null : rule.OtherAccountId ?? (bank.IsMoneyIn ? rule.RecurringItem?.FromAccountId : rule.RecurringItem?.ToAccountId);
         var made = new Transaction
         {
             Date = bank.Date,
             Amount = Math.Abs(bank.Amount),
-            FromAccountId = !bank.IsMoneyIn ? account : isTransfer ? rule.OtherAccountId : null,
-            ToAccountId = bank.IsMoneyIn ? account : isTransfer ? rule.OtherAccountId : null,
+            FromAccountId = !bank.IsMoneyIn ? account : other,
+            ToAccountId = bank.IsMoneyIn ? account : other,
             PayeeId = isTransfer ? null : rule.PayeeId,
             Payee = isTransfer ? null : rule.Payee,
         };

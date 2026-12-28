@@ -11,7 +11,7 @@ namespace HomeBudget.Suggestions;
 /// <param name="Item">A recurring item to add. Null when it's everyday spending, or belongs to one that is there.</param>
 /// <param name="Fund">The new fund its purchases count toward.</param>
 /// <param name="ItemId">The recurring item it belongs to, when that is there already. The item itself isn't changed.</param>
-public record Agreed(RuleForm Rule, ItemForm? Item = null, int? ItemId = null, NewFund? Fund = null);
+public record Agreed(RuleForm Rule, ItemForm? Item = null, int? ItemId = null, NewFund? Fund = null, IReadOnlyList<string>? AlsoTexts = null);
 
 /// <summary>A fund to add, for each budget of an account.</summary>
 /// <param name="Categories">What it covers, the main one first.</param>
@@ -60,6 +60,7 @@ public class WizardStore(IDbContextFactory<BudgetDb> databases, BudgetChanges ch
                 var general = form.SmallestAmount is null ? null
                     : await db.Rules.OrderBy(rule => rule.Priority).FirstOrDefaultAsync(rule => rule.Contains == contains && rule.SmallestAmount == null && rule.LargestAmount == null);
                 await RuleStore.SaveAsync(db, undo, null, form, before: general);
+                foreach (var text in one.AlsoTexts ?? []) await RuleStore.SaveAsync(db, undo, null, form with { Contains = text.Length > 200 ? text[..200] : text }, before: null);
             }
             await RuleStore.RunAsync(db, undo);
             await all.CommitAsync();

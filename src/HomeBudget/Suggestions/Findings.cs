@@ -13,6 +13,9 @@ public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Exi
 
     /// <summary>Sure enough to be checked before anyone looks. Someone still has to press the button.</summary>
     public bool IsLikely => Existing is not null || Pattern is { Rhythm: not null, Seen.Count: > 2 } && (IsBill || Pattern.Other is not null);
+
+    /// <summary>Why it isn't likely enough, for whoever decides.</summary>
+    public string? Doubt => IsLikely ? null : Pattern.Rhythm is null ? "It doesn't come on a steady schedule yet." : Pattern.Seen.Count < 3 ? "It only came twice so far." : "It could be ordinary shopping.";
 }
 
 /// <summary>What the setup guide still has to ask about one account. Worked out from what is saved, so it can be left and picked up at any time.</summary>
@@ -26,11 +29,12 @@ public class Findings
     {
         (this.data, this.account, suggester) = (data, account, new Suggester(data));
         var rules = data.Rules.Where(rule => !rule.IsOff).ToList();
-        foreach (var pattern in suggester.All.Where(pattern => pattern.Account == account && !rules.Exists(rule => Matcher.Fits(rule, pattern.Last))))
+        var mine = suggester.All.Where(pattern => pattern.Account == account).ToList();
+        foreach (var pattern in Patterns.Together(mine.Where(pattern => !rules.Exists(rule => Matcher.Fits(rule, pattern.Last)))))
         {
             var suggestion = suggester.For(pattern);
             var answer = data.Answers.TryGetValue(pattern.Key, out var said) ? said : (PatternKind?)null;
-            var isRecurring = answer is null ? IsRecurring(pattern) : answer == PatternKind.Recurring;
+            var isRecurring = answer is null ? IsRecurring(pattern) && !IsLeftOver(pattern) : answer == PatternKind.Recurring;
             var finding = new Finding(pattern, suggestion, isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime);
             if (pattern.IsMoneyIn && pattern.Other is null)
             {
@@ -55,6 +59,10 @@ public class Findings
 
     /// <summary>Everything else that was paid for, which is what spending funds are made from.</summary>
     public List<Finding> Everyday { get; } = [];
+
+    /// <summary>What remains of a service once every amount that repeats is on its own.</summary>
+    private bool IsLeftOver(Pattern pattern) => pattern is { Smallest: null, Rhythm: null }
+        && suggester.All.Any(other => other.Account == account && other.IsMoneyIn == pattern.IsMoneyIn && other.Text == pattern.Text && other.Smallest is not null);
 
     private bool IsRecurring(Pattern pattern)
     {

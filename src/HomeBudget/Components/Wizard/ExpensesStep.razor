@@ -4,12 +4,21 @@
 @* Everything that goes out: what comes on a schedule, and what money is set aside for. *@
 <section class="card col">
     <div class="cr"><h2>Recurring</h2><button type="button" class="sec" @onclick="() => adding = ItemKind.Bill"><Icon Name="plus" />Add one</button></div>
-    <p>Anything on a schedule, from every week to once a year. Check the ones that are right, and their payments will be matched from now on. Open one to change it.</p>
+    <p>Anything on a schedule, from every week to once a year. The app checks what came at least 3 times on a steady schedule and looks like a bill or a transfer. Check the rest yourself if they belong here, or open one to change it.</p>
     <p class="sm mut">The bank's history is only about 90 days, so add what comes less often yourself, such as car registration or a yearly membership.</p>
     <div>
         @foreach (var (item, draft, _) in rows)
         {
-            if (item is not null) { <SavedItem @key="@($"i{item.Id}")" Item="item" Next="Data.NextDue(item, Clock.Today)" Today="Clock.Today" Account="@On(item.FromAccountId ?? item.ToAccountId)" OnEdit="() => editing = item" /> }
+            if (draft is not null && Service(draft) is { } service)
+            {
+                if (service[0] != draft) continue;
+                <section class="svc" @key="@($"s{draft.Key}")" aria-label="@draft.Payee">
+                    <div class="cr"><b>@draft.Payee, @service.Count payments</b><button type="button" class="lnk" @onclick="() => PoolAsync(service)">Use one fund instead</button></div>
+                    <p class="sm mut">The bank writes the same thing for each of these, so only the amount tells them apart. Give each one a name.</p>
+                    @foreach (var one in service) { <FindingRow @key="one.Key" Draft="one" Data="Data" AsksName="true" Account="@On(one.Finding.Pattern.Account.Id)" Not="Not on a schedule" OnNot="() => MoveAsync([one], false)" OnChange="Change" /> }
+                </section>
+            }
+            else if (item is not null) { <SavedItem @key="@($"i{item.Id}")" Item="item" Next="Data.NextDue(item, Clock.Today)" Today="Clock.Today" Account="@On(item.FromAccountId ?? item.ToAccountId)" OnEdit="() => editing = item" /> }
             else if (draft is not null) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Account="@On(draft.Finding.Pattern.Account.Id)" Not="Not on a schedule" OnNot="() => MoveAsync([draft], false)" OnChange="Change" /> }
         }
     </div>
@@ -49,6 +58,7 @@
                         }
                         @AddPlace(fund)
                     </div>
+                    @if (fund.Places.Count == 0) { <span class="sm mut">None yet, and that's fine. You can still count a purchase toward it when you review one.</span> }
                 </div>
                 @if (open is not null && open.Fund == fund) { @About(open) }
             }
@@ -180,7 +190,7 @@
         var taken = there.Select(item => item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var draft in found.Where(draft => draft is { IsTouched: false, ItemId: null, Name: not null })
             .Where(draft => taken.Contains(draft.Name!) || found.Exists(other => other != draft && other.ItemId is null && other.Finding.Suggestion.Payee == draft.Name)).ToList())
-            draft.Name = $"{draft.Name} {Show.Money(draft.Amount ?? 0)}";
+            draft.Name = draft.Suggested = $"{draft.Name} {Show.Money(draft.Amount ?? 0)}";
         rows = [.. there.Select(item => ((RecurringItem?)item, (Draft?)null, Data.NextDue(item, Clock.Today))).Concat(found.Select(draft => ((RecurringItem?)null, (Draft?)draft, draft.Next)))
             .OrderBy(row => row.Item3 is null).ThenBy(row => row.Item3)];
         Refresh();
@@ -189,6 +199,20 @@
     private void Refresh() => board.Refresh([.. drafts.Where(draft => !draft.Finding.IsRecurring)],
         [.. Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && IsOurs(item.FromAccountId) && IsGoing(item))], Data.Categories,
         (account, total) => FoundOn(account).PerBudget(total, LengthOf(account)), fund => FoundOn(fund.FromAccountId!.Value).SortedInto(fund));
+
+    /// <summary>Several payments one service takes, which the bank writes the same way. Null if it's the only one.</summary>
+    private List<Draft>? Service(Draft draft) => rows.Where(row => row.Draft is { IsTransfer: false } other && other.Finding.Pattern is var pattern
+        && pattern.Account == draft.Finding.Pattern.Account && pattern.Text == draft.Finding.Pattern.Text).Select(row => row.Draft!).ToList() is { Count: > 1 } several && !draft.IsTransfer ? several : null;
+
+    /// <summary>Sets one amount aside for everything a service takes, instead of planning each payment.</summary>
+    private async Task PoolAsync(List<Draft> service)
+    {
+        var keys = service.Select(draft => draft.Key).ToHashSet();
+        await MoveAsync(service, false);
+        // The page has loaded again by now, so these are spending.
+        if (board.Places.Find(place => place.Drafts.Exists(draft => keys.Contains(draft.Key))) is { Fund: null } place) Change(() => board.Make(place));
+        else if (board.Places.Find(place => place.Drafts.Exists(draft => keys.Contains(draft.Key)))?.Fund is { Item: null, IsKept: false } fund) Change(() => board.Keep(fund, true));
+    }
 
     private void Change() => isChanged = true;
 
@@ -233,6 +257,8 @@
     {
         var name = which[0].Payee ?? which[0].Name ?? which[0].Finding.Pattern.Text;
         foreach (var draft in which) (draft.IsTouched, draft.IsOpen, draft.IsOn) = (true, isRecurring, isRecurring);
+        // Emptying a new fund doesn't mean nobody wants it.
+        foreach (var fund in board.New.Where(fund => fund.Places.Exists(place => place.Drafts.Exists(which.Contains))).ToList()) fund.IsTouched = true;
         (open, isChanged) = (null, true);
         List<string> keys = [.. which.Select(draft => draft.Key)];
         var was = Data.Answers.TryGetValue(keys[0], out var answer) ? answer : (PatternKind?)null;
