@@ -1,11 +1,10 @@
 # Home Budget
 
-The rebuild of the budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for browser
-code, and one Podman container behind the proxy from
-[valeryan/home-server](https://github.com/valeryan/home-server). It starts from the Blazor demo that
-proved the stack, so the pages and the made-up numbers in it are still the demo's.
+A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for browser code, and one
+Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
-The current app is on `main`.
+It replaces the older Next.js app, which is still on `main`. So far it has logins, the setup pages,
+the budget calculations and nightly backups. Recording spending comes next.
 
 ## Run it on the server
 
@@ -18,16 +17,44 @@ podman exec -it home-budget dotnet HomeBudget.dll create-user NAME
 
 `--force-recreate` matters after a rebuild. Without it the old container keeps running.
 
-`create-user` is the only way to add a login. Run it again with the same name to change the password.
+`create-user` adds the first login. After that, logins are managed under Setup. Running it for a name that
+exists sets a new password.
 
 ## Settings
 
 - `.env` holds container values only: the address, the proxy network and the certificate email.
 - `src/HomeBudget/appsettings.json` holds everything the app reads. `Proxy:TrustedNetworks` must match
   the proxy network's subnet, or the app won't know it is being served over HTTPS.
+- `TimeZone` decides when a day starts. The container itself runs in UTC.
 - `appsettings.Development.json` is not tracked. Copy `appsettings.Development.example.json` to start one.
 
 The database and the keys that sign the login cookie live in the `data` volume, mounted at `/data`.
+
+## Backups
+
+Every night at `Backup:Time` the app copies the database to `Backup:Folder`, checks the copy and keeps the
+newest `Backup:Keep`. It also makes one before an update changes the database, and Setup has a button for it.
+The copies are on the same server, so they don't protect against losing the machine.
+
+To go back to one, pick a file from the list and put its name in place of `FILE`:
+
+```sh
+podman exec home-budget ls /data/backups
+podman stop home-budget
+podman run --rm -v home-budget_data:/data --entrypoint sh localhost/home-budget -c \
+  'rm -f /data/budget.db-wal /data/budget.db-shm && cp /data/backups/FILE /data/budget.db'
+podman start home-budget
+```
+
+## How the money math works
+
+`src/HomeBudget/Budgeting` has all of it, with no database or page code, and `tests` covers it.
+
+- **Budgets aren't stored.** `BudgetCalendar` works them out from an account's start date and length.
+- **Changes apply from a date forward.** Amounts, schedules and budget dates each keep their history.
+- **`BudgetBook` adds it all up.** A budget starts with the known balance, or with what the one before it
+  should leave. What was paid replaces what was planned, and overspending a limit counts in full.
+- **Debts are negative** in the database and shown as the amount owed.
 
 ## Develop
 
@@ -47,7 +74,11 @@ dotnet tool restore
 dotnet ef migrations add NAME -o Data/Migrations
 ```
 
-[docs/BUDGET_MODEL.md](docs/BUDGET_MODEL.md) describes the current app's model, kept for reference.
+Run the tests with `dotnet test`. On a machine without the ASP.NET Core runtime, use the SDK image:
+
+```sh
+podman run --rm -v "$PWD":/w -w /w -e SkipTypeScript=true mcr.microsoft.com/dotnet/sdk:10.0 dotnet test
+```
 
 `.claude/skills/impeccable` is the [Impeccable](https://github.com/pbakaus/impeccable) design skill,
 version 4.13.21 at commit 4216d6b, copied without its automatic edit hook.

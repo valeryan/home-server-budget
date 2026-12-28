@@ -1,0 +1,13 @@
+@if (Problem is not null)
+{
+    <p class="notice bad" role="alert">@Problem</p>
+}
+else if (Done is not null)
+{
+    <p class="notice ok" role="status">@Done</p>
+}
+
+@code {
+    [Parameter] public string? Problem { get; set; }
+    [Parameter] public string? Done { get; set; }
+}

@@ -1,0 +1,87 @@
+using System.ComponentModel.DataAnnotations;
+using HomeBudget.Budgeting;
+
+namespace HomeBudget.Data;
+
+public enum ItemKind
+{
+    /// <summary>Paid once each time it's due.</summary>
+    Bill,
+
+    /// <summary>The most to spend across several purchases.</summary>
+    SpendingLimit,
+
+    Income,
+    Transfer,
+}
+
+/// <summary>Something that is expected to happen again and again.</summary>
+public class RecurringItem
+{
+    public int Id { get; set; }
+
+    [MaxLength(100)]
+    public required string Name { get; set; }
+
+    public ItemKind Kind { get; set; }
+
+    /// <summary>Where the money leaves. Null for income.</summary>
+    public int? FromAccountId { get; set; }
+    public Account? FromAccount { get; set; }
+
+    /// <summary>Where the money arrives. Only income and transfers have one.</summary>
+    public int? ToAccountId { get; set; }
+    public Account? ToAccount { get; set; }
+
+    public int? CategoryId { get; set; }
+    public Category? Category { get; set; }
+
+    public int? PayeeId { get; set; }
+    public Payee? Payee { get; set; }
+
+    /// <summary>The last day it can happen. Null while it is still going.</summary>
+    public DateOnly? EndsOn { get; set; }
+
+    /// <summary>Every amount and schedule it has had. Each applies until the next one takes over.</summary>
+    public List<RecurringTerms> Terms { get; set; } = [];
+
+    public List<OneTimeChange> Changes { get; set; } = [];
+
+    /// <summary>The amount and schedule on a day, or the first ones if it hadn't started yet.</summary>
+    public RecurringTerms TermsOn(DateOnly day) =>
+        Terms.Where(terms => terms.From <= day).MaxBy(terms => terms.From) ?? Terms.MinBy(terms => terms.From)!;
+
+    /// <summary>Uses a new amount and schedule from a day forward. Anything before that day stays as it was.</summary>
+    public void ChangeTerms(DateOnly from, decimal amount, Schedule schedule)
+    {
+        Terms.RemoveAll(terms => terms.From >= from);
+        if (Terms.MaxBy(terms => terms.From) is { } current && current.Amount == amount && current.Schedule == schedule)
+            return;
+        Terms.Add(new RecurringTerms { From = from, Amount = amount, Schedule = schedule });
+    }
+}
+
+public class RecurringTerms
+{
+    public int Id { get; set; }
+    public int RecurringItemId { get; set; }
+    public DateOnly From { get; set; }
+    public decimal Amount { get; set; }
+    public required Schedule Schedule { get; set; }
+}
+
+/// <summary>A different amount, date or note for one time an item happens.</summary>
+public class OneTimeChange
+{
+    public int Id { get; set; }
+    public int RecurringItemId { get; set; }
+
+    /// <summary>The day the schedule puts it on, which is how the occurrence is found.</summary>
+    public DateOnly Scheduled { get; set; }
+
+    public decimal? Amount { get; set; }
+    public DateOnly? Date { get; set; }
+
+    [MaxLength(1000)]
+    public string? Note { get; set; }
+}

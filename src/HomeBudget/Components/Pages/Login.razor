@@ -6,17 +6,17 @@
 
 <PageTitle>Log in</PageTitle>
 
-<section class="login">
+<section class="card login">
     <h1>Log in</h1>
     <form method="post" @formname="login" @onsubmit="LogInAsync">
         <AntiforgeryToken />
         @if (error is not null)
         {
-            <p class="error" role="alert">@error</p>
+            <p class="notice bad" role="alert">@error</p>
         }
-        <label>Name <input name="Form.Name" value="@Form.Name" autocomplete="username" required /></label>
-        <label>Password <input name="Form.Password" type="password" autocomplete="current-password" required /></label>
-        <button type="submit">Log in</button>
+        <div class="fd"><label for="name">Name</label><input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" required /></div>
+        <div class="fd"><label for="password">Password</label><input id="password" class="in" name="Form.Password" type="password" autocomplete="current-password" required /></div>
+        <button type="submit" class="pri">Log in</button>
     </form>
 </section>
 

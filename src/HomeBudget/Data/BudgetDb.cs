@@ -6,30 +6,66 @@ namespace HomeBudget.Data;
 
 public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<IdentityUser>(options)
 {
-    public DbSet<Budget> Budgets => Set<Budget>();
-    public DbSet<BudgetLine> Lines => Set<BudgetLine>();
-    public DbSet<BankTransaction> Transactions => Set<BankTransaction>();
+    public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Category> Categories => Set<Category>();
+    public DbSet<Payee> Payees => Set<Payee>();
+    public DbSet<RecurringItem> RecurringItems => Set<RecurringItem>();
+    public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<SplitLine> SplitLines => Set<SplitLine>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
     {
         // SQLite has no decimal type. Whole cents keep money exact and let the database add it up.
         configuration.Properties<decimal>().HaveConversion<CentsConverter>();
-        configuration.Properties<LineKind>().HaveConversion<string>();
-        configuration.Properties<Account>().HaveConversion<string>();
+        configuration.Properties<AccountType>().HaveConversion<string>();
+        configuration.Properties<AccountUse>().HaveConversion<string>();
+        configuration.Properties<BudgetLength>().HaveConversion<string>();
+        configuration.Properties<ItemKind>().HaveConversion<string>();
+        configuration.Properties<Budgeting.Repeats>().HaveConversion<string>();
     }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
-        builder.Entity<Budget>().HasIndex(budget => budget.Start).IsUnique();
-        builder.Entity<BankTransaction>()
-            .HasOne(transaction => transaction.Line)
-            .WithMany(line => line.Transactions)
-            .OnDelete(DeleteBehavior.SetNull);
-        builder.Entity<BankTransaction>()
-            .HasOne<BudgetLine>()
-            .WithMany()
-            .HasForeignKey(transaction => transaction.SuggestedLineId)
-            .OnDelete(DeleteBehavior.SetNull);
+
+        builder.Entity<Account>(account =>
+        {
+            account.Property(a => a.Name).UseCollation("NOCASE");
+            account.HasIndex(a => a.Name).IsUnique();
+            // Not money, so it isn't rounded to cents. Lenders quote rates to three decimals.
+            account.Property(a => a.InterestRate).HasConversion(
+                percent => (long?)decimal.Round(percent!.Value * 1000m), stored => stored / 1000m);
+        });
+        builder.Entity<BudgetDates>().HasIndex(dates => new { dates.AccountId, dates.Start }).IsUnique();
+
+        builder.Entity<Category>(category =>
+        {
+            category.Property(c => c.Name).UseCollation("NOCASE");
+            category.HasIndex(c => new { c.IsIncome, c.Name }).IsUnique();
+        });
+        builder.Entity<Payee>(payee =>
+        {
+            payee.Property(p => p.Name).UseCollation("NOCASE");
+            payee.HasIndex(p => p.Name).IsUnique();
+        });
+
+        builder.Entity<RecurringTerms>(terms =>
+        {
+            terms.HasIndex(t => new { t.RecurringItemId, t.From }).IsUnique();
+            terms.ComplexProperty(t => t.Schedule);
+        });
+        builder.Entity<OneTimeChange>().HasIndex(change => new { change.RecurringItemId, change.Scheduled }).IsUnique();
+        builder.Entity<Transaction>().HasIndex(transaction => transaction.Date);
+
+        // Deleting something never takes history with it. Only the parts of a record go with the record.
+        foreach (var key in builder.Model.GetEntityTypes().SelectMany(type => type.GetForeignKeys()))
+        {
+            var isPart = key.DeclaringEntityType.ClrType == typeof(BudgetDates)
+                || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
+                || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
+                || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));
+            var isLogin = key.PrincipalEntityType.ClrType == typeof(IdentityUser);
+            if (!isPart && !isLogin) key.DeleteBehavior = DeleteBehavior.Restrict;
+        }
     }
 }

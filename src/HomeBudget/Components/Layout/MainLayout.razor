@@ -1,13 +1,25 @@
 @inherits LayoutComponentBase
 
-<AuthorizeView>
-    <Authorized>
-        <div class="shell">
-            <Rail UserName="@context.User.Identity?.Name" />
-            <main>@Body</main>
-        </div>
-    </Authorized>
-    <NotAuthorized>
-        <main>@Body</main>
-    </NotAuthorized>
-</AuthorizeView>
+<div class="wrap">
+    <header class="top">
+        <a class="brand" href="">Home budget</a>
+        <AuthorizeView>
+            <Authorized>
+                <nav class="nav" aria-label="Main">
+                    <NavLink href="setup">Setup</NavLink>
+                </nav>
+            </Authorized>
+        </AuthorizeView>
+        <span class="grow"></span>
+        <button type="button" class="ib" data-theme-toggle aria-label="Switch between light and dark"><Icon Name="sun-moon" /></button>
+        <AuthorizeView>
+            <Authorized>
+                <form method="post" action="logout" data-enhance="false">
+                    <AntiforgeryToken />
+                    <button type="submit" class="ib" aria-label="Log out @context.User.Identity?.Name" title="Log out @context.User.Identity?.Name"><Icon Name="log-out" /></button>
+                </form>
+            </Authorized>
+        </AuthorizeView>
+    </header>
+    <main>@Body</main>
+</div>

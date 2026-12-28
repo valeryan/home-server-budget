@@ -1,0 +1,264 @@
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomeBudget.Setup;
+
+public record AccountForm(
+    string Name, AccountType Type, AccountUse Use, decimal? Balance, DateOnly BalanceDate, decimal? InterestRate,
+    DateOnly? BudgetStart, BudgetLength BudgetLength);
+
+/// <param name="From">When the amount and schedule start to apply. Null to use them from the item's first day.</param>
+public record ItemForm(
+    string Name, ItemKind Kind, decimal? Amount, Schedule Schedule, DateOnly? From, DateOnly? EndsOn,
+    int? FromAccountId, int? ToAccountId, int? CategoryId, int? PayeeId);
+
+/// <summary>Reads and saves everything on the setup pages.</summary>
+public class SetupStore(IDbContextFactory<BudgetDb> databases)
+{
+    public async Task<T> ReadAsync<T>(Func<BudgetDb, Task<T>> read)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTrackingWithIdentityResolution;
+        return await read(db);
+    }
+
+    // Accounts
+
+    public Task<List<Account>> AccountsAsync() => ReadAsync(db =>
+        db.Accounts.Include(a => a.BudgetDates).OrderBy(a => a.Name).ToListAsync());
+
+    public async Task<BudgetBook> BookAsync() => await ReadAsync(async db => new BudgetBook(
+        await db.Accounts.Include(a => a.BudgetDates).ToListAsync(),
+        await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().ToListAsync(),
+        await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync()));
+
+    public async Task<int> SaveAccountAsync(int? id, AccountForm form)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var name = Clean(form.Name);
+        if (form.Balance is not { } balance) throw new SetupProblem("Enter the balance as an amount, such as 1250.50.");
+        if (form.InterestRate is < 0 or > 100) throw new SetupProblem("Enter the interest rate as a percentage between 0 and 100.");
+        if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != id))
+            throw new SetupProblem($"There is already an account called {name}.");
+
+        var account = id is null
+            ? db.Accounts.Add(new Account { Name = name }).Entity
+            : await db.Accounts.Include(a => a.BudgetDates).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
+        account.Name = name;
+        account.Type = form.Type;
+        account.Use = form.Use;
+        account.Balance = balance;
+        account.BalanceDate = form.BalanceDate;
+        account.InterestRate = form.InterestRate;
+
+        if (form.Use == AccountUse.Budgeted)
+        {
+            if (form.BudgetStart is not { } start) throw new SetupProblem("Choose the day a budget starts.");
+            var latest = account.BudgetDates.MaxBy(dates => dates.Start);
+            if (latest is null || latest.Start != start || latest.Length != form.BudgetLength)
+                account.ChangeBudgetDates(start, form.BudgetLength);
+        }
+
+        await db.SaveChangesAsync();
+        return account.Id;
+    }
+
+    public async Task RetireAccountAsync(int id, bool retired)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var account = await db.Accounts.FindAsync(id) ?? throw Gone();
+        if (retired)
+        {
+            var using_ = await db.RecurringItems
+                .Where(i => i.EndsOn == null && (i.FromAccountId == id || i.ToAccountId == id)).Select(i => i.Name).ToListAsync();
+            if (using_.Count > 0)
+                throw new SetupProblem($"{account.Name} is still used by {string.Join(", ", using_)}. End or move those first.");
+        }
+        account.IsRetired = retired;
+        await db.SaveChangesAsync();
+    }
+
+    public async Task DeleteAccountAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        if (await db.RecurringItems.AnyAsync(i => i.FromAccountId == id || i.ToAccountId == id)
+            || await db.Transactions.AnyAsync(t => t.FromAccountId == id || t.ToAccountId == id))
+            throw new SetupProblem("This account has been used, so it can be retired but not deleted.");
+        await db.Accounts.Where(a => a.Id == id).ExecuteDeleteAsync();
+    }
+
+    // Recurring items
+
+    public Task<List<RecurringItem>> ItemsAsync() => ReadAsync(db => db.RecurringItems
+        .Include(i => i.Terms).Include(i => i.Changes)
+        .Include(i => i.FromAccount).Include(i => i.ToAccount).Include(i => i.Category).Include(i => i.Payee)
+        .OrderBy(i => i.Name).AsSplitQuery().ToListAsync());
+
+    public async Task<int> SaveItemAsync(int? id, ItemForm form)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var name = Clean(form.Name);
+        if (form.Amount is not > 0) throw new SetupProblem("Enter an amount above zero, such as 85 or 1250.50.");
+        CheckSchedule(form.Schedule);
+        if (form.EndsOn is { } last && last < form.Schedule.First)
+            throw new SetupProblem("The last day is before the first one.");
+
+        var (from, to) = form.Kind switch
+        {
+            ItemKind.Income => ((int?)null, form.ToAccountId),
+            ItemKind.Transfer => (form.FromAccountId, form.ToAccountId),
+            _ => (form.FromAccountId, null),
+        };
+        if (form.Kind != ItemKind.Income && from is null) throw new SetupProblem("Choose the account it comes from.");
+        if (form.Kind is ItemKind.Income or ItemKind.Transfer && to is null) throw new SetupProblem("Choose the account it goes to.");
+        if (from is not null && from == to) throw new SetupProblem("A transfer needs two different accounts.");
+        if (form.Kind != ItemKind.Transfer && form.CategoryId is null) throw new SetupProblem("Choose a category.");
+
+        if (form.Schedule.Repeats == Repeats.EveryBudget &&
+            !await db.Accounts.AnyAsync(a => (a.Id == from || a.Id == to) && a.Use == AccountUse.Budgeted && a.BudgetDates.Count > 0))
+            throw new SetupProblem("\"Every budget\" needs an account with a budget. Choose another schedule, or budget the account first.");
+
+        var item = id is null
+            ? db.RecurringItems.Add(new RecurringItem { Name = name, Kind = form.Kind }).Entity
+            : await db.RecurringItems.Include(i => i.Terms).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
+        if (item.Kind != form.Kind) throw new SetupProblem("An item can't change type. End this one and add another.");
+
+        item.Name = name;
+        item.FromAccountId = from;
+        item.ToAccountId = to;
+        item.CategoryId = form.Kind == ItemKind.Transfer ? null : form.CategoryId;
+        item.PayeeId = form.Kind is ItemKind.Bill or ItemKind.Income ? form.PayeeId : null;
+        item.EndsOn = form.EndsOn;
+        item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount.Value, form.Schedule);
+
+        await db.SaveChangesAsync();
+        return item.Id;
+    }
+
+    public async Task DeleteItemAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        if (await db.Transactions.AnyAsync(t => t.RecurringItemId == id) || await db.SplitLines.AnyAsync(l => l.SpendingLimitId == id))
+            throw new SetupProblem("This has transactions, so it can be ended but not deleted.");
+        await db.RecurringItems.Where(i => i.Id == id).ExecuteDeleteAsync();
+    }
+
+    private static void CheckSchedule(Schedule schedule)
+    {
+        if (schedule.Repeats != Repeats.TwiceAMonth) return;
+        var first = schedule.OnLastDay ? 31 : schedule.First.Day;
+        // Closer together, both could land on the last day of February.
+        if (schedule.SecondDay is not (>= 1 and <= 31) || Math.Abs(first - schedule.SecondDay.Value) < 5)
+            throw new SetupProblem("The two days of the month need to be at least 5 days apart.");
+    }
+
+    // Categories and payees
+
+    public Task<List<Category>> CategoriesAsync() => ReadAsync(db => db.Categories.OrderBy(c => c.Name).ToListAsync());
+
+    public Task<List<Payee>> PayeesAsync() => ReadAsync(db => db.Payees.OrderBy(p => p.Name).ToListAsync());
+
+    /// <summary>The ids that something points to. Anything else can be deleted outright.</summary>
+    public Task<HashSet<int>> UsedCategoriesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.CategoryId)
+        .Union(db.SplitLines.Select(l => l.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
+
+    public Task<HashSet<int>> UsedPayeesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.PayeeId)
+        .Union(db.Transactions.Select(t => t.PayeeId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
+
+    public async Task<int> SaveCategoryAsync(int? id, string name, bool isIncome)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        name = Clean(name);
+        if (await db.Categories.AnyAsync(c => c.Name == name && c.IsIncome == isIncome && c.Id != id))
+            throw new SetupProblem($"There is already a category called {name}. Merge them instead.");
+        var category = id is null
+            ? db.Categories.Add(new Category { Name = name, IsIncome = isIncome }).Entity
+            : await db.Categories.FindAsync(id) ?? throw Gone();
+        category.Name = name;
+        await db.SaveChangesAsync();
+        return category.Id;
+    }
+
+    public async Task<int> SavePayeeAsync(int? id, string name)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        name = Clean(name);
+        if (await db.Payees.AnyAsync(p => p.Name == name && p.Id != id))
+            throw new SetupProblem($"There is already a payee called {name}. Merge them instead.");
+        var payee = id is null ? db.Payees.Add(new Payee { Name = name }).Entity : await db.Payees.FindAsync(id) ?? throw Gone();
+        payee.Name = name;
+        await db.SaveChangesAsync();
+        return payee.Id;
+    }
+
+    public async Task RetireAsync<T>(int id, bool retired) where T : class, IListEntry
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        (await db.Set<T>().FindAsync(id) ?? throw Gone()).IsRetired = retired;
+        await db.SaveChangesAsync();
+    }
+
+    public async Task DeleteCategoryAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        if (await db.RecurringItems.AnyAsync(i => i.CategoryId == id) || await db.SplitLines.AnyAsync(l => l.CategoryId == id))
+            throw new SetupProblem("This category is in use, so it can be retired but not deleted.");
+        await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
+    }
+
+    public async Task DeletePayeeAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        if (await db.RecurringItems.AnyAsync(i => i.PayeeId == id) || await db.Transactions.AnyAsync(t => t.PayeeId == id))
+            throw new SetupProblem("This payee is in use, so it can be retired but not deleted.");
+        await db.Payees.Where(p => p.Id == id).ExecuteDeleteAsync();
+    }
+
+    /// <summary>Moves everything from one category to another, then removes the first.</summary>
+    public async Task MergeCategoryAsync(int id, int into)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await using var all = await db.Database.BeginTransactionAsync();
+        var from = await db.Categories.FindAsync(id) ?? throw Gone();
+        var target = await db.Categories.FindAsync(into) ?? throw Gone();
+        if (id == into || from.IsIncome != target.IsIncome) throw new SetupProblem("Choose a different category of the same type.");
+        await db.RecurringItems.Where(i => i.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.CategoryId, into));
+        await db.SplitLines.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
+        await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
+        await all.CommitAsync();
+    }
+
+    /// <summary>Moves everything from one payee to another, then removes the first.</summary>
+    public async Task MergePayeeAsync(int id, int into)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await using var all = await db.Database.BeginTransactionAsync();
+        if (id == into) throw new SetupProblem("Choose a different payee.");
+        if (await db.Payees.CountAsync(p => p.Id == id || p.Id == into) != 2) throw Gone();
+        await db.RecurringItems.Where(i => i.PayeeId == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.PayeeId, into));
+        await db.Transactions.Where(t => t.PayeeId == id).ExecuteUpdateAsync(set => set.SetProperty(t => t.PayeeId, into));
+        await db.Payees.Where(p => p.Id == id).ExecuteDeleteAsync();
+        await all.CommitAsync();
+    }
+
+    /// <summary>Adds the suggested categories that aren't there yet.</summary>
+    public async Task AddSuggestedCategoriesAsync()
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var have = (await db.Categories.ToListAsync()).Select(c => (c.IsIncome, c.Name.ToLowerInvariant())).ToHashSet();
+        db.Categories.AddRange(SuggestedCategories.All.Where(c => !have.Contains((c.IsIncome, c.Name.ToLowerInvariant())))
+            .Select(c => new Category { Name = c.Name, IsIncome = c.IsIncome }));
+        await db.SaveChangesAsync();
+    }
+
+    private static string Clean(string? name) =>
+        name?.Trim() switch
+        {
+            null or "" => throw new SetupProblem("Enter a name."),
+            { Length: > 100 } => throw new SetupProblem("That name is too long. Use 100 characters or fewer."),
+            var clean => clean,
+        };
+
+    private static SetupProblem Gone() => new("Someone else deleted this. Go back and open the list again.");
+}

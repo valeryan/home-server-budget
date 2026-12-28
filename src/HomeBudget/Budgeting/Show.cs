@@ -1,11 +1,94 @@
+using System.Globalization;
+using HomeBudget.Data;
+
 namespace HomeBudget.Budgeting;
 
-/// <summary>How amounts and dates are written everywhere in the app.</summary>
+/// <summary>How amounts, dates and choices are written everywhere in the app.</summary>
 public static class Show
 {
     public static string Money(decimal amount) => amount < 0 ? $"-{-amount:C2}" : amount.ToString("C2");
 
     public static string Day(DateOnly date) => date.ToString("MMM d");
 
-    public static string Period(DateOnly start, DateOnly end) => $"{Day(start)} to {Day(end)}";
+    public static string FullDay(DateOnly date) => date.ToString("MMM d, yyyy");
+
+    public static string Period(BudgetPeriod period) => $"{Day(period.Start)} to {Day(period.End)}";
+
+    /// <summary>Reads an amount as someone would type it, such as "$1,250.5". Null if it isn't one, or has part of a cent.</summary>
+    public static decimal? ReadMoney(string? text) =>
+        decimal.TryParse(text, NumberStyles.Currency & ~NumberStyles.AllowParentheses, CultureInfo.GetCultureInfo("en-US"), out var amount)
+        && Math.Abs(amount) < 1_000_000_000m && decimal.Round(amount, 2) == amount
+            ? amount
+            : null;
+
+    public static string Label(Repeats repeats) => repeats switch
+    {
+        Repeats.EveryBudget => "Every budget",
+        Repeats.Weekly => "Every week",
+        Repeats.EveryTwoWeeks => "Every 2 weeks",
+        Repeats.EveryFourWeeks => "Every 4 weeks",
+        Repeats.TwiceAMonth => "Twice a month",
+        Repeats.Monthly => "Every month",
+        Repeats.EveryThreeMonths => "Every 3 months",
+        Repeats.EverySixMonths => "Every 6 months",
+        Repeats.Yearly => "Every year",
+        _ => repeats.ToString(),
+    };
+
+    public static string Label(BudgetLength length) => length switch
+    {
+        BudgetLength.OneWeek => "1 week",
+        BudgetLength.TwoWeeks => "2 weeks",
+        BudgetLength.FourWeeks => "4 weeks",
+        BudgetLength.TwiceAMonth => "Half a month, from the 1st and 15th",
+        BudgetLength.OneMonth => "1 month",
+        _ => length.ToString(),
+    };
+
+    public static string Label(ItemKind kind) => kind switch
+    {
+        ItemKind.SpendingLimit => "Spending limit",
+        _ => kind.ToString(),
+    };
+
+    public static string Label(AccountType type) => type switch
+    {
+        AccountType.CreditCard => "Credit card",
+        AccountType.LineOfCredit => "Line of credit",
+        _ => type.ToString(),
+    };
+
+    public static string Label(AccountUse use) => use switch
+    {
+        AccountUse.Budgeted => "Budgeted",
+        AccountUse.Payoff => "Tracking the payoff",
+        AccountUse.BalanceOnly => "Balance only",
+        _ => use.ToString(),
+    };
+
+    public static string Schedule(Schedule schedule) => schedule.Repeats switch
+    {
+        Repeats.EveryBudget => "Every budget",
+        Repeats.Weekly => $"Every {schedule.First.DayOfWeek}",
+        Repeats.EveryTwoWeeks => $"Every other {schedule.First.DayOfWeek}",
+        Repeats.EveryFourWeeks => $"Every 4 weeks on {schedule.First.DayOfWeek}",
+        Repeats.TwiceAMonth => $"The {DayOfMonth(schedule)} and {Ordinal(schedule.SecondDay ?? 31)} of each month",
+        Repeats.Monthly => $"The {DayOfMonth(schedule)} of each month",
+        Repeats.EveryThreeMonths => $"The {DayOfMonth(schedule)}, every 3 months",
+        Repeats.EverySixMonths => $"The {DayOfMonth(schedule)}, every 6 months",
+        Repeats.Yearly => $"Every year on {(schedule.OnLastDay ? $"the last day of {schedule.First:MMMM}" : Day(schedule.First))}",
+        _ => Label(schedule.Repeats),
+    };
+
+    private static string DayOfMonth(Schedule schedule) => Ordinal(schedule.OnLastDay ? 31 : schedule.First.Day);
+
+    public static string Ordinal(int day) => day switch
+    {
+        31 => "last day",
+        11 or 12 or 13 => $"{day}th",
+        _ when day % 10 == 1 => $"{day}st",
+        _ when day % 10 == 2 => $"{day}nd",
+        _ when day % 10 == 3 => $"{day}rd",
+        _ => $"{day}th",
+    };
 }

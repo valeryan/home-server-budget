@@ -1,0 +1,71 @@
+@page "/"
+@page "/setup"
+@inherits SetupPage
+@inject Backups.BackupStore Backups
+
+<PageTitle>Setup</PageTitle>
+<div class="head"><h1>Setup</h1></div>
+
+@if (loaded)
+{
+    <section class="card links">
+        <SetupLink Href="setup/accounts" Icon="landmark" Title="Accounts" Count="accounts">Choose which accounts to budget, and when each budget starts</SetupLink>
+        <SetupLink Href="setup/recurring" Icon="repeat" Title="Recurring items" Count="items">Bills, income, transfers and spending limits</SetupLink>
+        <SetupLink Href="setup/categories" Icon="tag" Title="Categories" Count="categories">What money is spent on, and where it comes from</SetupLink>
+        <SetupLink Href="setup/payees" Icon="store" Title="Payees" Count="payees">Who gets paid, and who pays you</SetupLink>
+        <SetupLink Href="setup/users" Icon="users" Title="Users" Count="users">Add a login or set a new password</SetupLink>
+    </section>
+
+    <section class="card row">
+        <span class="ico"><Icon Name="database" /></span>
+        <span class="grow">
+            <b>Backups</b>
+            <span class="sm @(isOld ? "neg" : "mut")">
+                @(latest is { } at ? $"Last one {at:MMM d} at {at:h:mm tt}. A new one is made every night." : "There isn't one yet.")
+            </span>
+        </span>
+        <button type="button" class="sec" disabled="@IsSaving" @onclick="BackUpAsync">Back up now</button>
+    </section>
+    <Notice Problem="@Problem" Done="@Done" />
+}
+
+@code {
+    private bool loaded;
+    private int accounts, items, categories, payees, users;
+    private DateTimeOffset? latest;
+    private bool isOld;
+
+    protected override async Task OnInitializedAsync()
+    {
+        (accounts, items, categories, payees, users) = await Store.ReadAsync(async db => (
+            await db.Accounts.CountAsync(a => !a.IsRetired),
+            await db.RecurringItems.CountAsync(i => i.EndsOn == null || i.EndsOn >= Clock.Today),
+            await db.Categories.CountAsync(c => !c.IsRetired),
+            await db.Payees.CountAsync(p => !p.IsRetired),
+            await db.Users.CountAsync()));
+        ReadLatest();
+        loaded = true;
+    }
+
+    private void ReadLatest()
+    {
+        latest = Backups.Latest;
+        isOld = latest is null || Clock.Now - latest > TimeSpan.FromDays(2);
+    }
+
+    private async Task BackUpAsync()
+    {
+        await TryAsync(async () =>
+        {
+            try
+            {
+                await Backups.RunAsync();
+            }
+            catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                throw new SetupProblem($"The backup didn't work: {problem.Message}");
+            }
+        }, "Backed up.");
+        ReadLatest();
+    }
+}

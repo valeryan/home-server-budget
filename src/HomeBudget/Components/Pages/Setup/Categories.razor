@@ -1,0 +1,43 @@
+@page "/setup/categories"
+@inherits SetupPage
+
+<SetupHead Title="Categories" />
+
+@if (categories is not null)
+{
+    @if (categories.Count == 0)
+    {
+        <section class="card row">
+            <span class="grow"><b>Start from the suggested list?</b><span class="sm mut">It has 20 spending and 6 income categories. You can rename or delete any of them.</span></span>
+            <button type="button" class="pri" disabled="@IsSaving" @onclick="AddSuggestedAsync">Add them</button>
+        </section>
+    }
+    <div class="g11">
+        @foreach (var isIncome in new[] { false, true })
+        {
+            <ListEditor T="Category" Title="@(isIncome ? "Income" : "Spending")" Noun="category" Used="used"
+                        Entries="categories.Where(c => c.IsIncome == isIncome).ToList()"
+                        Save="(id, name) => Store.SaveCategoryAsync(id, name, isIncome)"
+                        Merge="Store.MergeCategoryAsync" Delete="Store.DeleteCategoryAsync" Changed="LoadAsync" />
+        }
+    </div>
+}
+
+@code {
+    private List<Category>? categories;
+    private HashSet<int> used = [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        used = await Store.UsedCategoriesAsync();
+        categories = await Store.CategoriesAsync();
+    }
+
+    private async Task AddSuggestedAsync()
+    {
+        await TryAsync(Store.AddSuggestedCategoriesAsync);
+        await LoadAsync();
+    }
+}

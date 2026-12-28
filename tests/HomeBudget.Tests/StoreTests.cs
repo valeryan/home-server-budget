@@ -1,0 +1,135 @@
+using HomeBudget.Backups;
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using HomeBudget.Setup;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using static HomeBudget.Tests.Make;
+
+namespace HomeBudget.Tests;
+
+/// <summary>Saves to a real SQLite file made by the app's own migrations.</summary>
+public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
+{
+    private readonly string folder = Directory.CreateTempSubdirectory("home-budget-").FullName;
+    private readonly SetupStore store;
+
+    public StoreTests()
+    {
+        store = new SetupStore(this);
+        using var db = CreateDbContext();
+        db.Database.Migrate();
+    }
+
+    private string Database => $"Data Source={Path.Combine(folder, "budget.db")};Pooling=False";
+
+    public BudgetDb CreateDbContext() => new(new DbContextOptionsBuilder<BudgetDb>().UseSqlite(Database).Options);
+
+    public void Dispose() => Directory.Delete(folder, recursive: true);
+
+    private static AccountForm Budgeted(string name = "Checking", decimal balance = 1234.56m, string start = "2027-01-01",
+        BudgetLength length = BudgetLength.TwoWeeks) =>
+        new(name, AccountType.Checking, AccountUse.Budgeted, balance, D("2026-12-31"), 8.125m, D(start), length);
+
+    private async Task<ItemForm> BillAsync(int account, decimal amount = 80, string? from = null) => new(
+        "Power", ItemKind.Bill, amount, On(Repeats.Monthly, "2027-01-10"), from is null ? null : D(from), null, account, null,
+        (await store.CategoriesAsync()).FirstOrDefault()?.Id ?? await store.SaveCategoryAsync(null, "Utilities", false), null);
+
+    [Fact]
+    public async Task Everything_saved_comes_back_exactly_and_gives_a_budget()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        await store.SaveItemAsync(null, await BillAsync(account, 80.07m));
+
+        var saved = (await store.AccountsAsync()).Single();
+        Assert.Equal((1234.56m, 8.125m), (saved.Balance, saved.InterestRate));
+        var budget = (await store.BookAsync()).On(account, D("2027-01-05"))!;
+        Assert.Equal(1234.56m - 80.07m, budget.ExpectedLeft);
+    }
+
+    [Fact]
+    public async Task Changing_a_bill_or_the_budget_dates_leaves_the_past_alone()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        var bill = await store.SaveItemAsync(null, await BillAsync(account));
+        await store.SaveItemAsync(bill, await BillAsync(account, 95, "2027-02-01"));
+        await store.SaveAccountAsync(account, Budgeted(start: "2027-02-01", length: BudgetLength.OneMonth));
+
+        var book = await store.BookAsync();
+        Assert.Equal((new BudgetPeriod(D("2027-01-01"), D("2027-01-14")), 80m),
+            (book.On(account, D("2027-01-10"))!.Period, book.On(account, D("2027-01-10"))!.MoneyOut));
+        Assert.Equal((new BudgetPeriod(D("2027-02-01"), D("2027-02-28")), 95m),
+            (book.On(account, D("2027-02-10"))!.Period, book.On(account, D("2027-02-10"))!.MoneyOut));
+    }
+
+    [Fact]
+    public async Task Merging_moves_everything_and_removes_the_old_one()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        await store.SaveItemAsync(null, await BillAsync(account));
+        var old = (await store.CategoriesAsync()).Single().Id;
+        var kept = await store.SaveCategoryAsync(null, "Home", false);
+        await store.MergeCategoryAsync(old, kept);
+
+        Assert.Equal([kept], (await store.CategoriesAsync()).Select(c => c.Id));
+        Assert.Equal(kept, (await store.ItemsAsync()).Single().CategoryId);
+    }
+
+    [Fact]
+    public async Task Things_in_use_cannot_be_deleted_or_doubled()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        await store.SaveItemAsync(null, await BillAsync(account));
+        var category = (await store.CategoriesAsync()).Single().Id;
+
+        await Assert.ThrowsAsync<SetupProblem>(() => store.DeleteCategoryAsync(category));
+        await Assert.ThrowsAsync<SetupProblem>(() => store.DeleteAccountAsync(account));
+        await Assert.ThrowsAsync<SetupProblem>(() => store.RetireAccountAsync(account, true));
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SaveCategoryAsync(null, " utilities ", false));
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SaveAccountAsync(null, Budgeted("CHECKING")));
+    }
+
+    [Fact]
+    public async Task Suggested_categories_can_be_added_twice_without_doubling()
+    {
+        await store.SaveCategoryAsync(null, "groceries", false);
+        await store.AddSuggestedCategoriesAsync();
+        await store.AddSuggestedCategoriesAsync();
+        Assert.Equal(26, (await store.CategoriesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task Every_budget_needs_an_account_with_a_budget()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted() with { Use = AccountUse.BalanceOnly });
+        var form = await BillAsync(account) with { Schedule = On(Repeats.EveryBudget, "2027-01-01") };
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SaveItemAsync(null, form));
+    }
+
+    [Fact]
+    public async Task A_backup_can_be_opened_and_old_ones_are_removed()
+    {
+        await store.SaveAccountAsync(null, Budgeted());
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Budget"] = Database, ["Backup:Folder"] = Path.Combine(folder, "backups"), ["Backup:Keep"] = "2",
+            ["TimeZone"] = "America/Chicago",
+        }).Build();
+        var backups = new BackupStore(config, new HomeClock(TimeProvider.System, config), NullLogger<BackupStore>.Instance);
+
+        Assert.Null(backups.Latest);
+        var first = await backups.RunAsync();
+        await Task.Delay(5);
+        await backups.RunAsync();
+        await Task.Delay(5);
+        var last = await backups.RunAsync();
+
+        Assert.False(File.Exists(first));
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(folder, "backups")).Length);
+        await using var copy = new BudgetDb(new DbContextOptionsBuilder<BudgetDb>()
+            .UseSqlite(new SqliteConnectionStringBuilder { DataSource = last, Pooling = false }.ToString()).Options);
+        Assert.Equal(1234.56m, (await copy.Accounts.SingleAsync()).Balance);
+    }
+}

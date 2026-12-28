@@ -1,13 +1,17 @@
 using System.Globalization;
+using HomeBudget.Backups;
 using HomeBudget.Budgeting;
 using HomeBudget.Cli;
 using HomeBudget.Components;
 using HomeBudget.Data;
+using HomeBudget.Setup;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture =
@@ -20,13 +24,22 @@ builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.Configure<CircuitOptions>(config.GetSection("Circuit"));
 
 builder.Services.AddDbContextFactory<BudgetDb>(options => options.UseSqlite(config.GetConnectionString("Budget")));
-builder.Services.AddSingleton<BudgetStore>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<HomeClock>();
+builder.Services.AddSingleton<SetupStore>();
+builder.Services.AddSingleton<Logins>();
+builder.Services.AddSingleton<BackupStore>();
+builder.Services.AddHostedService<NightlyBackup>();
 
 // These keys sign the login cookie. Kept next to the database so logins survive a new container.
 var keyPath = Directory.CreateDirectory(config.GetRequiredSection("DataProtection:KeyPath").Value!);
 builder.Services.AddDataProtection().SetApplicationName("HomeBudget").PersistKeysToFileSystem(keyPath);
 
 builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddScoped<AuthenticationStateProvider, LoginRevalidation>();
+// How soon a changed password signs out everyone still using the old one.
+builder.Services.Configure<SecurityStampValidatorOptions>(options => 
+    options.ValidationInterval = config.GetValue("Login:RecheckEvery", TimeSpan.FromMinutes(5)));
 builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
 builder.Services.AddIdentityCore<IdentityUser>()
     .AddEntityFrameworkStores<BudgetDb>()
@@ -55,13 +68,13 @@ var app = builder.Build();
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
-    var db = scope.ServiceProvider.GetRequiredService<BudgetDb>();
-    var database = db.Database;
-    if (new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(database.GetConnectionString()).DataSource is { } file &&
-        Path.GetDirectoryName(Path.GetFullPath(file)) is { } folder)
-        Directory.CreateDirectory(folder);
+    var database = scope.ServiceProvider.GetRequiredService<BudgetDb>().Database;
+    var file = Path.GetFullPath(new SqliteConnectionStringBuilder(database.GetConnectionString()).DataSource);
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    // An update that changes the database starts with a copy of how it was.
+    if (File.Exists(file) && (await database.GetPendingMigrationsAsync()).Any())
+        await app.Services.GetRequiredService<BackupStore>().RunAsync();
     await database.MigrateAsync();
-    if (!await db.Budgets.AnyAsync()) await DemoData.SeedAsync(db);
 }
 
 if (args is [CreateUserCommand.Name, .. var rest])

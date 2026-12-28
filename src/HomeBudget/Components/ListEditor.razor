@@ -1,0 +1,123 @@
+@typeparam T where T : class, IListEntry
+@inherits SetupPage
+
+<section class="card" aria-label="@Title">
+    @if (Title is not null)
+    {
+        <div class="ch"><h2>@Title</h2></div>
+    }
+    <form class="add" @onsubmit="AddAsync">
+        <label class="grow"><span class="lb">New @Noun</span><input class="in" maxlength="100" @bind="newName" /></label>
+        <button type="submit" class="pri" disabled="@IsSaving">Add</button>
+    </form>
+    <Notice Problem="@Problem" Done="@Done" />
+
+    @if (Entries.Count == 0)
+    {
+        <p class="mut">Nothing here yet.</p>
+    }
+    <ul class="rows">
+        @foreach (var entry in Entries.OrderBy(entry => entry.IsRetired))
+        {
+            <li @key="entry.Id">
+                <button type="button" class="lr" aria-expanded="@(openId == entry.Id ? "true" : "false")" @onclick="() => Open(entry)">
+                    <span class="grow">@entry.Name</span>
+                    @if (entry.IsRetired)
+                    {
+                        <span class="pill">Retired</span>
+                    }
+                    <Icon Name="chevron-down" />
+                </button>
+                @if (openId == entry.Id)
+                {
+                    <div class="open">
+                        <form class="add" @onsubmit="() => RenameAsync(entry)">
+                            <label class="grow"><span class="lb">Name</span><input class="in" maxlength="100" @bind="name" /></label>
+                            <button type="submit" class="pri" disabled="@IsSaving">Rename</button>
+                        </form>
+                        @if (Entries.Any(other => other.Id != entry.Id && !other.IsRetired))
+                        {
+                            <form class="add" @onsubmit="() => MergeAsync(entry)">
+                                <label class="grow">
+                                    <span class="lb">Merge into</span>
+                                    <select class="in" @bind="mergeInto">
+                                        <option value="0">Choose a @Noun</option>
+                                        @foreach (var other in Entries.Where(other => other.Id != entry.Id && !other.IsRetired))
+                                        {
+                                            <option value="@other.Id">@other.Name</option>
+                                        }
+                                    </select>
+                                </label>
+                                <button type="submit" class="sec" disabled="@(IsSaving || mergeInto == 0)">Merge</button>
+                            </form>
+                            @if (mergeInto != 0)
+                            {
+                                <p class="mut sm">Everything that uses @entry.Name will use the other one, and @entry.Name will be removed. This can't be undone.</p>
+                            }
+                        }
+                        <div class="act">
+                            @if (Used.Contains(entry.Id) || entry.IsRetired)
+                            {
+                                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => RetireAsync(entry)">@(entry.IsRetired ? "Bring back" : "Retire")</button>
+                                @if (!entry.IsRetired)
+                                {
+                                    <span class="mut sm">It's in use, so its history stays. It just stops being offered.</span>
+                                }
+                            }
+                            @if (!Used.Contains(entry.Id))
+                            {
+                                <DeleteButton Disabled="@IsSaving" OnDelete="() => DeleteAsync(entry)" />
+                            }
+                        </div>
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter, EditorRequired] public string Noun { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<T> Entries { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlySet<int> Used { get; set; } = new HashSet<int>();
+    [Parameter, EditorRequired] public Func<int?, string, Task> Save { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<int, int, Task> Merge { get; set; } = null!;
+    [Parameter, EditorRequired] public Func<int, Task> Delete { get; set; } = null!;
+    [Parameter] public EventCallback Changed { get; set; }
+
+    private string? newName;
+    private int? openId;
+    private string? name;
+    private int mergeInto;
+
+    private void Open(T entry)
+    {
+        openId = openId == entry.Id ? null : entry.Id;
+        name = entry.Name;
+        mergeInto = 0;
+        Problem = Done = null;
+    }
+
+    private async Task AddAsync()
+    {
+        if (await ChangeAsync(() => Save(null, newName ?? ""), $"Added {newName?.Trim()}.")) newName = null;
+    }
+
+    private Task RenameAsync(T entry) => ChangeAsync(() => Save(entry.Id, name ?? ""), "Saved.");
+
+    private Task MergeAsync(T entry) => ChangeAsync(() => Merge(entry.Id, mergeInto), $"Merged {entry.Name}.");
+
+    private Task DeleteAsync(T entry) => ChangeAsync(() => Delete(entry.Id), $"Deleted {entry.Name}.");
+
+    private Task RetireAsync(T entry) => ChangeAsync(
+        () => Store.RetireAsync<T>(entry.Id, !entry.IsRetired), entry.IsRetired ? $"{entry.Name} is back." : $"Retired {entry.Name}.");
+
+    private async Task<bool> ChangeAsync(Func<Task> change, string done)
+    {
+        if (!await TryAsync(change, done)) return false;
+        openId = null;
+        await Changed.InvokeAsync();
+        return true;
+    }
+}

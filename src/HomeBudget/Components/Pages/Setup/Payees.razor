@@ -1,0 +1,23 @@
+@page "/setup/payees"
+@inherits SetupPage
+
+<SetupHead Title="Payees" />
+
+@if (payees is not null)
+{
+    <ListEditor T="Payee" Noun="payee" Entries="payees" Used="used" Save="Store.SavePayeeAsync"
+                Merge="Store.MergePayeeAsync" Delete="Store.DeletePayeeAsync" Changed="LoadAsync" />
+}
+
+@code {
+    private List<Payee>? payees;
+    private HashSet<int> used = [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        used = await Store.UsedPayeesAsync();
+        payees = await Store.PayeesAsync();
+    }
+}

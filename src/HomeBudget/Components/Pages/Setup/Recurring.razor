@@ -1,0 +1,56 @@
+@page "/setup/recurring"
+@inherits SetupPage
+
+<SetupHead Title="Recurring items">
+    <span class="grow"></span>
+    <a class="pri" href="setup/recurring/new"><Icon Name="plus" />Add item</a>
+</SetupHead>
+
+@if (items is not null)
+{
+    @if (items.Count == 0)
+    {
+        <section class="card"><p>Add what you expect every budget or on a schedule: the paycheck, bills, transfers and spending limits such as groceries.</p></section>
+    }
+    @foreach (var group in items.GroupBy(i => i.EndsOn < Clock.Today ? null : (ItemKind?)i.Kind).OrderBy(g => g.Key is { } kind ? Order(kind) : 9))
+    {
+        <section class="card">
+            <div class="ch"><h2>@(group.Key switch { ItemKind.Bill => "Bills", ItemKind.SpendingLimit => "Spending limits", ItemKind.Income => "Income", ItemKind.Transfer => "Transfers", _ => "Ended" })</h2></div>
+            @foreach (var item in group)
+            {
+                var terms = item.TermsOn(Clock.Today);
+                <a class="lr" href="setup/recurring/@item.Id">
+                    <span class="grow">
+                        <b>@item.Name</b>
+                        <span class="sm mut">@Show.Schedule(terms.Schedule), @Where(item)</span>
+                        @if (item.Terms.Where(t => t.From > Clock.Today && t != terms).MinBy(t => t.From) is { } next)
+                        {
+                            <span class="sm amb">@Show.Money(next.Amount), @Show.Schedule(next.Schedule).ToLowerInvariant(), from @Show.FullDay(next.From)</span>
+                        }
+                        @if (item.EndsOn is { } last)
+                        {
+                            <span class="sm mut">@(last < Clock.Today ? "Ended" : "Ends") @Show.FullDay(last)</span>
+                        }
+                    </span>
+                    <span class="am">@Show.Money(terms.Amount)</span>
+                    <Icon Name="chevron-right" />
+                </a>
+            }
+        </section>
+    }
+}
+
+@code {
+    private List<RecurringItem>? items;
+
+    protected override async Task OnInitializedAsync() => items = await Store.ItemsAsync();
+
+    private static int Order(ItemKind kind) => kind == ItemKind.Income ? -1 : (int)kind;
+
+    private static string Where(RecurringItem item) => item.Kind switch
+    {
+        ItemKind.Income => $"into {item.ToAccount!.Name}",
+        ItemKind.Transfer => $"{item.FromAccount!.Name} to {item.ToAccount!.Name}",
+        _ => $"from {item.FromAccount!.Name}",
+    };
+}

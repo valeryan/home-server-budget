@@ -1,10 +1,10 @@
 using System.Text;
-using Microsoft.AspNetCore.Identity;
+using HomeBudget.Setup;
 
 namespace HomeBudget.Cli;
 
 /// <summary>
-/// The only way to add a login: <c>dotnet HomeBudget.dll create-user NAME</c>.
+/// Adds a login, and the only way to add the first one: <c>dotnet HomeBudget.dll create-user NAME</c>.
 /// Running it for an existing user sets a new password.
 /// </summary>
 public static class CreateUserCommand
@@ -19,31 +19,21 @@ public static class CreateUserCommand
             return 1;
         }
 
-        await using var scope = services.CreateAsyncScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        var logins = services.GetRequiredService<Logins>();
         var password = ReadPassword();
-
-        var user = await users.FindByNameAsync(userName);
-        var created = user is null;
-        IdentityResult result;
-        if (user is null)
+        try
         {
-            result = await users.CreateAsync(new IdentityUser(userName), password);
+            var exists = await logins.ExistsAsync(userName);
+            if (exists) await logins.SetPasswordAsync(userName, password);
+            else await logins.AddAsync(userName, password);
+            Console.WriteLine(exists ? $"Set a new password for {userName}." : $"Created {userName}.");
+            return 0;
         }
-        else
+        catch (SetupProblem problem)
         {
-            var token = await users.GeneratePasswordResetTokenAsync(user);
-            result = await users.ResetPasswordAsync(user, token, password);
-        }
-
-        if (!result.Succeeded)
-        {
-            foreach (var error in result.Errors) Console.Error.WriteLine(error.Description);
+            Console.Error.WriteLine(problem.Message);
             return 1;
         }
-
-        Console.WriteLine(created ? $"Created {userName}." : $"Set a new password for {userName}.");
-        return 0;
     }
 
     private static string ReadPassword()

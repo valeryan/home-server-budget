@@ -1,0 +1,40 @@
+@page "/setup/accounts"
+@inherits SetupPage
+
+<SetupHead Title="Accounts">
+    <span class="grow"></span>
+    <a class="pri" href="setup/accounts/new"><Icon Name="plus" />Add account</a>
+</SetupHead>
+<p class="mut">Budget the accounts you care about. Each has its own budget, so transactions never mix. The rest just show a balance or a payoff date.</p>
+
+@if (accounts is not null)
+{
+    @if (accounts.Count == 0)
+    {
+        <section class="card"><p>Start with the account your bills are paid from, usually checking.</p></section>
+    }
+    @foreach (var group in accounts.GroupBy(a => a.IsRetired ? null : (AccountUse?)a.Use).OrderBy(g => g.Key is { } use ? (int)use : 9))
+    {
+        <section class="card">
+            <div class="ch"><h2>@(group.Key is { } use ? Show.Label(use) : "Retired")</h2></div>
+            @foreach (var account in group)
+            {
+                <a class="lr" href="setup/accounts/@account.Id">
+                    <span class="grow"><b>@account.Name</b><span class="sm mut">@Show.Label(account.Type)@Dates(account)</span></span>
+                    <span class="r"><span class="am">@Show.Money(account.IsDebt ? -account.Balance : account.Balance)</span><span class="sm mut">@(account.IsDebt ? "owed" : "") on @Show.Day(account.BalanceDate)</span></span>
+                    <Icon Name="chevron-right" />
+                </a>
+            }
+        </section>
+    }
+}
+
+@code {
+    private List<Account>? accounts;
+
+    protected override async Task OnInitializedAsync() => accounts = await Store.AccountsAsync();
+
+    private string Dates(Account account) =>
+        account.Use == AccountUse.Budgeted && new BudgetCalendar(account.BudgetDates).Containing(Clock.Today) is { } now
+            ? $", this budget is {Show.Period(now)}" : "";
+}
