@@ -39,6 +39,9 @@ public class BankAccount
     public int? AccountId { get; set; }
     public Account? Account { get; set; }
 
+    /// <summary>The bank stopped listing it, which also happens when a new connection gives the same account a new id.</summary>
+    public bool IsMissing { get; set; }
+
     /// <summary>The last day whose transactions have been asked for. Null until the first load.</summary>
     public DateOnly? LoadedThrough { get; set; }
 }

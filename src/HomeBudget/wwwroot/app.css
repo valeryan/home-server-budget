@@ -234,6 +234,7 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .hintbox > span { flex: 1 1 220px; }
 .hintbox.amb { background: var(--ambg); }
 .gap { margin-top: 14px; }
+.steps { display: grid; gap: 6px; padding-left: 22px; }
 
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .day { display: flex; flex-direction: column; gap: 6px; min-height: 120px; padding: 10px; border: 1px solid var(--l1); border-radius: 14px; }

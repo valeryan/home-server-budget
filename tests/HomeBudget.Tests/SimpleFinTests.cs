@@ -41,7 +41,7 @@ public class SimpleFinTests
         var feed = await With(answers).ReadAsync(Access, D("2026-12-01"), D("2026-12-29"));
 
         Assert.Equal([("A1", 1234.50m, D("2026-12-28")), ("A2", -900m, D("2026-12-28"))], feed.Accounts.Select(a => (a.Id, a.Balance, a.BalanceDate)));
-        Assert.Equal([new("T1", D("2026-12-28"), -12.34m, "POINT OF SALE SHOP 12", "Shop", false), new("T2", D("2026-12-28"), 5, "HOLD", null, true)], feed.Accounts[0].Transactions);
+        Assert.Equal([new("T1", D("2026-12-28"), -12.34m, "POINT OF  SALE  SHOP 12", "Shop", false), new("T2", D("2026-12-28"), 5, "HOLD", null, true)], feed.Accounts[0].Transactions);
         Assert.Equal(["Sign in to the bank again."], feed.Problems);
 
         var asked = answers.Asked.Single();
@@ -66,12 +66,21 @@ public class SimpleFinTests
     }
 
     [Fact]
-    public async Task A_token_or_an_earlier_access_address_connects()
+    public async Task A_token_is_traded_for_the_way_in()
     {
         Assert.Equal(Access, await With(new(HttpStatusCode.OK, Access + "\n")).ConnectAsync($" {Token("https://bridge.simplefin.org/claim/1")}\n"));
-        var answers = new Answers(HttpStatusCode.OK, "");
-        Assert.Equal(Access, await With(answers).ConnectAsync(Access));
-        Assert.Empty(answers.Asked);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "create a new one")]
+    [InlineData(HttpStatusCode.BadGateway, "Try the same token again")]
+    public async Task A_token_that_did_not_work_says_what_to_do_next(HttpStatusCode status, string next)
+    {
+        var token = Token("https://bridge.simplefin.org/claim/1");
+        var problem = await Assert.ThrowsAsync<BankProblem>(() => With(new(status, "private words")).ConnectAsync(token));
+        Assert.Contains(next, problem.Message);
+        Assert.DoesNotContain("private words", problem.ToString());
+        Assert.DoesNotContain(token, problem.ToString());
     }
 
     [Theory]

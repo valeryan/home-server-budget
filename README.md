@@ -48,8 +48,9 @@ podman start home-budget
 
 ## Bank sync
 
-Setup, Bank connects to [SimpleFIN](https://www.simplefin.org) with a setup token, or with an access address
-you already have. The address is encrypted in the database and never shown again.
+Setup, Bank connects to [SimpleFIN](https://www.simplefin.org) with a setup token. The app trades the token
+for a link, which it keeps only in the database, encrypted, and never shows. The key to it is in `/data/keys` and
+isn't part of a backup, so after a restore without that folder the app asks for a new token.
 
 - The app checks every `Bank:CheckEvery` and when someone presses "Check now", up to `Bank:MostRequestsPerDay`.
 - What the bank sent is never edited. Money that nobody has explained still counts, and waits for review.

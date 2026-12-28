@@ -25,9 +25,15 @@
         }
         @if (connection is null || reconnect)
         {
-            <p class="gap">The bank login happens on <a href="https://bridge.simplefin.org" target="_blank" rel="noopener noreferrer">SimpleFIN's site</a>, never here. Create a setup token there and paste it below. It can be used once.</p>
+            <p class="gap">To read your bank, this app needs a <b>setup token</b>: a long code you copy from SimpleFIN, a paid service that passes on balances and transactions. It can't move money, and your bank password never comes here.</p>
+            <ol class="steps gap">
+                @if (connection is null) { <li>Sign up or sign in at SimpleFIN, and connect your bank there.</li> }
+                <li><a href="https://bridge.simplefin.org/simplefin/create" target="_blank" rel="noopener noreferrer">Create a setup token on SimpleFIN</a> and copy all of it.</li>
+                <li>Paste it here and press Connect. Then you choose which accounts to use.</li>
+            </ol>
+            <p class="sm mut">A token works once. After that the app stays connected without it.@(found.Count > 0 ? " What you already brought in stays, and nothing is brought in twice." : "")</p>
             <form class="add gap" @onsubmit="ConnectAsync">
-                <label class="grow"><span class="lb">Setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
+                <label class="grow"><span class="lb">Paste the setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
                 <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Connecting" : "Connect")</button>
             </form>
         }
@@ -40,11 +46,11 @@
             <div class="ch"><h2>Accounts at the bank</h2></div>
             <p class="mut">Only the ones you use are brought in.</p>
             <ul class="rows">
-                @foreach (var bank in found)
+                @foreach (var bank in found.Where(a => !a.IsMissing || a.AccountId is not null))
                 {
                     <li @key="bank.Id">
                         <button type="button" class="lr" aria-expanded="@(open == bank.Id ? "true" : "false")" @onclick="() => Open(bank)">
-                            <span class="grow"><b>@bank.Name</b><span class="sm mut">@(bank.Account is { } used ? used.Name == bank.Name ? Show.Label(used.Use) : $"Used as {used.Name}. {Show.Label(used.Use)}." : "Not used")</span></span>
+                            <span class="grow"><b>@bank.Name</b><span class="sm mut">@(bank.IsMissing ? $"{bank.Account!.Name}. The bank isn't sending this one now." : bank.Account is { } used ? used.Name == bank.Name ? Show.Label(used.Use) : $"Used as {used.Name}. {Show.Label(used.Use)}." : SameAs(bank) is { } before ? $"Looks like {before.Account!.Name}. Open it to carry on." : "Not used")</span></span>
                             <span class="am">@Show.Money(bank.Balance)</span>
                             <Icon Name="chevron-down" />
                         </button>
@@ -62,9 +68,18 @@
                                         <label for="as">Use it as</label>
                                         <select id="as" class="in" @bind="useAs">
                                             <option value="0">A new account</option>
+                                            @foreach (var gone in Missing) { <option value="@gone.AccountId">@gone.Account!.Name, which was connected before</option> }
                                             @foreach (var ours in accounts.Where(a => a is { IsConnected: false, IsRetired: false })) { <option value="@ours.Id">@ours.Name</option> }
                                         </select>
                                     </div>
+                                    @if (Missing.Any(gone => gone.AccountId == useAs))
+                                    {
+                                        <p class="sm mut">It carries on where it left off. Everything already sorted stays.</p>
+                                    }
+                                    else if (useAs == 0 && Missing.Any())
+                                    {
+                                        <p class="sm amb">If you've used this one here before, choose it from the list instead, or it will be in here twice.</p>
+                                    }
                                     @if (useAs == 0)
                                     {
                                         <div class="two">
@@ -95,7 +110,12 @@
                     </li>
                 }
             </ul>
-            @if (toLoad > 0)
+            @if (rejoined)
+            {
+                <div class="hintbox gap"><span>When you've matched them all, bring in what's new.</span>
+                    <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Bring it in")</button></div>
+            }
+            else if (toLoad > 0)
             {
                 <div class="hintbox gap"><span>@(toLoad == 1 ? "1 account hasn't" : $"{toLoad} accounts haven't") been loaded yet. When you've picked them all, bring in the last 90 days.</span>
                     <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Bring them in")</button></div>
@@ -105,7 +125,7 @@
 }
 
 @code {
-    private bool loaded, reconnect, asking;
+    private bool loaded, reconnect, asking, rejoined;
     private BankConnection? connection;
     private List<BankAccount> found = [];
     private List<Account> accounts = [];
@@ -117,6 +137,12 @@
     private AccountUse use;
     private DateOnly? start;
     private BudgetLength length = BudgetLength.TwoWeeks;
+
+    /// <summary>Ours that the bank stopped sending, so one of the new ones may be the same account.</summary>
+    private IEnumerable<BankAccount> Missing => found.Where(a => a is { IsMissing: true, AccountId: not null });
+
+    private BankAccount? SameAs(BankAccount bank) =>
+        bank.AccountId is null && Missing.Where(gone => gone.Name == bank.Name).ToList() is [var only] ? only : null;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -133,7 +159,8 @@
     private void Open(BankAccount bank)
     {
         open = open == bank.Id ? null : bank.Id;
-        (name, useAs, start) = (bank.Name, 0, Clock.Today);
+        (name, start) = (bank.Name, Clock.Today);
+        useAs = SameAs(bank)?.AccountId ?? 0;
         type = bank.Balance < 0 ? AccountType.Loan : bank.Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Savings : AccountType.Checking;
         use = type switch { AccountType.Checking => AccountUse.Budgeted, AccountType.Loan => AccountUse.Payoff, _ => AccountUse.BalanceOnly };
     }
@@ -148,7 +175,7 @@
 
     private async Task CheckAsync()
     {
-        await TryAsync(Bank.CheckNowAsync, "Everything the bank has is in.");
+        if (await TryAsync(Bank.CheckNowAsync, "Everything the bank has is in.")) rejoined = false;
         await LoadAsync();
     }
 
@@ -164,7 +191,9 @@
         await TryAsync(async () =>
         {
             var id = useAs != 0 ? useAs : await Store.SaveAccountAsync(null, new(name ?? "", type, use, bank.Balance, Clock.Today, null, start, length));
+            var again = Missing.Any(gone => gone.AccountId == id);
             await Bank.UseAccountAsync(bank.Id, id);
+            rejoined |= again;
             open = null;
         });
         await LoadAsync();

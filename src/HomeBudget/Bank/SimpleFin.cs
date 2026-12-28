@@ -34,9 +34,6 @@ public sealed class SimpleFin : IBankConnector, IDisposable
     public async Task<string> ConnectAsync(string pasted, CancellationToken stop = default)
     {
         pasted = string.Concat(pasted.Where(letter => !char.IsWhiteSpace(letter)));
-        // An access address from an earlier setup also works, because its token can't be used again.
-        if (pasted.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return AccessAddress(pasted).OriginalString;
-
         Uri claim;
         try
         {
@@ -47,10 +44,12 @@ public sealed class SimpleFin : IBankConnector, IDisposable
             throw new BankProblem("That isn't a setup token. Copy the whole token from SimpleFIN and paste it again.");
         }
 
-        var (status, body) = await SendAsync(() => new HttpRequestMessage(HttpMethod.Post, claim), stop);
-        if (status == HttpStatusCode.Forbidden)
-            throw new BankProblem("SimpleFIN says this token was already used. Create a new one there and paste it here.");
-        if (status != HttpStatusCode.OK) throw new BankProblem($"SimpleFIN didn't accept the token (error {(int)status}). Try again later.");
+        // From here on the token may be used up, whatever the answer says.
+        const string retry = "Try the same token again in a few minutes. If it's refused, create a new one on SimpleFIN.";
+        var (status, body) = await SendAsync(() => new HttpRequestMessage(HttpMethod.Post, claim), $"SimpleFIN couldn't be reached. {retry}", stop);
+        if (status is HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            throw new BankProblem("SimpleFIN refused this setup token. Each one works only once, so create a new one there and paste that.");
+        if (status != HttpStatusCode.OK) throw new BankProblem($"SimpleFIN had a problem (error {(int)status}). {retry}");
         return AccessAddress(body.Trim()).OriginalString;
     }
 
@@ -67,7 +66,7 @@ public sealed class SimpleFin : IBankConnector, IDisposable
         var (status, body) = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, address)
         {
             Headers = { Authorization = new("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(string.Join(':', login)))) },
-        }, stop);
+        }, "SimpleFIN couldn't be reached. The next check will try again.", stop);
         if (status is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
             throw new BankProblem("SimpleFIN doesn't accept our connection any more. Connect again with a new setup token.");
         if (status == HttpStatusCode.PaymentRequired) throw new BankProblem("SimpleFIN says its subscription needs to be renewed.");
@@ -109,15 +108,18 @@ public sealed class SimpleFin : IBankConnector, IDisposable
             transaction.GetProperty("id").GetString()!,
             posted is null && made is null ? clock.Today : Day((posted ?? made)!.Value),
             Money(transaction.GetProperty("amount")),
-            Text(transaction, "description", 500) ?? Text(transaction, "payee", 200) ?? "No description",
+            Text(transaction, "description", 500, keepGaps: true) ?? Text(transaction, "payee", 200) ?? "No description",
             Text(transaction, "payee", 200),
             isPending);
     }
 
-    private static string? Text(JsonElement from, string name, int most)
+    /// <param name="keepGaps">Banks line up the parts of a description with spaces, which shows where a name ends.</param>
+    private static string? Text(JsonElement from, string name, int most, bool keepGaps = false)
     {
         if (!from.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String) return null;
-        var text = string.Join(' ', value.GetString()!.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var text = keepGaps
+            ? string.Concat(value.GetString()!.Select(letter => char.IsWhiteSpace(letter) || char.IsControl(letter) ? ' ' : letter)).Trim()
+            : string.Join(' ', value.GetString()!.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return text.Length == 0 ? null : text.Length > most ? text[..most] : text;
     }
 
@@ -132,7 +134,7 @@ public sealed class SimpleFin : IBankConnector, IDisposable
 
     private static long Seconds(DateOnly day) => new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).ToUnixTimeSeconds();
 
-    private async Task<(HttpStatusCode, string)> SendAsync(Func<HttpRequestMessage> make, CancellationToken stop)
+    private async Task<(HttpStatusCode, string)> SendAsync(Func<HttpRequestMessage> make, string unreachable, CancellationToken stop)
     {
         try
         {
@@ -142,7 +144,7 @@ public sealed class SimpleFin : IBankConnector, IDisposable
         }
         catch (Exception problem) when (problem is HttpRequestException or TaskCanceledException && !stop.IsCancellationRequested)
         {
-            throw new BankProblem("SimpleFIN couldn't be reached. The next check will try again.");
+            throw new BankProblem(unreachable);
         }
     }
 

@@ -35,7 +35,14 @@ public class BankSync(
         connection.Problem = null;
         // Saved before anything else can go wrong, because the token can't be used twice.
         await db.SaveChangesAsync();
-        await CheckAsync(db, connection);
+        try
+        {
+            await CheckAsync(db, connection);
+        }
+        catch (BankProblem problem)
+        {
+            throw new BankProblem($"The token worked and the connection is saved, so you don't need another one. The accounts couldn't be read yet, though. Press Check now in a few minutes. {problem.Message}");
+        }
     });
 
     /// <summary>Checks now, because someone asked. Says why if it can't.</summary>
@@ -64,14 +71,26 @@ public class BankSync(
         await db.BankConnections.ExecuteDeleteAsync();
     });
 
-    /// <summary>Ties one of the bank's accounts to one of ours, or to none.</summary>
+    /// <summary>
+    /// Ties one of the bank's accounts to one of ours, or to none. If ours was tied to one the bank no longer lists, this
+    /// one takes its place and everything that was brought in stays.
+    /// </summary>
     public Task UseAccountAsync(int bankAccountId, int? accountId) => OneAtATimeAsync(async () =>
     {
         await using var db = await databases.CreateDbContextAsync();
         var account = await db.BankAccounts.FindAsync(bankAccountId) ?? throw new BankProblem("The bank doesn't list this account any more.");
         if (account.AccountId == accountId) return;
-        if (accountId is not null && await db.BankAccounts.AnyAsync(a => a.AccountId == accountId))
-            throw new BankProblem("That account is already connected to another one at the bank.");
+        if (accountId is not null && await db.BankAccounts.SingleOrDefaultAsync(a => a.AccountId == accountId) is { } before)
+        {
+            if (!before.IsMissing || account.AccountId is not null) throw new BankProblem("That account is already connected to another one at the bank.");
+            await using var all = await db.Database.BeginTransactionAsync();
+            db.BankAccounts.Remove(account);
+            await db.SaveChangesAsync();
+            (before.ExternalId, before.Name, before.Balance, before.IsMissing) = (account.ExternalId, account.Name, account.Balance, false);
+            await db.SaveChangesAsync();
+            await all.CommitAsync();
+            return;
+        }
         if (await db.BankTransactions.AnyAsync(t => t.BankAccountId == bankAccountId && t.TransactionId != null))
             throw new BankProblem("Transactions from this account are already in your budgets, so it has to stay connected as it is.");
         account.AccountId = accountId;
@@ -172,10 +191,12 @@ public class BankSync(
             await SaveTransactionsAsync(db, account, group.SelectMany(from => from.Transactions).DistinctBy(from => from.Id).ToList());
         }
 
+        foreach (var account in known.Values) account.IsMissing = feeds.All(feed => feed.Accounts.All(from => from.Id != account.ExternalId));
         connection.LastChecked = clock.Now;
         var problems = feeds.SelectMany(feed => feed.Problems).Distinct().ToList();
-        var missing = known.Values.Where(a => a.AccountId != null && feeds.All(feed => feed.Accounts.All(from => from.Id != a.ExternalId))).Select(a => a.Name);
-        problems.AddRange(missing.Select(name => $"The bank didn't send {name} this time."));
+        var missing = known.Values.Where(a => a is { AccountId: not null, IsMissing: true }).Select(a => a.Account!.Name).Order().ToList();
+        if (missing.Count > 0)
+            problems.Add($"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, open each account in Setup, Bank and say which one it is.");
         var problem = string.Join(" ", problems);
         connection.Problem = problem.Length == 0 ? null : problem.Length > 500 ? problem[..500] : problem;
 
@@ -185,10 +206,31 @@ public class BankSync(
         await all.CommitAsync();
     }
 
+    /// <summary>
+    /// A new connection can give the same transactions new ids. One that has no match by id takes the place of one we
+    /// had that the bank no longer sends, if the day, amount and wording are the same. Each takes one place, so two
+    /// real purchases that look identical stay two.
+    /// </summary>
+    private static void KeepIds(List<BankFeedTransaction> sent, Dictionary<string, BankTransaction> had)
+    {
+        var ids = sent.Select(from => from.Id).ToHashSet();
+        var left = had.Values.Where(t => !t.IsPending && !ids.Contains(t.ExternalId))
+            .ToLookup(t => (t.Date, t.Amount, RuleText.Clean(t.Description))).ToDictionary(group => group.Key, group => new Queue<BankTransaction>(group.OrderBy(t => t.Id)));
+        foreach (var from in sent.Where(from => !from.IsPending && !had.ContainsKey(from.Id)).ToList())
+        {
+            if (!left.TryGetValue((from.Date, from.Amount, RuleText.Clean(from.Description)), out var same) || !same.TryDequeue(out var kept)) continue;
+            had.Remove(kept.ExternalId);
+            kept.ExternalId = from.Id;
+            had[from.Id] = kept;
+        }
+    }
+
     private static async Task SaveTransactionsAsync(BudgetDb db, BankAccount account, List<BankFeedTransaction> sent)
     {
         var ids = sent.Select(from => from.Id).ToHashSet();
-        var had = await db.BankTransactions.Where(t => t.BankAccountId == account.Id && (t.IsPending || ids.Contains(t.ExternalId))).ToDictionaryAsync(t => t.ExternalId);
+        var since = sent.Count == 0 ? DateOnly.MaxValue : sent.Min(from => from.Date);
+        var had = await db.BankTransactions.Where(t => t.BankAccountId == account.Id && (t.IsPending || t.Date >= since || ids.Contains(t.ExternalId))).ToDictionaryAsync(t => t.ExternalId);
+        KeepIds(sent, had);
         foreach (var from in sent)
         {
             if (!had.TryGetValue(from.Id, out var transaction))
@@ -197,6 +239,8 @@ public class BankSync(
             }
             else if (!transaction.IsPending)
             {
+                // Only the spacing between words can differ, from before that was kept.
+                if (RuleText.Clean(transaction.Description) == RuleText.Clean(from.Description)) transaction.Description = from.Description;
                 continue;
             }
             (transaction.Date, transaction.Amount, transaction.Description, transaction.Payee, transaction.IsPending) =

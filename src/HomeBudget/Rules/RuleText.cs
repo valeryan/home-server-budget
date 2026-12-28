@@ -1,32 +1,80 @@
+using System.Text.RegularExpressions;
+
 namespace HomeBudget.Rules;
 
-public static class RuleText
+public static partial class RuleText
 {
-    /// <summary>Ignores capitals and extra spaces, which banks change from one day to the next.</summary>
+    /// <summary>
+    /// Ignores capitals, extra spaces and the slash some banks put wherever a line was full. All of them change from
+    /// one day to the next.
+    /// </summary>
     public static string Clean(string? text) =>
-        string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+        string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(word => word != "/")).ToUpperInvariant();
 
     /// <summary>
-    /// The part of a description likely to be there next time. Store numbers, dates and card numbers change, so
-    /// it's the longest run of words without a digit. The tidy payee name wins when the description has it.
+    /// The part of a description likely to be there next time: who it was, without the bank's own wording, the store
+    /// number, the street or the card. The tidy payee name wins when the description starts with it.
     /// </summary>
     public static string Suggest(string description, string? payee)
     {
-        if (Clean(payee) is { Length: >= 4 } name && Clean(description).Contains(name) && !name.Any(char.IsDigit)) return name;
-
-        var best = "";
-        var run = new List<string>();
-        foreach (var word in Clean(description).Split(' ').Append("0"))
+        // Columns are padded with spaces, so a wide gap is where the name ends. A slash inside one means nothing.
+        var text = SlashPattern().Replace(description.ToUpperInvariant(), " ").Trim();
+        for (var length = 0; length != text.Length;)
         {
-            if (!word.Any(char.IsDigit))
+            length = text.Length;
+            text = WordingPattern().Replace(text, "");
+        }
+        if (text.Count(char.IsLetter) < 4) text = description;
+
+        // What the other account ends in is the only thing that tells one transfer from another.
+        if (AccountPattern().Match(Clean(text)) is { Success: true } account) return Clean(text)[..(account.Index + account.Length)];
+
+        // With nothing left out, a short note such as "Withdrawal House" is safer whole than as "House".
+        if (!text.Any(char.IsDigit) && !text.Trim().Contains("  ")) return Clean(text.Count(char.IsLetter) < 12 ? description : text);
+
+        if (Clean(payee) is { Length: >= 4 } name && Clean(text).StartsWith(name) && !name.Any(char.IsDigit)) return name;
+
+        var found = "";
+        foreach (Match part in WordPattern().Matches(text))
+        {
+            // A few characters after a star are an order number, even without a digit.
+            var word = OrderPattern().Replace(part.Value, "$1");
+            var isEnough = found.Count(char.IsLetter) >= 4;
+            if (isEnough && (part.Index > 0 && GapBefore(text, part.Index) || word == "-")) break;
+            if (word.Any(char.IsDigit))
             {
-                run.Add(word);
+                if (isEnough) break;
+                // A store number can be stuck to the name.
+                var letters = OrderPattern().Replace(string.Concat(word.TakeWhile(letter => !char.IsDigit(letter))), "$1").TrimEnd('#', '*', '-', '+');
+                if (letters.Count(char.IsLetter) >= 4) return Clean(letters);
+                if (found.Length > 0) break;
                 continue;
             }
-            var text = string.Join(' ', run);
-            if (text.Count(char.IsLetter) > best.Count(char.IsLetter)) best = text;
-            run.Clear();
+            found = found.Length == 0 ? word : $"{found} {word}";
         }
-        return best.Count(char.IsLetter) >= 4 ? best : Clean(description);
+        found = found.TrimEnd(' ', '-', '.', ',', ':', '*', '#');
+        return found.Count(char.IsLetter) >= 3 && Clean(description).Contains(found) ? found : Clean(description);
     }
+
+    /// <summary>The digits after the X's in a hidden account number, such as "XXXX1234". Null if there isn't one.</summary>
+    public static string? AccountEnding(string text) =>
+        AccountPattern().Match(text.ToUpperInvariant()) is { Success: true } found ? found.Value.TrimStart('X') : null;
+
+    private static bool GapBefore(string text, int index) => index > 1 && text[index - 1] == ' ' && text[index - 2] == ' ';
+
+    [GeneratedRegex(@"\s/\s")]
+    private static partial Regex SlashPattern();
+
+    /// <summary>How a bank says what kind of payment it was, and what card readers put before a shop's name.</summary>
+    [GeneratedRegex(@"^\s*(POINT OF SALE|POS|ELECTRONIC|ACH|DEBIT CARD|CREDIT CARD|CHECK CARD|PRINCIPAL|RECURRING|WITHDRAWAL|WITHDRAW|DEPOSIT|DEBIT|CREDIT|PURCHASE|RETURN|DISBURSEMENT|REGULAR PAYMENT|SP|\d+)\s+|^\s*(SQ|TST|PY) ?\*\s*")]
+    private static partial Regex WordingPattern();
+
+    [GeneratedRegex(@"X{2,}\d{3,}")]
+    private static partial Regex AccountPattern();
+
+    [GeneratedRegex(@"^(.*\w{4,})[+]?\*\w{0,3}$")]
+    private static partial Regex OrderPattern();
+
+    [GeneratedRegex(@"\S+")]
+    private static partial Regex WordPattern();
 }

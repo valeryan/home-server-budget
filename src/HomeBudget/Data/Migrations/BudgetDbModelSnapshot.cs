@@ -75,6 +75,9 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IsMissing")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateOnly?>("LoadedThrough")
                         .HasColumnType("TEXT");
 

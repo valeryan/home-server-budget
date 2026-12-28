@@ -201,6 +201,74 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.DoesNotContain("the secret", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(Path.Combine(folder, "budget.db"))));
     }
 
+    // Connecting again
+
+    private async Task ReconnectAsync()
+    {
+        await sync.ConnectAsync("another token");
+        await using var db = CreateDbContext();
+        await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C2")).Id, checking);
+        await sync.CheckNowAsync();
+    }
+
+    [Fact]
+    public async Task A_new_connection_with_new_ids_brings_nothing_in_twice()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"), Sent("2", "2026-12-20", -20, "CORNER MARKET 1"),
+            Sent("3", "2026-12-22", -9, "KIOSK"), Sent("p", "2026-12-27", -4, "HOLD", pending: true), Sent("old", "2026-10-10", -5, "KIOSK"));
+        var sorted = await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "Corner Market", groceries, Notes: "For the party"), "Kat");
+
+        bank.Accounts.RemoveAll(a => a.Id == "C");
+        // A third one that looks just like the first two is new, so it comes in.
+        bank.Sends("C2", 900, Sent("n1", "2026-12-20", -20, "CORNER  MARKET 1"), Sent("n2", "2026-12-20", -20, "CORNER MARKET 1"), Sent("n5", "2026-12-20", -20, "CORNER MARKET 1"),
+            Sent("n3", "2026-12-22", -9, "KIOSK"), Sent("n4", "2026-12-27", -4, "HOLD", pending: true));
+        await ReconnectAsync();
+
+        var data = await spending.LoadAsync();
+        Assert.Equal(["n1", "n2", "n3", "n4", "n5", "old"], data.Bank.Select(b => b.ExternalId).Order());
+        Assert.Equal("For the party", data.Bank.Single(b => b.ExternalId == "n1").Transaction!.Notes);
+        Assert.Equal(900, data.Accounts.Single(a => a.Id == checking).Balance);
+        Assert.Null(data.Connection!.Problem);
+
+        // And the same again changes nothing.
+        await sync.CheckNowAsync();
+        Assert.Equal(6, (await spending.LoadAsync()).Bank.Count);
+        await spending.UndoAsync(sorted);
+        Assert.Null((await BankAsync("n1")).TransactionId);
+    }
+
+    [Fact]
+    public async Task Until_someone_matches_the_accounts_a_new_connection_brings_in_nothing_and_says_so()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
+        bank.Accounts.RemoveAll(a => a.Id == "C");
+        bank.Sends("C2", 900, Sent("n1", "2026-12-20", -20, "SHOP"));
+        await sync.ConnectAsync("another token");
+        var data = await spending.LoadAsync();
+        Assert.Equal("1", data.Bank.Single().ExternalId);
+        Assert.Contains("Checking", data.Connection!.Problem);
+    }
+
+    [Fact]
+    public async Task An_account_the_bank_still_sends_cannot_be_replaced()
+    {
+        await ConnectAsync();
+        bank.Sends("C2", 900);
+        await sync.CheckNowAsync();
+        await using var db = CreateDbContext();
+        var other = (await db.BankAccounts.SingleAsync(a => a.ExternalId == "C2")).Id;
+        await Assert.ThrowsAsync<SetupProblem>(() => sync.UseAccountAsync(other, checking));
+    }
+
+    [Fact]
+    public async Task A_saved_connection_whose_first_check_fails_does_not_ask_for_another_token()
+    {
+        bank.Refuses = "The bank is closed.";
+        Assert.Contains("don't need another one", (await Assert.ThrowsAsync<SetupProblem>(() => sync.ConnectAsync("a token"))).Message);
+        bank.Refuses = null;
+        await sync.CheckNowAsync();
+    }
+
     // Rules
 
     [Fact]
