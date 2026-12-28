@@ -19,3 +19,11 @@ App_Data/
 
 # Working plans, kept out of the repository
 /.scratchpad/
+
+# The old app, kept as its own clone, and other local checkouts
+/legacy/
+/tmp/
+
+# Claude Code's own local files
+/.claude/*
+!/.claude/skills/

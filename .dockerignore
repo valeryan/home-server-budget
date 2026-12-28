@@ -8,3 +8,5 @@
 src/HomeBudget/wwwroot/js
 .claude
 .scratchpad
+legacy
+tmp
