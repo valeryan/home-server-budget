@@ -30,8 +30,31 @@ export const RecurringItems: CollectionConfig = {
   access: authenticatedOnly,
   hooks: {
     beforeChange: [
-      ({ data }) => {
+      ({ data, originalDoc }) => {
         if (data.anchorDate) data.anchorDate = toUtcMidnight(data.anchorDate)
+
+        const next = {
+          ...(originalDoc && typeof originalDoc === 'object' ? originalDoc : {}),
+          ...(data && typeof data === 'object' ? data : {}),
+        } as {
+          itemType?: string
+          expenseMode?: string
+          expenseCategory?: unknown
+        }
+
+        if (next.itemType === 'expense' && !next.expenseMode) {
+          data.expenseMode = 'single'
+        }
+
+        if (next.itemType === 'expense' && next.expenseMode === 'fund') {
+          if (!next.expenseCategory) {
+            throw new Error('Fund-style expense recurring items require an expense category.')
+          }
+
+          data.payee = null
+          data.hasBalance = false
+        }
+
         return data
       },
     ],
@@ -88,6 +111,20 @@ export const RecurringItems: CollectionConfig = {
     },
     // Expense-specific fields
     {
+      name: 'expenseMode',
+      type: 'select',
+      defaultValue: 'single',
+      options: [
+        { label: 'Single Transaction', value: 'single' },
+        { label: 'Fund / Category Bucket', value: 'fund' },
+      ],
+      admin: {
+        description:
+          'Use "Fund" for categories like groceries or fuel that usually span multiple transactions.',
+        condition: (data) => data.itemType === 'expense',
+      },
+    },
+    {
       name: 'expenseCategory',
       type: 'relationship',
       relationTo: 'expense-categories',
@@ -103,7 +140,9 @@ export const RecurringItems: CollectionConfig = {
       relationTo: 'payees',
       admin: {
         description: 'Who you pay (expense) or who pays you (income)',
-        condition: (data) => data.itemType === 'income' || data.itemType === 'expense',
+        condition: (data) =>
+          data.itemType === 'income' ||
+          (data.itemType === 'expense' && data.expenseMode !== 'fund'),
       },
     },
     // Income & Expense: single account
@@ -142,7 +181,7 @@ export const RecurringItems: CollectionConfig = {
       defaultValue: false,
       admin: {
         description: 'Does this expense have a balance to track (e.g., credit card, loan)?',
-        condition: (data) => data.itemType === 'expense',
+        condition: (data) => data.itemType === 'expense' && data.expenseMode !== 'fund',
       },
     },
     {

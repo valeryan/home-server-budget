@@ -15,6 +15,7 @@ export interface FrontendAccountOption {
   accountType: string
   currentBalance: number
   isDefault: boolean
+  accountSource: 'manual' | 'teller'
 }
 
 export interface FrontendBudgetOption {
@@ -44,6 +45,8 @@ export interface FrontendTransactionRow {
   otherAccountName: string | null
   notes: string | null
   syncSource: 'manual' | 'teller' | null
+  isRecurringLinked: boolean
+  ruleOverride: boolean
 }
 
 export interface FrontendPlannedItem {
@@ -182,7 +185,7 @@ function buildUpcomingItems(
         otherAccountName: null,
       })),
     ...expenseItems
-      .filter((item) => !item.isActual)
+      .filter((item) => !item.isActual && item.recurringMode !== 'fund')
       .map((item) => ({
         id: item.id,
         kind: 'expense' as const,
@@ -224,6 +227,8 @@ function mapTransactionForAccount(
     type: 'income' | 'expense' | 'transfer'
     notes?: string | null
     syncSource?: string | null
+    matchedRecurringItem?: NamedRelation
+    ruleOverride?: boolean | null
     account?: NamedRelation
     payee?: NamedRelation
     incomeDetails?: { category?: NamedRelation; payee?: NamedRelation }
@@ -250,6 +255,8 @@ function mapTransactionForAccount(
       otherAccountName: null,
       notes: transaction.notes || null,
       syncSource: (transaction.syncSource as 'manual' | 'teller') || null,
+      isRecurringLinked: Boolean(getRelationId(transaction.matchedRecurringItem)),
+      ruleOverride: Boolean(transaction.ruleOverride),
     }
   }
 
@@ -269,6 +276,8 @@ function mapTransactionForAccount(
       otherAccountName: null,
       notes: transaction.notes || null,
       syncSource: (transaction.syncSource as 'manual' | 'teller') || null,
+      isRecurringLinked: Boolean(getRelationId(transaction.matchedRecurringItem)),
+      ruleOverride: Boolean(transaction.ruleOverride),
     }
   }
 
@@ -290,6 +299,8 @@ function mapTransactionForAccount(
       : getRelationName(transaction.transferDetails?.toAccount),
     notes: transaction.notes || null,
     syncSource: (transaction.syncSource as 'manual' | 'teller') || null,
+    isRecurringLinked: Boolean(getRelationId(transaction.matchedRecurringItem)),
+    ruleOverride: Boolean(transaction.ruleOverride),
   }
 }
 
@@ -336,6 +347,7 @@ async function getTransactionOptions() {
       accountType: account.accountType,
       currentBalance: account.currentBalance || 0,
       isDefault: Boolean(account.isDefault),
+      accountSource: (account.accountSource as 'manual' | 'teller') || 'manual',
     })),
   }
 }
@@ -364,6 +376,7 @@ export async function getFrontendDashboardData(args?: {
     accountType: account.accountType,
     currentBalance: account.currentBalance || 0,
     isDefault: Boolean(account.isDefault),
+    accountSource: (account.accountSource as 'manual' | 'teller') || 'manual',
   }))
 
   // Selection priority: explicit URL param > marked default > highest balance

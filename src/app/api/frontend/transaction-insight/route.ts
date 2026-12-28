@@ -14,12 +14,125 @@
  * transaction record so the drawer can pre-populate its form fields.
  */
 
-import { applyRuleToAllMatching, findMatchingRule } from '@/domain/matching/applyRules'
+import {
+  applyRuleToAllMatching,
+  buildRuleUpdate,
+  findMatchingRule,
+} from '@/domain/matching/applyRules'
 import type { MatchRule } from '@/domain/matching/applyRules'
 import { getOrCreateInsight } from '@/integrations/ollama/insight'
 import { getPayloadClient } from '@/payload/client'
 import type { NextRequest } from 'next/server'
 import { NextResponse } from 'next/server'
+
+async function assertRecurringItemCanBeLinked(
+  payload: Awaited<ReturnType<typeof getPayloadClient>>,
+  recurringItemId?: string | null,
+) {
+  if (!recurringItemId) return
+
+  const recurringItem = await payload.findByID({
+    collection: 'recurring-items',
+    id: recurringItemId,
+    depth: 0,
+  })
+
+  if (
+    recurringItem.itemType === 'expense' &&
+    (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
+  ) {
+    throw new Error('Fund-style recurring items cannot be linked to individual transactions.')
+  }
+}
+
+function getRelationId(value: unknown): string | null {
+  if (!value) return null
+  if (typeof value === 'string') return value
+  if (typeof value === 'object' && 'id' in (value as object)) {
+    return (value as { id?: string | null }).id ?? null
+  }
+  return null
+}
+
+function getExpectedRuleState(
+  tx: Record<string, unknown>,
+  matchedRule: MatchRule | null,
+): {
+  displayTitle: string | null
+  payeeId: string | null
+  expenseCategoryId: string | null
+  incomeCategoryId: string | null
+  recurringItemId: string | null
+} | null {
+  if (!matchedRule) return null
+
+  // Start from empty details so only values that come from the rule are expected
+  const update = buildRuleUpdate(
+    { ...tx, expenseDetails: undefined, incomeDetails: undefined },
+    matchedRule,
+  )
+  const expenseDetails =
+    update.expenseDetails && typeof update.expenseDetails === 'object'
+      ? (update.expenseDetails as Record<string, unknown>)
+      : null
+  const incomeDetails =
+    update.incomeDetails && typeof update.incomeDetails === 'object'
+      ? (update.incomeDetails as Record<string, unknown>)
+      : null
+
+  return {
+    displayTitle:
+      typeof update.displayTitle === 'string' ? (update.displayTitle as string) : null,
+    payeeId: getRelationId(update.payee),
+    expenseCategoryId: getRelationId(expenseDetails?.category),
+    incomeCategoryId: getRelationId(incomeDetails?.category),
+    recurringItemId: getRelationId(update.matchedRecurringItem),
+  }
+}
+
+function isDifferentFromRule(
+  tx: Record<string, unknown>,
+  expectedRuleState: ReturnType<typeof getExpectedRuleState>,
+  next: {
+    displayTitle?: string | null
+    payeeId?: string | null
+    expenseCategoryId?: string | null
+    incomeCategoryId?: string | null
+    recurringItemId?: string | null
+  },
+): boolean {
+  if (!expectedRuleState) return false
+
+  const currentDisplayTitle =
+    next.displayTitle !== undefined ? next.displayTitle : ((tx.displayTitle as string | null) ?? null)
+  const currentPayeeId =
+    next.payeeId !== undefined ? next.payeeId : getRelationId(tx.payee)
+  const currentRecurringItemId =
+    next.recurringItemId !== undefined
+      ? next.recurringItemId
+      : getRelationId(tx.matchedRecurringItem)
+
+  const currentExpenseCategoryId =
+    next.expenseCategoryId !== undefined
+      ? next.expenseCategoryId
+      : getRelationId((tx.expenseDetails as { category?: unknown } | undefined)?.category)
+  const currentIncomeCategoryId =
+    next.incomeCategoryId !== undefined
+      ? next.incomeCategoryId
+      : getRelationId((tx.incomeDetails as { category?: unknown } | undefined)?.category)
+
+  // Only fields the rule sets can conflict with it; the rest are free to edit
+  const differs = (current: string | null, expected: string | null) =>
+    expected !== null && current !== expected
+
+  return (
+    differs(currentDisplayTitle, expectedRuleState.displayTitle) ||
+    differs(currentPayeeId, expectedRuleState.payeeId) ||
+    differs(currentExpenseCategoryId, expectedRuleState.expenseCategoryId) ||
+    differs(currentIncomeCategoryId, expectedRuleState.incomeCategoryId) ||
+    differs(currentRecurringItemId, expectedRuleState.recurringItemId)
+  )
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -139,14 +252,55 @@ export async function PATCH(req: NextRequest) {
       recurringItemId?: string | null
       createRule?: boolean
       accept?: boolean
+      resetToRule?: boolean
     }
 
-    const { transactionId, insightId, displayTitle, payeeName, createRule = false, accept = false } = body
+    const {
+      transactionId,
+      insightId,
+      displayTitle,
+      payeeName,
+      createRule = false,
+      accept = false,
+      resetToRule = false,
+    } = body
     let { payeeId } = body
     const { expenseCategoryId, incomeCategoryId, recurringItemId } = body
 
     if (!transactionId) {
       return NextResponse.json({ error: 'transactionId is required' }, { status: 400 })
+    }
+
+    if (recurringItemId !== undefined) {
+      await assertRecurringItemCanBeLinked(payload, recurringItemId)
+    }
+
+    const tx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 1 })
+    if (!tx) return NextResponse.json({ error: 'Transaction not found' }, { status: 404 })
+
+    const matchedRule = await findMatchingRule(payload, {
+      description: tx.description as string,
+      type: tx.type as string,
+      amount: tx.amount as number,
+    })
+
+    if (resetToRule) {
+      const resetData: Record<string, unknown> = {
+        ruleOverride: false,
+        ruleOverrideAt: null,
+      }
+
+      if (matchedRule) {
+        Object.assign(resetData, buildRuleUpdate(tx as unknown as Record<string, unknown>, matchedRule))
+      }
+
+      await payload.update({
+        collection: 'transactions',
+        id: transactionId,
+        data: resetData as never,
+      })
+
+      return NextResponse.json({ ok: true, reset: true, matchedRule: matchedRule?.id ?? null })
     }
 
     // Create payee if a name was given but no ID
@@ -171,9 +325,6 @@ export async function PATCH(req: NextRequest) {
     const txUpdate: Record<string, unknown> = {}
     if (displayTitle !== undefined) txUpdate.displayTitle = displayTitle || null
     if (payeeId !== undefined) txUpdate.payee = payeeId || null
-
-    const tx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 0 })
-    if (!tx) return NextResponse.json({ error: 'Transaction not found' }, { status: 404 })
 
     if (tx.type === 'expense') {
       if (expenseCategoryId !== undefined) {
@@ -205,6 +356,23 @@ export async function PATCH(req: NextRequest) {
 
     if (recurringItemId !== undefined) txUpdate.matchedRecurringItem = recurringItemId || null
 
+    const expectedRuleState = getExpectedRuleState(tx as unknown as Record<string, unknown>, matchedRule)
+    const shouldSetOverride =
+      tx.syncSource === 'teller' &&
+      !createRule &&
+      isDifferentFromRule(tx as unknown as Record<string, unknown>, expectedRuleState, {
+        displayTitle,
+        payeeId,
+        expenseCategoryId,
+        incomeCategoryId,
+        recurringItemId,
+      })
+
+    if (tx.syncSource === 'teller') {
+      txUpdate.ruleOverride = shouldSetOverride
+      txUpdate.ruleOverrideAt = shouldSetOverride ? new Date().toISOString() : null
+    }
+
     if (Object.keys(txUpdate).length > 0) {
       await payload.update({
         collection: 'transactions',
@@ -233,7 +401,7 @@ export async function PATCH(req: NextRequest) {
 
     // Create or update a match-rule from the current form values, then backfill
     if (createRule) {
-      const fullTx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 0 })
+      const fullTx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 1 })
       if (fullTx) {
         const txDescription = fullTx.description as string
         const txType = fullTx.type as string
@@ -276,6 +444,16 @@ export async function PATCH(req: NextRequest) {
             depth: 1,
           })
         }
+
+        await payload.update({
+          collection: 'transactions',
+          id: transactionId,
+          data: {
+            ...buildRuleUpdate(fullTx as unknown as Record<string, unknown>, savedRule as MatchRule),
+            ruleOverride: false,
+            ruleOverrideAt: null,
+          } as never,
+        })
 
         // Backfill all matching transactions with the new rule values
         await applyRuleToAllMatching(payload, savedRule as unknown as MatchRule)

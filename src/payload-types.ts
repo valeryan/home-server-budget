@@ -395,6 +395,11 @@ export interface Transaction {
    * The recurring item this transaction was matched to (set during sync)
    */
   matchedRecurringItem?: (string | null) | RecurringItem;
+  /**
+   * When enabled, match rules will not be reapplied to this synced transaction.
+   */
+  ruleOverride?: boolean | null;
+  ruleOverrideAt?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -417,6 +422,10 @@ export interface RecurringItem {
    * Income category
    */
   incomeCategory?: (string | null) | IncomeCategory;
+  /**
+   * Use "Fund" for categories like groceries or fuel that usually span multiple transactions.
+   */
+  expenseMode?: ('single' | 'fund') | null;
   /**
    * Expense category
    */
@@ -1098,6 +1107,8 @@ export interface TransactionsSelect<T extends boolean = true> {
   syncSource?: T;
   matchConfidence?: T;
   matchedRecurringItem?: T;
+  ruleOverride?: T;
+  ruleOverrideAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }
@@ -1111,6 +1122,7 @@ export interface RecurringItemsSelect<T extends boolean = true> {
   name?: T;
   amount?: T;
   incomeCategory?: T;
+  expenseMode?: T;
   expenseCategory?: T;
   payee?: T;
   account?: T;

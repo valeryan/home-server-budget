@@ -2,7 +2,7 @@
 
 set -eu
 
-MODEL="${OLLAMA_MODEL:-gemma4:e2b}"
+MODEL="${OLLAMA_MODEL:-gemma4:e4b}"
 
 ollama serve &
 OLLAMA_PID=$!

@@ -110,11 +110,13 @@ export async function matchTransaction(
   const amountNum = parseFloat(raw.amount)
   const absAmount = Math.abs(amountNum)
   const transactionType = deriveTellerTransactionType(raw.type, amountNum)
+  const rawDescription = raw.description
 
   const base: MatchResult = {
     tellerTransactionId: raw.id,
     date: raw.date,
-    description: raw.details?.counterparty?.name || raw.description,
+    // Preserve the exact bank-provided description on the transaction record.
+    description: rawDescription,
     amount: absAmount,
     transactionType,
     matchConfidence: 'unmatched',
@@ -188,33 +190,24 @@ export async function matchTransaction(
     }
   }
 
-  // No rule matched — check insight cache, then call Ollama
+  // No rule matched — warm the insight cache, but do not auto-apply AI suggestions on sync.
   if (transactionType !== 'transfer') {
     const insight = await getOrCreateInsight(
       payload,
       raw,
-      base.description,
+      rawDescription,
       transactionType,
       absAmount,
       skipAI,
     )
 
     if (insight && insight.status !== 'rejected') {
-      const confidence: MatchConfidence = insight.status === 'accepted' ? 'auto_rule' : 'auto_ai'
-      const label =
-        insight.status === 'accepted'
-          ? `Accepted: ${insight.payeeName || base.description}`
-          : `AI → ${insight.payeeName || base.description}`
-
       return {
         ...base,
-        matchConfidence: confidence,
-        expenseCategoryId: insight.expenseCategoryId,
-        incomeCategoryId: insight.incomeCategoryId,
-        recurringItemId: insight.recurringItemId,
-        payeeId: insight.payeeId,
-        displayTitle: insight.payeeName,
-        matchLabel: label,
+        matchConfidence: 'unmatched',
+        // Keep the label non-persisted so sync can stay plain while the review UI
+        // still has cached insight suggestions ready to inspect.
+        matchLabel: `AI cached → ${insight.payeeName || base.description}`,
       }
     }
   }
