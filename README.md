@@ -83,13 +83,13 @@ docker compose up -d
 
 `https://${HOST}/admin`
 
-7. Create your admin user from the server. Signing up through the website is disabled:
+7. Create your first admin user from the server. This can only be done from the command line:
 
 ```bash
 docker compose exec payload npm run create-admin
 ```
 
-8. Log in and complete the setup wizard.
+8. Log in and complete the setup wizard. Once logged in, you can add more users under System → Users.
 
 ## Local Development
 
