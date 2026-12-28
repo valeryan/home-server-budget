@@ -18,6 +18,10 @@ public class SpendingData
     public List<Rule> Rules { get; init; } = [];
     public List<Category> Categories { get; init; } = [];
     public List<Payee> Payees { get; init; } = [];
+    public List<Label> Labels { get; init; } = [];
+
+    /// <summary>Patterns someone said aren't recurring items.</summary>
+    public HashSet<string> NotRecurring { get; init; } = [];
     public BankConnection? Connection { get; init; }
 
     private BudgetBook? book;
@@ -41,6 +45,8 @@ public class SpendingData
             Rules = await db.Rules.OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(),
             Transactions = await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync(),
             Bank = await db.BankTransactions.OrderBy(b => b.Date).ThenBy(b => b.Id).ToListAsync(),
+            Labels = await db.Labels.ToListAsync(),
+            NotRecurring = [.. await db.NotRecurring.Select(answer => answer.Key).ToListAsync()],
             Connection = await db.BankConnections.SingleOrDefaultAsync(),
         };
     }

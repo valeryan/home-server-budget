@@ -1,0 +1,33 @@
+@* What there is now, and what is left. *@
+<section class="card col">
+    <h2>@(Budgeted.Count == 0 ? "There's no budget yet" : "Your budget is ready")</h2>
+    @if (Budgeted.Count == 0) { <p>Choose when budgets start in <a href="setup/guide/3">Paycheck</a>, and the rest follows.</p> }
+    @foreach (var account in Budgeted)
+    {
+        var items = Data.Items.Where(item => item.FromAccountId == account.Id || item.ToAccountId == account.Id).ToList();
+        var waiting = Data.ToReview(account);
+        <div class="cr"><span><b>@account.Name</b><br /><span class="sm mut">@Count(items.Count(i => i.Kind is ItemKind.Bill or ItemKind.Transfer), "bill or transfer", "bills and transfers"), @Count(items.Count(i => i.Kind == ItemKind.SpendingLimit), "spending limit", "spending limits"), first budget @Show.FullDay(account.FirstBudgetStart!.Value)</span></span>
+            <a href="spending/@account.Id">@(waiting > 0 ? $"{waiting} to review" : "Open it")</a></div>
+    }
+    @if (Budgeted.Count > 0)
+    {
+        <p>@Count(Data.Rules.Count(rule => !rule.IsOff), "rule sorts", "rules sort") what the bank sends. Anything they don't cover waits on the Spending page, with a suggestion.</p>
+        <div class="act"><a class="pri" href="spending">Go to Spending</a></div>
+    }
+</section>
+@if (Budgeted.Count > 0 && ToBudget.Count > 0)
+{
+    <section class="card col">
+        <h2>Budget another account?</h2>
+        <p>If bills are paid from another account, such as a line of credit, it can have a budget of its own.</p>
+        <div class="act">@foreach (var account in ToBudget) { <a class="sec" href="setup/guide/3?account=@account.Id">@account.Name</a> }</div>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public List<Account> Budgeted { get; set; } = [];
+    [Parameter, EditorRequired] public List<Account> ToBudget { get; set; } = [];
+
+    private static string Count(int number, string one, string several) => number == 1 ? $"1 {one}" : $"{number} {several}";
+}

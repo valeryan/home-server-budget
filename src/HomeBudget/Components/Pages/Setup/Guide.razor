@@ -1,0 +1,132 @@
+@page "/setup/guide"
+@page "/setup/guide/{Step:int}"
+@implements IDisposable
+@inject SpendingStore Spending
+@inject BudgetChanges Changes
+@inject NavigationManager Navigation
+@inject Labeling Labeling
+
+<SetupHead Title="Setup guide" />
+
+@if (data is not null)
+{
+    <nav class="gst" aria-label="Steps">
+        @for (var i = 1; i <= Titles.Length; i++)
+        {
+            <a class="@(i == step ? "on" : "")" aria-current="@(i == step ? "step" : null)" href="@Link(i)">@if (IsDone(i)) { <Icon Name="check" /> } else { <i>@i</i> }<span>@Titles[i - 1]</span></a>
+        }
+    </nav>
+
+    @if (step is > 2 and < 7 && budgetable.Count > 1)
+    {
+        <div class="seg" role="group" aria-label="Account">
+            @foreach (var one in budgetable)
+            {
+                <button type="button" class="@(one == account ? "on" : "")" aria-pressed="@(one == account ? "true" : "false")" @onclick="() => Navigation.NavigateTo(Link(step, one.Id))">@one.Name</button>
+            }
+        </div>
+    }
+    @if (step is 4 or 5 && Labeling.Left > 0)
+    {
+        <p class="sug sgh" role="status">@if (Labeling.Problem is null) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="sparkles" /> }
+            <span class="grow">@(Labeling.Problem ?? $"The AI is still naming {Labeling.Left} of these. They fill in as it goes, and you can start with the rest.")</span></p>
+    }
+
+    @switch (step)
+    {
+        case 1:
+            <p>Everything you spend goes under one of these. Rename, add or delete any of them now, because the suggestions later on choose from this list.</p>
+            <CategoryLists />
+            break;
+        case 2:
+            <p>The app reads up to 90 days of history to find your paycheck, bills and usual spending.</p>
+            <BankPanel IsGuide="true" />
+            @if (history.Count > 0)
+            {
+                <section class="card">
+                    <h2>What came in</h2>
+                    <ul class="rows">
+                        @foreach (var (name, first, last, count) in history) { <li class="cr"><b>@name</b><span>@Show.Day(first) to @Show.Day(last), @count transactions</span></li> }
+                    </ul>
+                </section>
+            }
+            break;
+        case 7:
+            <FinishStep Data="data" Budgeted="budgeted" ToBudget="budgetable.Where(a => a.Use != AccountUse.Budgeted).ToList()" />
+            break;
+        default:
+            @if (account is null)
+            {
+                <section class="card"><p>Add an account first. <a href="@Link(2)">Connect the bank</a>, or <a href="setup/accounts/new">add one yourself</a>.</p></section>
+            }
+            else if (step > 3 && account.FirstBudgetStart is null)
+            {
+                <section class="card"><p>@account.Name doesn't have a budget yet. <a href="@Link(3)">Choose when its budgets start</a> first, so everything lands in the right one.</p></section>
+            }
+            else if (step == 3) { <PaycheckStep @key="account.Id" Data="data" Account="account" OnNext="() => Navigation.NavigateTo(Link(4))" /> }
+            else if (step == 4) { <BillsStep @key="account.Id" Data="data" Account="account" Found="findings!" /> }
+            else if (step == 5) { <EverydayStep @key="account.Id" Data="data" Account="account" Found="findings!" /> }
+            else { <SeldomStep @key="account.Id" Data="data" Account="account" /> }
+            break;
+    }
+
+    <div class="row between">
+        @if (step > 1) { <a class="sec" href="@Link(step - 1)"><Icon Name="chevron-left" />Back</a> } else { <span></span> }
+        @if (step < Titles.Length) { <a class="@(step == 3 && account?.FirstBudgetStart is null ? "sec" : "pri")" href="@Link(step + 1)">Next: @Titles[step]</a> }
+    </div>
+}
+
+@code {
+    private static readonly string[] Titles = ["Categories", "Bank", "Paycheck", "Bills", "Everyday", "Less often", "Finish"];
+
+    [Parameter] public int? Step { get; set; }
+    [SupplyParameterFromQuery(Name = "account")] private int? AccountId { get; set; }
+
+    private SpendingData? data;
+    private Findings? findings;
+    private Account? account;
+    private List<Account> budgetable = [], budgeted = [];
+    private List<(string Name, DateOnly First, DateOnly Last, int Count)> history = [];
+    private int step = 1;
+
+    protected override void OnInitialized() => Changes.Changed += Refresh;
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadAsync();
+        // Without a step in the address, it opens where there is still something to do.
+        step = Step is >= 1 and <= 7 ? Step.Value : Enumerable.Range(1, 5).Where(i => !IsDone(i)).FirstOrDefault(7);
+    }
+
+    private async Task LoadAsync()
+    {
+        data = await Spending.LoadAsync();
+        budgeted = [.. data.Accounts.Where(a => a is { IsRetired: false, FirstBudgetStart: not null })];
+        budgetable = [.. data.Accounts.Where(a => !a.IsRetired && (a.FirstBudgetStart is not null || a.Type != AccountType.Loan))
+            .OrderByDescending(a => a.FirstBudgetStart is not null && !a.IsDebt).ThenBy(a => a.IsDebt).ThenBy(a => a.Type).ThenBy(a => a.Name)];
+        account = budgetable.Find(a => a.Id == AccountId) ?? budgetable.FirstOrDefault();
+        findings = account is null ? null : new Findings(data, account);
+        history = [.. data.Bank.Where(b => !b.IsPending && b.BankAccount.Account is not null).GroupBy(b => b.BankAccount.Account!)
+            .Select(group => (group.Key.Name, group.Min(b => b.Date), group.Max(b => b.Date), group.Count())).OrderBy(one => one.Name)];
+    }
+
+    private bool IsDone(int i) => i switch
+    {
+        1 => data!.Categories.Count > 0,
+        2 => data!.Accounts.Exists(a => a.IsConnected),
+        3 => account?.FirstBudgetStart is not null,
+        4 => account?.FirstBudgetStart is not null && findings!.Recurring.Count == 0 && Labeling.Left == 0,
+        5 => account?.FirstBudgetStart is not null && findings!.Everyday.Count == 0 && Labeling.Left == 0,
+        _ => false,
+    };
+
+    private string Link(int to, int? id = null) => $"setup/guide/{to}{((id ?? account?.Id) is { } on ? $"?account={on}" : "")}";
+}

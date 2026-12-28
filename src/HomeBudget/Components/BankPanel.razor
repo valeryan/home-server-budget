@@ -1,0 +1,211 @@
+@inherits SetupPage
+@inject BankSync Bank
+
+@* Connecting the bank and choosing accounts, for its own page and for the setup guide. *@
+@if (loaded)
+{
+    <section class="card">
+        <div class="ch"><h2>@(connection is null ? "Connect the bank" : "Connection")</h2></div>
+        @if (connection is not null)
+        {
+            <p>@(connection.LastChecked is { } at ? $"Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}." : "Not checked yet.")</p>
+            @if (connection.Problem is not null) { <p class="amb">@connection.Problem</p> }
+            <div class="act gap">
+                <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Check now")</button>
+                <button type="button" class="sec" @onclick="() => reconnect = !reconnect">Use a new setup token</button>
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => asking = !asking">Disconnect</button>
+            </div>
+            @if (asking)
+            {
+                <p class="gap">Everything already brought in stays. To connect again you'll need a new setup token.</p>
+                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="DisconnectAsync">Yes, disconnect</button><button type="button" class="sec" @onclick="() => asking = false">Keep it</button></div>
+            }
+        }
+        @if (connection is null || reconnect)
+        {
+            <p class="gap">To read your bank, this app needs a <b>setup token</b>: a long code you copy from SimpleFIN, a paid service that passes on balances and transactions. It can't move money, and your bank password never comes here.</p>
+            <ol class="steps gap">
+                @if (connection is null) { <li>Sign up or sign in at SimpleFIN, and connect your bank there.</li> }
+                <li><a href="https://bridge.simplefin.org/simplefin/create" target="_blank" rel="noopener noreferrer">Create a setup token on SimpleFIN</a> and copy all of it.</li>
+                <li>Paste it here and press Connect. Then you choose which accounts to use.</li>
+            </ol>
+            <p class="sm mut">A token works once. After that the app stays connected without it.@(found.Count > 0 ? " What you already brought in stays, and nothing is brought in twice." : "")</p>
+            <form class="add gap" @onsubmit="ConnectAsync">
+                <label class="grow"><span class="lb">Paste the setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
+                <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Connecting" : "Connect")</button>
+            </form>
+        }
+        <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div>
+    </section>
+
+    @if (found.Count > 0)
+    {
+        <section class="card">
+            <div class="ch"><h2>Accounts at the bank</h2></div>
+            <p class="mut">Only the ones you use are brought in.@(IsGuide ? " Use every one that money moves between. You choose which to budget in the next step." : "")</p>
+            <ul class="rows">
+                @foreach (var bank in found.Where(a => !a.IsMissing || a.AccountId is not null))
+                {
+                    <li @key="bank.Id">
+                        <button type="button" class="lr" aria-expanded="@(open == bank.Id ? "true" : "false")" @onclick="() => Open(bank)">
+                            <span class="grow"><b>@bank.Name</b><span class="sm mut">@(bank.IsMissing ? $"{bank.Account!.Name}. The bank isn't sending this one now." : bank.Account is { } used ? used.Name == bank.Name ? Show.Label(used.Use) : $"Used as {used.Name}. {Show.Label(used.Use)}." : SameAs(bank) is { } before ? $"Looks like {before.Account!.Name}. Open it to carry on." : "Not used")</span></span>
+                            <span class="am">@Show.Money(bank.Balance)</span>
+                            <Icon Name="chevron-down" />
+                        </button>
+                        @if (open == bank.Id)
+                        {
+                            <div class="open">
+                                @if (bank.Account is { } account)
+                                {
+                                    <div class="act"><a class="sec" href="setup/accounts/@account.Id">Change how it's treated</a>
+                                    <button type="button" class="sec" disabled="@IsSaving" @onclick="() => UseAsync(bank, null)">Stop using it</button></div>
+                                }
+                                else
+                                {
+                                    <div class="fd">
+                                        <label for="as">Use it as</label>
+                                        <select id="as" class="in" @bind="useAs">
+                                            <option value="0">A new account</option>
+                                            @foreach (var gone in Missing) { <option value="@gone.AccountId">@gone.Account!.Name, which was connected before</option> }
+                                            @foreach (var ours in accounts.Where(a => a is { IsConnected: false, IsRetired: false })) { <option value="@ours.Id">@ours.Name</option> }
+                                        </select>
+                                    </div>
+                                    @if (Missing.Any(gone => gone.AccountId == useAs))
+                                    {
+                                        <p class="sm mut">It carries on where it left off. Everything already sorted stays.</p>
+                                    }
+                                    else if (useAs == 0 && Missing.Any())
+                                    {
+                                        <p class="sm amb">If you've used this one here before, choose it from the list instead, or it will be in here twice.</p>
+                                    }
+                                    @if (useAs == 0)
+                                    {
+                                        <div class="two">
+                                            <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
+                                            <div class="fd"><label for="type">Type</label>
+                                                <select id="type" class="in" @bind="type">@foreach (var choice in Enum.GetValues<AccountType>()) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+                                            @if (!IsGuide)
+                                            {
+                                                <div class="fd"><label for="use">How to treat it</label>
+                                                    <select id="use" class="in" @bind="use">
+                                                        <option value="@AccountUse.Budgeted">Budget it</option>
+                                                        <option value="@AccountUse.Payoff">Track the payoff</option>
+                                                        <option value="@AccountUse.BalanceOnly">Just show the balance</option>
+                                                    </select></div>
+                                            }
+                                        </div>
+                                        @if (use == AccountUse.Budgeted)
+                                        {
+                                            <div class="two">
+                                                <div class="fd"><label for="start">First budget starts on</label><input id="start" class="in" type="date" @bind="start" /></div>
+                                                <div class="fd"><label for="length">Each one lasts</label>
+                                                    <select id="length" class="in" @bind="length">@foreach (var choice in Enum.GetValues<BudgetLength>()) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+                                            </div>
+                                            <p class="sm mut">Only what the bank has from this day on needs sorting.</p>
+                                        }
+                                    }
+                                    <div class="act"><button type="button" class="pri" disabled="@IsSaving" @onclick="() => AddAsync(bank)">Use this account</button></div>
+                                }
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+            @if (rejoined)
+            {
+                <div class="hintbox gap"><span>When you've matched them all, bring in what's new.</span>
+                    <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Bring it in")</button></div>
+            }
+            else if (toLoad > 0)
+            {
+                <div class="hintbox gap"><span>@(toLoad == 1 ? "1 account hasn't" : $"{toLoad} accounts haven't") been loaded yet. When you've picked them all, bring in the last 90 days.</span>
+                    <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Bring them in")</button></div>
+            }
+        </section>
+    }
+}
+
+@code {
+    /// <summary>In the setup guide, budget dates come later, once the paycheck is known.</summary>
+    [Parameter] public bool IsGuide { get; set; }
+
+    private bool loaded, reconnect, asking, rejoined;
+    private BankConnection? connection;
+    private List<BankAccount> found = [];
+    private List<Account> accounts = [];
+    private int toLoad;
+    private string? token, name;
+    private int? open;
+    private int useAs;
+    private AccountType type;
+    private AccountUse use;
+    private DateOnly? start;
+    private BudgetLength length = BudgetLength.TwoWeeks;
+
+    /// <summary>Ours that the bank stopped sending, so one of the new ones may be the same account.</summary>
+    private IEnumerable<BankAccount> Missing => found.Where(a => a is { IsMissing: true, AccountId: not null });
+
+    private BankAccount? SameAs(BankAccount bank) =>
+        bank.AccountId is null && Missing.Where(gone => gone.Name == bank.Name).ToList() is [var only] ? only : null;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        accounts = await Store.AccountsAsync();
+        (connection, found) = await Store.ReadAsync(async db => (
+            await db.BankConnections.SingleOrDefaultAsync(),
+            await db.BankAccounts.Include(a => a.Account).OrderBy(a => a.Name).ToListAsync()));
+        toLoad = found.Count(a => a is { AccountId: not null, LoadedThrough: null });
+        loaded = true;
+    }
+
+    private void Open(BankAccount bank)
+    {
+        open = open == bank.Id ? null : bank.Id;
+        (name, start) = (bank.Name, Clock.Today);
+        useAs = SameAs(bank)?.AccountId ?? 0;
+        type = bank.Balance < 0 ? AccountType.Loan : bank.Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Savings : AccountType.Checking;
+        use = type switch { AccountType.Checking when !IsGuide => AccountUse.Budgeted, AccountType.Loan => AccountUse.Payoff, _ => AccountUse.BalanceOnly };
+    }
+
+    private async Task ConnectAsync()
+    {
+        var pasted = token ?? "";
+        token = null;
+        if (await TryAsync(() => Bank.ConnectAsync(pasted), "Connected. Now choose the accounts to use.")) reconnect = false;
+        await LoadAsync();
+    }
+
+    private async Task CheckAsync()
+    {
+        if (await TryAsync(Bank.CheckNowAsync, "Everything the bank has is in.")) rejoined = false;
+        await LoadAsync();
+    }
+
+    private async Task DisconnectAsync()
+    {
+        await TryAsync(Bank.DisconnectAsync, "Disconnected.");
+        asking = false;
+        await LoadAsync();
+    }
+
+    private async Task AddAsync(BankAccount bank)
+    {
+        await TryAsync(async () =>
+        {
+            var id = useAs != 0 ? useAs : await Store.SaveAccountAsync(null, new(name ?? "", type, use, bank.Balance, Clock.Today, null, start, length));
+            var again = Missing.Any(gone => gone.AccountId == id);
+            await Bank.UseAccountAsync(bank.Id, id);
+            rejoined |= again;
+            open = null;
+        });
+        await LoadAsync();
+    }
+
+    private async Task UseAsync(BankAccount bank, int? account)
+    {
+        await TryAsync(() => Bank.UseAccountAsync(bank.Id, account));
+        await LoadAsync();
+    }
+}

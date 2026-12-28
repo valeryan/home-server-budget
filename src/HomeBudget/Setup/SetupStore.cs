@@ -103,6 +103,14 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     public async Task<int> SaveItemAsync(int? id, ItemForm form)
     {
         await using var db = await databases.CreateDbContextAsync();
+        var item = await PutItemAsync(db, id, form);
+        await db.SaveChangesAsync();
+        return item.Id;
+    }
+
+    /// <summary>Adds or changes an item, for the caller to save.</summary>
+    public static async Task<RecurringItem> PutItemAsync(BudgetDb db, int? id, ItemForm form)
+    {
         var name = Clean(form.Name);
         if (form.Amount is not > 0) throw new SetupProblem("Enter an amount above zero, such as 85 or 1250.50.");
         CheckSchedule(form.Schedule);
@@ -136,9 +144,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         item.PayeeId = form.Kind is ItemKind.Bill or ItemKind.Income ? form.PayeeId : null;
         item.EndsOn = form.EndsOn;
         item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount.Value, form.Schedule);
-
-        await db.SaveChangesAsync();
-        return item.Id;
+        return item;
     }
 
     public async Task DeleteItemAsync(int id)
@@ -235,6 +241,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await db.RecurringItems.Where(i => i.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.CategoryId, into));
         await db.SplitLines.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
         await db.Rules.Where(r => r.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.CategoryId, into));
+        await db.Labels.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
         await all.CommitAsync();
     }

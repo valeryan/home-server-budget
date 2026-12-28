@@ -1,0 +1,179 @@
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using HomeBudget.Rules;
+using HomeBudget.Spending;
+
+namespace HomeBudget.Suggestions;
+
+public enum SuggestedBy
+{
+    /// <summary>Nothing to go on yet.</summary>
+    Nobody,
+
+    /// <summary>The same thing was sorted by a person before.</summary>
+    LastTime,
+
+    /// <summary>The dates, amounts or account numbers give it away.</summary>
+    Pattern,
+
+    Ai,
+}
+
+/// <summary>What something from the bank probably was, and the rule that would say so next time. Nothing happens until a person agrees.</summary>
+/// <param name="Due">The bill, income or transfer it seems to settle.</param>
+/// <param name="Other">For a transfer, the other account.</param>
+public record Suggestion(
+    Pattern Pattern, SuggestedBy By, MoneyType Type, string Reason, string? Payee = null, Category? Category = null,
+    RecurringItem? Limit = null, Occurrence? Due = null, Account? Other = null)
+{
+    /// <summary>Whether there is enough to save as it is.</summary>
+    public bool IsComplete => Type == MoneyType.Transfer ? Other is not null : Category is not null;
+
+    public RuleForm Rule => new(Due?.Item.Name ?? Payee, Pattern.Text.Length > 200 ? Pattern.Text[..200] : Pattern.Text, Type, Pattern.Smallest, Pattern.Largest,
+        Payee, Category?.Id, Due?.Item.Id, Limit?.Id, Due is null ? Other?.Id : null);
+
+    public TransactionForm For(BankTransaction bank, bool asRule) => new(null, bank.Id, Type, bank.Date, null,
+        bank.IsMoneyIn ? Other?.Id : bank.BankAccount.AccountId, bank.IsMoneyIn ? bank.BankAccount.AccountId : Other?.Id,
+        Payee, Category?.Id, Limit?.Id, Due?.Item.Id, Due?.Scheduled, Rule: asRule ? Rule : null);
+}
+
+/// <summary>Puts together what the history shows, what people said before and what the AI thinks.</summary>
+public class Suggester
+{
+    private readonly SpendingData data;
+    private readonly Dictionary<string, Label> labels;
+    private readonly Dictionary<BankTransaction, Pattern> patterns = [];
+
+    public Suggester(SpendingData data)
+    {
+        this.data = data;
+        labels = data.Labels.ToDictionary(label => label.Text);
+        All = Patterns.Find(data);
+        foreach (var pattern in All) foreach (var bank in pattern.Seen) patterns[bank] = pattern;
+    }
+
+    public IReadOnlyList<Pattern> All { get; }
+
+    public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn ? null : labels.GetValueOrDefault(pattern.Text);
+
+    public Suggestion For(BankTransaction bank)
+    {
+        var pattern = patterns.GetValueOrDefault(bank)
+            ?? new Pattern(bank.BankAccount.Account!, bank.IsMoneyIn, RuleText.Suggest(bank.Description, bank.Payee), [bank]);
+        var suggestion = For(pattern);
+        return FindDue(bank, suggestion) is { } due ? Settling(suggestion, due) : suggestion;
+    }
+
+    /// <summary>The same without looking for the bill it pays, because there may not be one yet.</summary>
+    public Suggestion For(Pattern pattern)
+    {
+        if (pattern.Other is { } other)
+            return new(pattern, SuggestedBy.Pattern, MoneyType.Transfer, $"{pattern.Reason} It looks like money moved between your accounts.", Other: other);
+
+        var type = pattern.IsMoneyIn ? MoneyType.Income : MoneyType.Expense;
+        if (LastTime(pattern) is { } before)
+        {
+            return new(pattern, SuggestedBy.LastTime, type, $"You sorted one like it this way on {Show.Day(before.Date)}. {pattern.Reason}",
+                before.Payee?.Name, before.Lines[0].Category, before.Lines[0].SpendingLimit is { } limit && IsOpen(limit, pattern) ? limit : null);
+        }
+
+        var label = LabelFor(pattern);
+        var name = label?.Payee ?? Tidy(pattern.Last.Payee);
+        var payee = name is null ? null : data.Payees.Find(p => !p.IsRetired && IsSame(p.Name, name))?.Name ?? name;
+        var category = pattern.IsMoneyIn ? IncomeCategory(pattern) : label?.Category is { IsRetired: false } known ? known : null;
+        var by = label is { Failed: false } ? SuggestedBy.Ai : category is not null ? SuggestedBy.Pattern : SuggestedBy.Nobody;
+        return new(pattern, by, type, pattern.Reason, payee, category, LimitFor(pattern, category));
+    }
+
+    /// <summary>The spending limit for a category, if it's clear which one.</summary>
+    public RecurringItem? LimitFor(Pattern pattern, Category? category) => category is null || pattern.IsMoneyIn ? null
+        : data.Items.Where(item => item.Kind == ItemKind.SpendingLimit && item.CategoryId == category.Id && IsOpen(item, pattern)).ToList() is [var only] ? only : null;
+
+    private static bool IsOpen(RecurringItem limit, Pattern pattern) =>
+        limit.FromAccountId == pattern.Account.Id && (limit.EndsOn is null || limit.EndsOn >= pattern.Last.Date);
+
+    private Transaction? LastTime(Pattern pattern) => data.Bank
+        .Where(b => b.Transaction is { IsByHand: true, IsTransfer: false, RecurringItemId: null, Lines: [{ Category.IsRetired: false }] }
+            && b.IsMoneyIn == pattern.IsMoneyIn && RuleText.Suggest(b.Description, b.Payee) == pattern.Text)
+        .MaxBy(b => b.Date)?.Transaction;
+
+    /// <summary>Deposits are few and easy to tell apart, so they need no AI.</summary>
+    private Category? IncomeCategory(Pattern pattern)
+    {
+        var name = pattern.Rhythm is { Repeats: <= Repeats.Monthly } && pattern.Seen.Count > 2 ? "Paycheck"
+            : pattern.Last.Description.Contains("refund", StringComparison.OrdinalIgnoreCase) || All.Any(other => !other.IsMoneyIn && other.Text == pattern.Text) ? "Refunds"
+            : null;
+        return data.Categories.Find(c => c is { IsIncome: true, IsRetired: false } && c.Name == name);
+    }
+
+    private static string? Tidy(string? payee) => string.IsNullOrWhiteSpace(payee) ? null : payee.Trim();
+
+    // Bills and other things that were expected
+
+    private static Suggestion Settling(Suggestion suggestion, Occurrence due) => suggestion with
+    {
+        By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Limit = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
+        Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}. {suggestion.Pattern.Reason}",
+    };
+
+    private Occurrence? FindDue(BankTransaction bank, Suggestion suggestion)
+    {
+        var account = bank.BankAccount.AccountId;
+        var amount = Math.Abs(bank.Amount);
+        var text = RuleText.Clean($"{bank.Description} {bank.Payee}");
+        return data.Items
+            .Where(item => item.Kind == (suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill })
+                && (bank.IsMoneyIn ? item.ToAccountId : item.FromAccountId) == account)
+            .Select(item => (Item: item, Due: data.OpenNear(item, bank.Date)))
+            .Where(found => found.Due is not null && Fits(found.Item, found.Due))
+            .OrderBy(found => Math.Abs(found.Due!.Amount - amount)).FirstOrDefault().Due;
+
+        bool Fits(RecurringItem item, Occurrence due)
+        {
+            var apart = Math.Abs(due.Amount - amount);
+            var isClose = apart <= Math.Max(1, due.Amount * 0.05m);
+            if (suggestion.Type == MoneyType.Transfer) return isClose && (bank.IsMoneyIn ? item.FromAccountId : item.ToAccountId) == suggestion.Other?.Id;
+            var isNamed = new[] { item.Name, item.Payee?.Name }.OfType<string>().Any(name =>
+                suggestion.Payee is { } payee && IsSame(name, payee) || RuleText.Clean(name) is { Length: >= 5 } clean && text.Contains(clean));
+            // The exact amount within days of the due date says more than a category the AI guessed.
+            return isNamed ? apart <= due.Amount * 0.4m
+                : isClose && (suggestion.Type == MoneyType.Income || item.CategoryId == suggestion.Category?.Id && suggestion.Category is not null
+                    || apart == 0 && SpendingData.Apart(due.Date, bank.Date) <= 5);
+        }
+    }
+
+    /// <summary>A recurring item someone already added that seems to be this, and has no rule yet.</summary>
+    public RecurringItem? AlreadyThere(Pattern pattern, Suggestion suggestion)
+    {
+        var kind = suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill };
+        var usual = pattern.Usual;
+        var text = RuleText.Clean($"{pattern.Last.Description} {pattern.Last.Payee}");
+        return data.Items
+            .Where(item => item.Kind == kind && (pattern.IsMoneyIn ? item.ToAccountId : item.FromAccountId) == pattern.Account.Id
+                && !data.Rules.Exists(rule => rule.RecurringItemId == item.Id)
+                && (kind != ItemKind.Transfer || (pattern.IsMoneyIn ? item.FromAccountId : item.ToAccountId) == pattern.Other?.Id))
+            .Select(item => (Item: item, Terms: item.Terms.MaxBy(terms => terms.From)!))
+            .Where(one =>
+            {
+                var apart = Math.Abs(one.Terms.Amount - usual);
+                var isNamed = new[] { one.Item.Name, one.Item.Payee?.Name }.OfType<string>().Any(name =>
+                    suggestion.Payee is { } payee && IsSame(name, payee) || RuleText.Clean(name) is { Length: >= 5 } clean && text.Contains(clean));
+                if (isNamed) return apart <= usual * 0.4m;
+                // Someone may have named it "Power" and rounded the amount, so the day it's due has to agree.
+                return pattern.Rhythm is { } rhythm && rhythm.IsLike(one.Terms.Schedule)
+                    && (apart <= Math.Max(1, usual * 0.05m) || apart <= usual * 0.25m && one.Item.CategoryId == suggestion.Category?.Id && suggestion.Category is not null);
+            })
+            .OrderBy(one => Math.Abs(one.Terms.Amount - usual)).FirstOrDefault().Item;
+    }
+
+    /// <summary>Whether two names are the same payee, apart from punctuation, spaces and an ending such as "Supercenter".</summary>
+    public static bool IsSame(string one, string other)
+    {
+        var (a, b) = (Letters(one), Letters(other));
+        if (a == b) return a.Length > 0;
+        var (shorter, longer) = one.Length < other.Length ? (one, other) : (other, one);
+        return Letters(shorter).Length >= 5 && longer.StartsWith(shorter + " ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Letters(string name) => string.Concat(name.Where(char.IsLetterOrDigit)).ToUpperInvariant();
+}

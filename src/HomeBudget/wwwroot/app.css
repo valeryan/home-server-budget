@@ -37,6 +37,9 @@
   --plan: light-dark(#7d8c82, #8fa094);
   --rec: light-dark(#eef5f0, #1d2a23);
   --ob: light-dark(#e6efe9, #20312a);
+  --ai: light-dark(#51409f, #c6bcff);
+  --aibg: light-dark(#f0edfb, #252039);
+  --ail: light-dark(#cdc4ef, #4d4474);
   --l1: light-dark(rgb(22 56 38 / .16), rgb(190 215 196 / .16));
   --l2: light-dark(rgb(22 56 38 / .3), rgb(190 215 196 / .3));
   --title: "Bricolage Grotesque", system-ui, sans-serif;
@@ -126,10 +129,11 @@ div.open { display: grid; gap: 14px; }
 .in[aria-invalid] { border-color: var(--neg); }
 .in::placeholder { color: var(--mut); }
 .ck { display: flex; align-items: center; gap: 11px; min-height: 44px; }
-.ck input { width: 20px; height: 20px; accent-color: var(--act); }
+.ck input { flex: none; width: 20px; height: 20px; accent-color: var(--act); }
 .act { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .add { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
 .add > label { flex: 1 1 200px; }
+.add > .ck { display: flex; }
 .add > p { flex: 1 1 100%; }
 .add .pri, .add .sec { min-height: 48px; }
 .add + .notice, .add + .rows, .notice + .rows { margin-top: 14px; }
@@ -234,6 +238,15 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .hintbox > span { flex: 1 1 220px; }
 .hintbox.amb { background: var(--ambg); }
 .gap { margin-top: 14px; }
+.sug { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--ail); border-radius: 12px; background: var(--aibg); overflow-wrap: anywhere; }
+.sgh { display: flex; align-items: center; gap: 9px; color: var(--ai); font-size: 14px; font-weight: 600; }
+.sgh .lnk { min-height: 32px; color: var(--ai); font-size: 14px; }
+.sug dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 18px; margin: 0; }
+.sug dt { color: var(--ink2); font-size: 13px; }
+.sug dd { margin: 0; font-weight: 600; }
+.sug dd span { display: block; color: var(--ink2); font-size: 13.5px; font-weight: 400; }
+.spin { flex: none; width: 16px; height: 16px; border: 2px solid var(--l2); border-top-color: var(--ai); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .spin { animation: spin .9s linear infinite; } @keyframes spin { to { rotate: 1turn; } } }
 .steps { display: grid; gap: 6px; padding-left: 22px; }
 
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
@@ -325,6 +338,17 @@ summary { min-height: 32px; cursor: pointer; }
   @keyframes slide { from { transform: translateX(36px); } }
 }
 
+/* Setup guide */
+.gst { display: flex; flex-wrap: wrap; gap: 6px; }
+.gst a { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 13px 0 8px; border: 1px solid var(--l1); border-radius: 99px; background: var(--sf); color: var(--ink2); font-size: 14.5px; font-weight: 600; text-decoration: none; }
+.gst a:hover { background: var(--chip); }
+.gst a.on { border-color: transparent; background: var(--pri); color: var(--prit); }
+.gst i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--chip); color: var(--ink); font-size: 13px; font-style: normal; }
+.fnd { border-top: 1px solid var(--l1); }
+.fnh { display: flex; align-items: flex-start; gap: 10px; }
+.fnh > .ck { padding-top: 6px; }
+.ed { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 6px 12px; align-items: center; padding: 9px 0; overflow-wrap: anywhere; }
+
 @media (max-width: 1080px) { .sp { grid-template-columns: minmax(0, 1fr); } }
 
 /* Log in, reconnecting */
@@ -344,6 +368,11 @@ summary { min-height: 32px; cursor: pointer; }
   .card:where(:not(.led)) { padding: 18px; }
   .rule .lr { flex-wrap: wrap; gap: 2px 10px; }
   .rule .lr .grow { flex-basis: 100%; }
+  .gst a:not(.on) span { display: none; }
+  .gst a { padding: 0 8px; }
+  .gst a.on { padding-right: 14px; }
+  .ed { grid-template-columns: 24px minmax(0, 1fr); }
+  .ed > :not(.ck) { grid-column: 2; }
   .g11, .two { grid-template-columns: minmax(0, 1fr); }
   .tb { font-size: 14px; }
   .tb th, .tb td { padding-inline: 5px; }

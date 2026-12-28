@@ -7,6 +7,10 @@
     @if (Bank is not null)
     {
         <div class="hintbox"><span>The bank says <b>@Bank.Description</b></span></div>
+        @if (Suggestion is { By: not SuggestedBy.Nobody } filled)
+        {
+            <div class="sug sgh"><Icon Name="sparkles" /><span class="grow">@(filled.By == SuggestedBy.Ai ? "AI filled this in. Change anything that's wrong." : filled.Reason)</span></div>
+        }
         @if (waiting.Count > 0)
         {
             <div class="rcz">
@@ -227,6 +231,9 @@
     /// <summary>The bank transaction to explain.</summary>
     [Parameter] public BankTransaction? Bank { get; set; }
 
+    /// <summary>What it probably was, to start from.</summary>
+    [Parameter] public Suggestion? Suggestion { get; set; }
+
     /// <summary>The time a recurring item is due that is being recorded.</summary>
     [Parameter] public Occurrence? Due { get; set; }
 
@@ -305,6 +312,12 @@
             (date, amount, payee) = (bank.Date, Math.Abs(bank.Amount), Data.Payees.Find(p => RuleText.Clean(p.Name) == RuleText.Clean(bank.Payee))?.Name ?? bank.Payee);
             type = bank.IsMoneyIn ? MoneyType.Income : MoneyType.Expense;
             if (bank.IsMoneyIn) (fromId, toId) = (null, View.Account.Id);
+            if (Suggestion is { By: not SuggestedBy.Nobody } filled)
+            {
+                (type, payee, categoryId) = (filled.Type, filled.Payee ?? payee, filled.Category?.Id);
+                link = filled.Due is { } settles ? Key(settles) : filled.Limit is { } limit ? $"l{limit.Id}" : "";
+                if (type == MoneyType.Transfer) (fromId, toId) = bank.IsMoneyIn ? (filled.Other?.Id, (int?)View.Account.Id) : (View.Account.Id, filled.Other?.Id);
+            }
             waiting = [.. Data.Waiting(bank, 30)];
             title = bank.Payee ?? bank.Description;
             subtitle = $"{Show.Money(amount.Value)} {(bank.IsMoneyIn ? "to" : "from")} {bank.BankAccount.Account!.Name} on {Show.Day(bank.Date)}";
@@ -327,7 +340,7 @@
         if (linked is not null)
         {
             contains = linked.Rule?.Contains ?? RuleText.Suggest(linked.Description, linked.Payee);
-            (ruleName, smallest, largest) = (linked.Rule?.Name, linked.Rule?.SmallestAmount, linked.Rule?.LargestAmount);
+            (ruleName, smallest, largest) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount) : (null, Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest);
         }
         FillLists();
         await PreviewAsync();

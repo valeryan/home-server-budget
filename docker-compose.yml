@@ -20,11 +20,32 @@ services:
       - ACME_EMAIL=${LE_EMAIL}
     networks:
       - proxy-net
+      - ai-net
+
+  # Suggests payees and categories. The app works without it, and downloads the model the first time.
+  ai:
+    image: docker.io/ollama/ollama:latest
+    container_name: home-budget-ai
+    restart: unless-stopped
+    volumes:
+      - models:/root/.ollama
+    # The server's built-in graphics chip, which Ollama leaves alone unless it's told to use it.
+    devices:
+      - /dev/dri
+    environment:
+      - OLLAMA_IGPU_ENABLE=1
+    # Not on the proxy's network and no ports, so only the app can reach it.
+    networks:
+      ai-net:
+        aliases:
+          - ai
 
 volumes:
   data:
+  models:
 
 networks:
+  ai-net:
   proxy-net:
     name: ${PROXY_HOST}
     external: true

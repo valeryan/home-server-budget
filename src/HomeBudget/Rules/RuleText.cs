@@ -32,7 +32,7 @@ public static partial class RuleText
         // With nothing left out, a short note such as "Withdrawal House" is safer whole than as "House".
         if (!text.Any(char.IsDigit) && !text.Trim().Contains("  ")) return Clean(text.Count(char.IsLetter) < 12 ? description : text);
 
-        if (Clean(payee) is { Length: >= 4 } name && Clean(text).StartsWith(name) && !name.Any(char.IsDigit)) return name;
+        if (Clean(payee) is { Length: >= 4 } name && Clean(text).StartsWith(name) && !name.Split(' ')[^1].Any(char.IsDigit)) return name;
 
         var found = "";
         foreach (Match part in WordPattern().Matches(text))

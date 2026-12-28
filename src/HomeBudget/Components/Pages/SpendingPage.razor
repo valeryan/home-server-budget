@@ -6,6 +6,7 @@
 @inject BudgetChanges Changes
 @inject BankSync Bank
 @inject HomeClock Clock
+@inject AuthenticationStateProvider Logins
 @inject NavigationManager Navigation
 
 <PageTitle>Spending</PageTitle>
@@ -14,7 +15,7 @@
 {
     <div class="head"><h1>Spending</h1></div>
     <section class="card">
-        <p>There's no budget yet. <a href="setup/bank">Connect the bank</a> or <a href="setup/accounts/new">add an account</a>, and choose to budget it.</p>
+        <p>There's no budget yet. The <a href="setup/guide">setup guide</a> builds one from the bank's history, or you can <a href="setup/accounts/new">add an account</a> yourself and choose to budget it.</p>
     </section>
 }
 else if (view is not null)
@@ -96,7 +97,7 @@ else if (view is not null)
             }
             @if (view.Lines.Any(line => line.State == LineState.NeedsReview))
             {
-                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="isBusy" OnOpen="OpenLine" OnSame="SameAsync" />
+                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="isBusy" OnOpen="OpenLine" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
             }
 
             <div class="row between">
@@ -132,7 +133,7 @@ else if (view is not null)
     }
     else if (entry is not null)
     {
-        <EntryDrawer @key="entry" Data="data" View="view" Transaction="entry.Transaction" Bank="entry.Bank" Due="entry.Due"
+        <EntryDrawer @key="entry" Data="data" View="view" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due"
                      OnClose="Close" OnDone="Done" OnPlan="() => Open(new Entry(Plan: view.LineFor(entry!.Due!.Item.Id, entry.Due.Scheduled)))" />
     }
 }
@@ -148,12 +149,13 @@ else if (view is not null)
 
 @code {
     /// <summary>What the side panel is showing. With nothing set, it adds something new.</summary>
-    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null)
+    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null)
     {
         public Transaction? Transaction { get; } = Transaction;
         public BankTransaction? Bank { get; } = Bank;
         public Occurrence? Due { get; } = Due;
         public BudgetLine? Plan { get; } = Plan;
+        public Suggestion? Suggestion { get; } = Suggestion;
     }
 
     [Parameter] public int? AccountId { get; set; }
@@ -218,7 +220,7 @@ else if (view is not null)
     {
         if (line.Transaction is { } transaction) Open(new(Transaction: transaction));
         else if (line.Bank is null) Open(new(Due: line.Due));
-        else if (!line.Bank.IsPending) Open(new(Bank: line.Bank));
+        else if (!line.Bank.IsPending) Open(new(Bank: line.Bank, Suggestion: new Suggester(data!).For(line.Bank)));
         else (toast, undo) = ("The bank hasn't finished this one, so it can still change. You can sort it once it has.", null);
     }
 
@@ -232,6 +234,12 @@ else if (view is not null)
     private void Done((string Message, Undo Undo) done) => (entry, toast, undo) = (null, done.Message, done.Undo);
 
     private Task SameAsync((BankTransaction Bank, Transaction Transaction) pair) => RunAsync(async () => await Store.LinkAsync(pair.Bank.Id, pair.Transaction.Id), "Matched.");
+
+    private Task SaveSuggestionAsync((BankTransaction Bank, Suggestion Suggestion, bool AsRule) agreed) => RunAsync(async () =>
+    {
+        var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
+        return await Store.SaveAsync(agreed.Suggestion.For(agreed.Bank, agreed.AsRule), user);
+    }, agreed.AsRule ? "Saved, with a rule for next time." : $"{agreed.Suggestion.Due?.Item.Name ?? agreed.Suggestion.Payee ?? "It"} is recorded.");
 
     private Task PlanPaymentAsync((BudgetLine Line, decimal Amount) plan) => RunAsync(
         async () => await Store.PlanAsync(plan.Line.Item.Id, plan.Line.Scheduled, plan.Amount, plan.Line.Date, plan.Line.Note), $"{plan.Line.Item.Name} is set to {Show.Money(plan.Amount)}.");

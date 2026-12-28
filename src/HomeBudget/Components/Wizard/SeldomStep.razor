@@ -1,0 +1,65 @@
+@inherits SetupPage
+@inject BudgetChanges Changes
+
+@* What 90 days of history can't show. *@
+<section class="card col">
+    <h2>What only comes a few times a year?</h2>
+    <p>The bank's history only goes back about 90 days, so it misses these. Think of car registration, property tax, insurance, yearly memberships, holidays and school.</p>
+    <form class="col" @onsubmit="AddAsync">
+        <div class="two">
+            <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
+            <div class="fd"><label for="amount">Amount</label><MoneyInput Id="amount" @bind-Value="amount" /></div>
+            <div class="fd"><label for="category">Category</label>
+                <select id="category" class="in" @bind="categoryId">
+                    <option value="">Choose one</option>
+                    @foreach (var category in Data.Categories.Where(c => !c.IsIncome && !c.IsRetired)) { <option value="@category.Id">@category.Name</option> }
+                </select></div>
+            <div class="fd"><label for="repeats">How often</label>
+                <select id="repeats" class="in" @bind="repeats">@foreach (var one in Choices) { <option value="@one">@Show.Label(one)</option> }</select></div>
+            <div class="fd"><label for="next">Next due on</label><input id="next" class="in" type="date" @bind="next" /></div>
+        </div>
+        <Notice Problem="@Problem" Done="@Done" />
+        <div class="act"><button type="submit" class="pri" disabled="@IsSaving">Add it</button></div>
+    </form>
+</section>
+@if (there.Count > 0)
+{
+    <section class="card">
+        <h2>Already added</h2>
+        <ul class="rows">
+            @foreach (var item in there)
+            {
+                var terms = item.TermsOn(Clock.Today);
+                <li class="cr"><span><a href="setup/recurring/@item.Id">@item.Name</a><br /><span class="sm mut">@Show.Schedule(terms.Schedule)</span></span><span class="am">@Show.Money(terms.Amount)</span></li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private static readonly Repeats[] Choices = [Repeats.Yearly, Repeats.EverySixMonths, Repeats.EveryThreeMonths];
+
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+
+    private List<RecurringItem> there = [];
+    private string? name;
+    private decimal? amount;
+    private int? categoryId;
+    private Repeats repeats = Repeats.Yearly;
+    private DateOnly? next;
+
+    protected override void OnParametersSet() => there = [.. Data.Items.Where(item => item.Kind == ItemKind.Bill && item.FromAccountId == Account.Id
+        && item.TermsOn(Clock.Today).Schedule.Repeats >= Repeats.EveryThreeMonths)];
+
+    private async Task AddAsync()
+    {
+        if (!await TryAsync(async () =>
+        {
+            if (next is not { } day) throw new SetupProblem("Enter when it's due next.");
+            await Store.SaveItemAsync(null, new(name ?? "", ItemKind.Bill, amount, new Schedule { Repeats = repeats, First = day }, null, null, Account.Id, null, categoryId, null));
+        }, $"Added {name?.Trim()}.")) return;
+        (name, amount, categoryId, next) = (null, null, null, null);
+        Changes.Announce();
+    }
+}

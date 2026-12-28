@@ -32,7 +32,12 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
     {
         if (RuleText.Clean(form.Contains).Length < 3) return new([], []);
         await using var db = await databases.CreateDbContextAsync();
-        var data = await SpendingData.LoadAsync(db);
+        return Preview(await SpendingData.LoadAsync(db), form);
+    }
+
+    /// <summary>The same, when everything is loaded already.</summary>
+    public static RulePreview Preview(SpendingData data, RuleForm form)
+    {
         var rule = new Rule
         {
             Name = "", Contains = form.Contains!, Type = form.Type, SmallestAmount = form.SmallestAmount, LargestAmount = form.LargestAmount,

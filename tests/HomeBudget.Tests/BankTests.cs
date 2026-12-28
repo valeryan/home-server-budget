@@ -2,10 +2,12 @@ using System.Net;
 using System.Text;
 using HomeBudget.Bank;
 using HomeBudget.Budgeting;
+using HomeBudget.Components.Wizard;
 using HomeBudget.Data;
 using HomeBudget.Rules;
 using HomeBudget.Setup;
 using HomeBudget.Spending;
+using HomeBudget.Suggestions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -267,6 +269,218 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Contains("don't need another one", (await Assert.ThrowsAsync<SetupProblem>(() => sync.ConnectAsync("a token"))).Message);
         bank.Refuses = null;
         await sync.CheckNowAsync();
+    }
+
+    // Suggestions
+
+    private sealed class FakeAi : ILabeler
+    {
+        public Dictionary<string, LabelAnswer?> Knows { get; } = [];
+        public List<LabelQuestion> Asked { get; } = [];
+        public bool IsAway { get; set; }
+        public bool IsOn => true;
+        public Task PrepareAsync(Action<string> progress, CancellationToken stop) => IsAway ? throw new LabelerProblem("Away.") : Task.CompletedTask;
+
+        public Task<LabelAnswer?> AskAsync(LabelQuestion question, IReadOnlyList<string> categories, CancellationToken stop)
+        {
+            Assert.DoesNotContain("Pay", categories);
+            Asked.Add(question);
+            return Task.FromResult(Knows.GetValueOrDefault(question.Name ?? ""));
+        }
+    }
+
+    private readonly FakeAi ai = new();
+
+    private Labeling Labeling() => new(this, ai, new(NullLogger<BudgetChanges>.Instance), NullLogger<Labeling>.Instance);
+
+    private async Task<Suggestion> SuggestedAsync(string id)
+    {
+        var data = await spending.LoadAsync();
+        return new Suggester(data).For(data.Bank.Single(b => b.ExternalId == id));
+    }
+
+    [Fact]
+    public async Task The_AI_is_asked_once_for_each_thing_no_rule_sorts()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2", "Corner Market"),
+            Sent("3", "2026-12-22", -9, "ODD KIOSK 7", "Odd Kiosk"), Sent("4", "2026-12-23", 900, "ACME PAYROLL", "Acme"), Sent("5", "2026-12-23", -50, "CITY POWER", "City Power"));
+        await rules.SaveAsync(null, new("Power", "CITY POWER", MoneyType.Expense, Payee: "City Power", CategoryId: utilities));
+        ai.Knows["Corner Market"] = new("corner market", "Groceries", false);
+        var labeling = Labeling();
+        await labeling.RunAsync(default);
+        await labeling.RunAsync(default);
+
+        Assert.Equal(["Corner Market", "Odd Kiosk"], ai.Asked.Select(question => question.Name).Order());
+        Assert.Equal("Seen 2 times, $20.00 to $30.00.", ai.Asked.Single(question => question.Name == "Corner Market").Seen);
+        var suggestion = await SuggestedAsync("1");
+        Assert.Equal((SuggestedBy.Ai, groceries, true), (suggestion.By, suggestion.Category!.Id, suggestion.IsComplete));
+        Assert.False((await SuggestedAsync("3")).IsComplete);
+        // It only suggests. Nothing was recorded.
+        Assert.Single((await spending.LoadAsync()).Transactions);
+
+        ai.Knows["Odd Kiosk"] = new("Odd Kiosk", "Utilities", false);
+        await labeling.AskAgainAsync("ODD KIOSK");
+        Assert.True(labeling.IsBusyWith("ODD KIOSK"));
+        await labeling.RunAsync(default);
+        Assert.True(ai.Asked[^1].Again);
+        Assert.Equal(utilities, (await SuggestedAsync("3")).Category!.Id);
+        Assert.Equal(0, labeling.Left);
+    }
+
+    [Fact]
+    public async Task When_the_AI_is_away_everything_waits_and_nothing_is_marked_as_failed()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"));
+        ai.IsAway = true;
+        await Assert.ThrowsAsync<LabelerProblem>(() => Labeling().RunAsync(default));
+        Assert.Empty((await spending.LoadAsync()).Labels);
+        Assert.Equal((SuggestedBy.Nobody, "Corner Market"), ((await SuggestedAsync("1")).By, (await SuggestedAsync("1")).Payee));
+    }
+
+    [Fact]
+    public async Task A_deleted_category_is_asked_about_again_and_a_merged_one_follows()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"));
+        ai.Knows["Corner Market"] = new("Corner Market", "Groceries", false);
+        var labeling = Labeling();
+        await labeling.RunAsync(default);
+        var food = await setup.SaveCategoryAsync(null, "Food", false);
+        await setup.MergeCategoryAsync(groceries, food);
+        Assert.Equal(food, (await SuggestedAsync("1")).Category!.Id);
+        await setup.DeleteCategoryAsync(food);
+        await labeling.RunAsync(default);
+        Assert.Equal(2, ai.Asked.Count);
+    }
+
+    [Fact]
+    public async Task Agreeing_with_a_suggestion_saves_it_and_its_rule_sorts_the_rest()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2", "Corner Market"));
+        var limit = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingLimit, 300, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
+        await setup.SavePayeeAsync(null, "Corner Market");
+        ai.Knows["Corner Market"] = new("CORNER MARKET", "Groceries", false);
+        await Labeling().RunAsync(default);
+
+        var suggestion = await SuggestedAsync("1");
+        Assert.Equal(("Corner Market", limit), (suggestion.Payee, suggestion.Limit!.Id));
+        var undo = await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Kat");
+        var view = await ViewAsync();
+        Assert.All(view.Lines, line => Assert.Equal(LineState.Matched, line.State));
+        Assert.Equal(50, view.Limits.Single().Actual);
+        await spending.UndoAsync(undo);
+        Assert.Empty((await spending.LoadAsync()).Rules);
+    }
+
+    [Fact]
+    public async Task What_a_person_said_last_time_comes_before_what_the_AI_thinks()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2", "Corner Market"));
+        ai.Knows["Corner Market"] = new("Corner Market", "Groceries", false);
+        await Labeling().RunAsync(default);
+        await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "The Corner", utilities), "Kat");
+        var suggestion = await SuggestedAsync("2");
+        Assert.Equal((SuggestedBy.LastTime, "The Corner", utilities), (suggestion.By, suggestion.Payee, suggestion.Category!.Id));
+    }
+
+    [Fact]
+    public async Task A_likely_bill_is_suggested_with_a_rule_and_never_linked_by_itself()
+    {
+        await ConnectAsync(Sent("1", "2026-12-23", -142, "CITY POWER WEB 88", "City Power"), Sent("2", "2026-12-23", -139, "CORNER MARKET", "Corner Market"));
+        var power = await BillAsync("Power", 140, "2026-12-22");
+        ai.Knows["City Power"] = new("City Power", "Utilities", true);
+        ai.Knows["Corner Market"] = new("Corner Market", "Groceries", false);
+        await Labeling().RunAsync(default);
+        await sync.CheckNowAsync();
+        Assert.Null((await BankAsync("1")).TransactionId);
+        Assert.Null((await SuggestedAsync("2")).Due);
+
+        var suggestion = await SuggestedAsync("1");
+        Assert.Equal((power, D("2026-12-22")), (suggestion.Due!.Item.Id, suggestion.Due.Scheduled));
+        await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Kat");
+        var data = await spending.LoadAsync();
+        Assert.Equal((power, power), (data.Transactions.Single().RecurringItemId!.Value, data.Rules.Single().RecurringItemId!.Value));
+    }
+
+    // Setup guide
+
+    private WizardStore Wizard() => new(this, new(NullLogger<BudgetChanges>.Instance));
+
+    private async Task<Findings> FoundAsync()
+    {
+        var data = await spending.LoadAsync();
+        return new Findings(data, data.Accounts.Single(a => a.Id == checking));
+    }
+
+    private static BankFeedTransaction[] Every(string id, decimal amount, string text, params string[] days) =>
+        [.. days.Select((day, i) => Sent($"{id}{i}", day, amount, text, text))];
+
+    private Task ConnectWithHistoryAsync() => ConnectAsync([
+        .. Every("pay", 2000, "ACME PAYROLL", "2026-11-06", "2026-11-20", "2026-12-04", "2026-12-18"),
+        .. Every("pow", -140, "CITY POWER", "2026-10-22", "2026-11-22", "2026-12-22"),
+        .. Every("net", -60, "FAST FIBER", "2026-10-20", "2026-11-20", "2026-12-20"),
+        Sent("m1", "2026-11-03", -50, "CORNER MARKET", "Corner Market"), Sent("m2", "2026-11-09", -70, "CORNER MARKET", "Corner Market"), Sent("m3", "2026-12-20", -60, "CORNER MARKET", "Corner Market")]);
+
+    [Fact]
+    public async Task The_guide_sorts_the_history_into_income_bills_and_everyday()
+    {
+        await ConnectWithHistoryAsync();
+        var found = await FoundAsync();
+        Assert.Equal(["ACME PAYROLL"], found.Income.Select(f => f.Pattern.Text));
+        Assert.Equal(["CITY POWER", "FAST FIBER"], found.Recurring.Select(f => f.Pattern.Text));
+        Assert.Equal(["CORNER MARKET"], found.Everyday.Select(f => f.Pattern.Text));
+        // The history covers the 64 days from October 20 to December 22.
+        Assert.Equal(180m / 64 * 14, found.Average(groceries, BudgetLength.TwoWeeks, _ => groceries), 2);
+
+        await Wizard().SetNotRecurringAsync(found.Recurring.Single(f => f.Pattern.Text == "FAST FIBER").Key, true);
+        Assert.Equal(["CORNER MARKET", "FAST FIBER"], (await FoundAsync()).Everyday.Select(f => f.Pattern.Text).Order());
+        await Wizard().SetNotRecurringAsync("1|out|FAST FIBER|", false);
+    }
+
+    [Fact]
+    public async Task The_guide_uses_what_was_added_by_hand_and_changes_none_of_it()
+    {
+        await ConnectWithHistoryAsync();
+        var power = await BillAsync("Power", 150, "2026-12-22");
+        var mine = await rules.SaveAsync(null, new("Mine", "FAST FIBER", MoneyType.Expense, Payee: "Fiber", CategoryId: utilities));
+        var found = await FoundAsync();
+        // The one with a rule isn't asked about, and the other is recognized.
+        var finding = found.Recurring.Single();
+        Assert.Equal(power, finding.Existing!.Id);
+
+        await Wizard().AcceptAsync([new Draft(finding).Agree(D("2026-12-18"))]);
+        var data = await spending.LoadAsync();
+        Assert.Equal(150, data.Items.Single().TermsOn(D("2026-12-28")).Amount);
+        Assert.Equal([mine], data.Rules.Where(rule => rule.Name == "Mine").Select(rule => rule.Id));
+        // This budget's payment is matched. The ones from before it stay history.
+        Assert.Equal([D("2026-12-20"), D("2026-12-22")], data.Transactions.Select(t => t.Date).Order());
+        Assert.Empty((await FoundAsync()).Recurring);
+    }
+
+    [Fact]
+    public async Task Accepting_a_new_bill_starts_it_with_the_first_budget_and_can_be_undone()
+    {
+        await ConnectWithHistoryAsync();
+        var draft = new Draft((await FoundAsync()).Recurring.Single(f => f.Pattern.Text == "CITY POWER")) { Name = "Power", Payee = "City Power", CategoryId = utilities };
+        var undo = await Wizard().AcceptAsync([draft.Agree(D("2026-12-18"))]);
+        var view = await ViewAsync();
+        var line = view.Lines.Single(l => l.Name == "Power");
+        Assert.Equal((LineState.Matched, D("2026-12-22")), (line.State, line.Transaction!.Scheduled));
+        Assert.Contains("already have Power", (await Assert.ThrowsAsync<SetupProblem>(() => Wizard().AcceptAsync([draft.Agree(D("2026-12-18"))]))).Message);
+        await spending.UndoAsync(undo);
+        var data = await spending.LoadAsync();
+        Assert.Equal((0, 0, 0), (data.Items.Count, data.Rules.Count, data.Transactions.Count));
+    }
+
+    [Fact]
+    public async Task Everyday_rules_count_toward_a_limit_added_with_them_and_exact_amounts_go_first()
+    {
+        await ConnectWithHistoryAsync();
+        var everyday = new Draft((await FoundAsync()).Everyday.Single()) { Payee = "Corner Market", CategoryId = groceries };
+        await Wizard().AcceptAsync([everyday.AgreeEveryday()], [new NewLimit(checking, groceries, "Groceries", 200, D("2026-12-18"))]);
+        Assert.Equal((60m, 140m), (await ViewAsync()).Limits.Select(line => (line.Actual!.Value, line.Remaining)).Single());
+
+        await Wizard().AcceptAsync([new(new("Exactly 50", "CORNER MARKET", MoneyType.Expense, 45, 55, "Corner Market", utilities))]);
+        Assert.Equal(["Exactly 50", "Corner Market"], (await spending.LoadAsync()).Rules.Select(rule => rule.Name));
     }
 
     // Rules

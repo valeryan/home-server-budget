@@ -15,6 +15,8 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
     public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
     public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
     public DbSet<Rule> Rules => Set<Rule>();
+    public DbSet<Label> Labels => Set<Label>();
+    public DbSet<NotRecurring> NotRecurring => Set<NotRecurring>();
     public DbSet<SplitLine> SplitLines => Set<SplitLine>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
@@ -74,6 +76,9 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             bank.HasIndex(b => new { b.TransactionId, b.BankAccountId }).IsUnique();
         });
 
+        builder.Entity<Label>().HasIndex(label => label.Text).IsUnique();
+        builder.Entity<NotRecurring>().HasIndex(answer => answer.Key).IsUnique();
+
         // Deleting something never takes history with it. Only the parts of a record go with the record.
         foreach (var key in builder.Model.GetEntityTypes().SelectMany(type => type.GetForeignKeys()))
         {
@@ -82,7 +87,9 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
                 || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));
             var isLogin = key.PrincipalEntityType.ClrType == typeof(IdentityUser);
-            if (!isPart && !isLogin) key.DeleteBehavior = DeleteBehavior.Restrict;
+            // A label is only the AI's guess. It can lose its category, and then it's asked again.
+            if (key.DeclaringEntityType.ClrType == typeof(Label)) key.DeleteBehavior = DeleteBehavior.SetNull;
+            else if (!isPart && !isLogin) key.DeleteBehavior = DeleteBehavior.Restrict;
         }
     }
 }

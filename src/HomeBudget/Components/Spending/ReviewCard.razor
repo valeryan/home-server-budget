@@ -1,3 +1,5 @@
+@inject Labeling Labeling
+
 @* What the bank sent that no rule matched, and what it never sent. *@
 <section class="card nbc" aria-labelledby="review">
     <div class="nbh">
@@ -31,7 +33,22 @@
                     {
                         <p class="hint">Your rule <b>@rule.Name</b> fits, but @(rule.RecurringItem?.Name ?? "it") isn't due around then or is already paid.</p>
                     }
-                    <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Fill it in</button></div>
+                    var suggestion = suggester!.For(bank);
+                    <SuggestionBox Suggestion="suggestion" HasFailed="suggester.LabelFor(suggestion.Pattern)?.Failed == true" />
+                    @if (suggestion.IsComplete && !Labeling.IsBusyWith(suggestion.Pattern.Text))
+                    {
+                        var others = RuleStore.Preview(Data, suggestion.Rule).Waiting.Count(other => other.Id != bank.Id);
+                        <div class="act">
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Save as a rule</button>
+                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Just this one</button>
+                            <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
+                        </div>
+                        <p class="sm mut">The rule looks for <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? "It fits nothing else that's waiting." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
+                    }
+                    else
+                    {
+                        <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Fill it in</button></div>
+                    }
                 }
             </article>
         }
@@ -47,7 +64,16 @@
     [Parameter] public EventCallback<LedgerLine> OnOpen { get; set; }
     [Parameter] public EventCallback<(BankTransaction, Transaction)> OnSame { get; set; }
 
-    private List<LedgerLine> lines = [];
+    [Parameter] public EventCallback<(BankTransaction, Suggestion, bool AsRule)> OnSave { get; set; }
 
-    protected override void OnParametersSet() => lines = [.. View.Lines.Where(line => line.State == LineState.NeedsReview)];
+    private List<LedgerLine> lines = [];
+    private Suggester? suggester;
+    private SpendingData? read;
+
+    protected override void OnParametersSet()
+    {
+        lines = [.. View.Lines.Where(line => line.State == LineState.NeedsReview)];
+        if (!IsOpen || read == Data) return;
+        (read, suggester) = (Data, new Suggester(Data));
+    }
 }

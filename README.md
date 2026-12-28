@@ -4,7 +4,7 @@ A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for br
 Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
 It replaces the older Next.js app, which is still on `main`. So far it has logins, the setup pages,
-the Spending page, bank sync, rules, the budget calculations and nightly backups.
+the Spending page, bank sync, rules, AI suggestions, a setup guide, the budget calculations and nightly backups.
 
 ## Run it on the server
 
@@ -59,6 +59,20 @@ isn't part of a backup, so after a restore without that folder the app asks for 
 - Something recorded that the bank hasn't sent after 10 days goes to review.
 
 To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
+
+## AI suggestions
+
+Setup, Setup guide builds a first budget from the bank's history. Later, whatever no rule sorts gets a suggestion
+in review. Nothing is saved until a person agrees, and what was set up by hand is never changed.
+
+- **Code finds the patterns.** `src/HomeBudget/Suggestions/Patterns.cs` groups what the bank wrote and works out
+  schedules, usual amounts and transfers. It gives the same answer every time.
+- **AI names them.** It is asked once for each payee, for a name, a category from your list, and whether it's a bill.
+- **It runs on this server.** The `ai` container runs [Ollama](https://ollama.com) with `Ai:Model`, reachable only by
+  the app, and the bank's text never leaves the machine. It downloads the model (about 6 GB) the first time.
+- **The app works without it.** Clear `Ai:Address` to turn it off. To use another AI, write another `ILabeler`.
+
+The compose file gives it `/dev/dri`, the built-in graphics chip. On a server without one, remove `devices`.
 
 ## How the money math works
 
