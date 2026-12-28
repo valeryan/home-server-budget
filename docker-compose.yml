@@ -1,13 +1,13 @@
 # A fixed name keeps this apart from the current app, which also lives in a home-server-budget folder.
-name: budget-demo
+name: home-budget
 
 services:
   web:
     build:
       context: .
       dockerfile: Containerfile
-    image: localhost/budget-demo:latest
-    container_name: budget-demo
+    image: localhost/home-budget:latest
+    container_name: home-budget
     restart: unless-stopped
     volumes:
       - data:/data

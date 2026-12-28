@@ -7,3 +7,4 @@
 **/appsettings.Development*.json
 src/HomeBudget/wwwroot/js
 .claude
+.scratchpad

@@ -1,8 +1,9 @@
 # Home Budget
 
-A Blazor demo that proves out the stack for a rebuild of the budget app: ASP.NET Core and Blazor on
-.NET 10, SQLite, TypeScript for browser code, and one Podman container behind the proxy from
-[valeryan/home-server](https://github.com/valeryan/home-server). The numbers in it are made up.
+The rebuild of the budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for browser
+code, and one Podman container behind the proxy from
+[valeryan/home-server](https://github.com/valeryan/home-server). It starts from the Blazor demo that
+proved the stack, so the pages and the made-up numbers in it are still the demo's.
 
 The current app is on `main`.
 
@@ -12,7 +13,7 @@ The current app is on `main`.
 cp .env.example .env   # then fill in the address
 podman-compose build
 podman-compose up -d --force-recreate
-podman exec -it budget-demo dotnet HomeBudget.dll create-user NAME
+podman exec -it home-budget dotnet HomeBudget.dll create-user NAME
 ```
 
 `--force-recreate` matters after a rebuild. Without it the old container keeps running.
@@ -50,3 +51,5 @@ dotnet ef migrations add NAME -o Data/Migrations
 
 `.claude/skills/impeccable` is the [Impeccable](https://github.com/pbakaus/impeccable) design skill,
 version 4.13.21 at commit 4216d6b, copied without its automatic edit hook.
+
+Working plans go in `.scratchpad`, which git ignores, so they stay on the machine they were written on.

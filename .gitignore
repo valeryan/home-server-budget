@@ -16,3 +16,6 @@ App_Data/
 *.db
 *.db-shm
 *.db-wal
+
+# Working plans, kept out of the repository
+/.scratchpad/
