@@ -30,6 +30,18 @@ describe('anonymous access', () => {
     }
   })
 
+  it('rejects anonymous signup over HTTP but allows it from server code', async () => {
+    const { collections } = await config
+    const [hook] = collections.find((c) => c.slug === 'users')!.hooks.beforeValidate!
+    const signup = (payloadAPI: string) =>
+      hook({ operation: 'create', data: {}, req: { user: null, payloadAPI, t: String } } as never)
+
+    for (const api of ['REST', 'GraphQL']) {
+      expect(() => signup(api)).toThrow()
+    }
+    expect(() => signup('local')).not.toThrow()
+  })
+
   it('never exposes the bank access token', async () => {
     const { collections } = await config
     const accounts = collections.find((c) => c.slug === 'accounts')!

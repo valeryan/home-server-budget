@@ -83,7 +83,13 @@ docker compose up -d
 
 `https://${HOST}/admin`
 
-7. Create your first admin user and complete the setup wizard.
+7. Create your admin user from the server. Signing up through the website is disabled:
+
+```bash
+docker compose exec payload npm run create-admin
+```
+
+8. Log in and complete the setup wizard.
 
 ## Local Development
 
@@ -105,7 +111,7 @@ npm run dev
 
 `http://localhost:3000/admin`
 
-4. Create your first admin user.
+4. Create your admin user with `npm run create-admin`, then log in.
 
 5. Use the setup wizard in the admin dashboard to add or review:
 

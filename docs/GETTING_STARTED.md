@@ -16,7 +16,12 @@ Go to:
 
 `https://${HOST}/admin`
 
-Create your first admin user if you have not already done that.
+Log in. If you have no user yet, create one from the server first (the website's signup form
+is disabled):
+
+```bash
+docker compose exec payload npm run create-admin
+```
 
 ## 2. Complete the Setup Wizard
 
