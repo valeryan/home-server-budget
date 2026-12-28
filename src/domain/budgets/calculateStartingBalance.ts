@@ -1,3 +1,4 @@
+import { calculateBudgetProjection } from '@/domain/budgets/calculateProjection'
 import type { Payload } from 'payload'
 
 export async function calculateStartingBalance(
@@ -11,130 +12,38 @@ export async function calculateStartingBalance(
     id: accountId,
   })
 
-  // If we have a budgetId, try to find the previous budget
+  // An active or closed budget starts from the real ledger. A planned one starts from where
+  // the budget before it is heading, unless that one is over and the ledger already says.
   if (budgetId) {
-    const currentBudget = await payload.findByID({
-      collection: 'budgets',
-      id: budgetId,
-    })
+    const currentBudget = await payload.findByID({ collection: 'budgets', id: budgetId })
 
-    // ANCHOR LOGIC:
-    // If the budget is Active or Closed, we want its Starting Balance to be "Real" (based on actual ledger).
-    // We strictly IGNORE the previous budget's projection in this case.
-    // Only 'planning' budgets should chain off the previous budget's projected ending balance.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const shouldRecurse = (currentBudget as any).status === 'planning'
-
-    if (shouldRecurse) {
-      // Find the previous budget (ended before this one starts)
-      const previousBudgets = await payload.find({
+    if (currentBudget.status === 'planning') {
+      const { docs } = await payload.find({
         collection: 'budgets',
         where: {
           and: [
-            {
-              account: {
-                equals: accountId,
-              },
-            },
-            {
-              endDate: {
-                less_than: currentBudget.startDate,
-              },
-            },
+            { account: { equals: accountId } },
+            { endDate: { less_than: currentBudget.startDate } },
           ],
         },
         sort: '-endDate',
         limit: 1,
       })
+      const previous = docs[0]
 
-      if (previousBudgets.docs.length > 0) {
-        const prevBudget = previousBudgets.docs[0]
-        const prevPeriodStart = new Date(prevBudget.startDate)
-        prevPeriodStart.setUTCHours(0, 0, 0, 0)
-        // Re-anchor to UTC midnight using UTC date components (strips browser TZ offset)
-        const prevPeriodStartUtc = new Date(Date.UTC(prevPeriodStart.getUTCFullYear(), prevPeriodStart.getUTCMonth(), prevPeriodStart.getUTCDate()))
-        const prevPeriodEnd = new Date(prevBudget.endDate)
-        prevPeriodEnd.setUTCHours(23, 59, 59, 999)
-        const prevPeriodEndUtc = new Date(Date.UTC(prevPeriodEnd.getUTCFullYear(), prevPeriodEnd.getUTCMonth(), prevPeriodEnd.getUTCDate(), 23, 59, 59, 999))
-
-        // Recursively calculate the previous budget's starting balance
-        const prevStartingBalance = await calculateStartingBalance(
-          payload,
+      if (previous && previous.status !== 'closed') {
+        const { projectedBalance } = await calculateBudgetProjection(payload, {
           accountId,
-          prevBudget.id,
-          prevPeriodStartUtc,
-        )
-
-        // Ensure we have a valid number
-        if (typeof prevStartingBalance !== 'number' || isNaN(prevStartingBalance)) {
-          throw new Error('Failed to calculate previous budget starting balance')
-        }
-
-        // Get all transactions and projections in previous period
-        const prevTransactions = await payload.find({
-          collection: 'transactions',
-          where: {
-            and: [
-              {
-                date: {
-                  greater_than_equal: prevPeriodStartUtc.toISOString(),
-                },
-              },
-              {
-                date: {
-                  less_than_equal: prevPeriodEndUtc.toISOString(),
-                },
-              },
-              {
-                or: [
-                  {
-                    account: {
-                      equals: accountId,
-                    },
-                  },
-                  {
-                    'transferDetails.toAccount': {
-                      equals: accountId,
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-          limit: 10000,
+          budgetId: previous.id,
+          startDate: previous.startDate,
+          endDate: previous.endDate,
         })
-
-        // Calculate what the balance would be at the end of the previous period
-        let prevEndBalance = prevStartingBalance
-
-        prevTransactions.docs.forEach((txn) => {
-          const txnAccountId = typeof txn.account === 'string' ? txn.account : txn.account?.id
-
-          if (txn.type === 'income') {
-            prevEndBalance += txn.amount
-          } else if (txn.type === 'expense') {
-            prevEndBalance -= txn.amount
-          } else if (txn.type === 'transfer') {
-            const toAccountId =
-              typeof txn.transferDetails?.toAccount === 'object' && txn.transferDetails?.toAccount
-                ? txn.transferDetails.toAccount.id
-                : txn.transferDetails?.toAccount
-
-            if (txnAccountId === accountId) {
-              prevEndBalance -= txn.amount
-            }
-            if (typeof toAccountId === 'string' && toAccountId === accountId) {
-              prevEndBalance += txn.amount
-            }
-          }
-        })
-
-        return prevEndBalance
+        return projectedBalance
       }
     }
   }
 
-  // No previous budget OR Active/Closed Budget - calculation from account starting balance + transactions before period
+  // The account's starting balance plus every transaction before the period
   const transactionsBeforePeriod = await payload.find({
     collection: 'transactions',
     where: {

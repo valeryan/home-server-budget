@@ -30,7 +30,7 @@ function mapAccountType(type?: string, subtype?: string): string {
   const t = (type || '').toLowerCase()
   if (sub === 'checking') return 'checking'
   if (sub === 'savings') return 'savings'
-  if (sub === 'heloc' || sub === 'line_of_credit') return 'credit_card'
+  if (sub === 'heloc' || sub === 'line_of_credit') return 'loan'
   if (t === 'credit') return 'credit_card'
   return 'other'
 }

@@ -13,7 +13,7 @@
  */
 
 import type { RawTellerTransaction } from '@/domain/matching/engine'
-import { getFirstOccurrenceDate, normalizeDate } from '@/domain/schedules/utils'
+import { getOccurrences, normalizeDate } from '@/domain/schedules/utils'
 import type { Payload } from 'payload'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -182,8 +182,11 @@ export async function findRecurringCandidates(
     // Score 3: schedule produces an occurrence near the transaction date
     let timingScore = 0
     let nextOccurrence: string | null = null
-    if (scheduleType) {
-      const occ = getFirstOccurrenceDate(scheduleType, itemData, windowStart, windowEnd)
+    if (scheduleType === 'every_budget') {
+      // Due in every budget period, so always near, but on no particular day
+      timingScore = 1
+    } else if (scheduleType) {
+      const occ = getOccurrences(scheduleType, itemData, windowStart, windowEnd)[0]
       if (occ) {
         timingScore = 1
         nextOccurrence = occ.toISOString().slice(0, 10)

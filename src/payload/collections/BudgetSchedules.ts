@@ -4,6 +4,7 @@ import {
   getScheduleOptions,
   scheduleRequiresDetails,
 } from '@/domain/schedules'
+import { realignBudgets } from '@/domain/budgets/autoAdvance'
 import { authenticatedOnly } from '@/payload/access'
 
 export const BudgetSchedules: CollectionConfig = {
@@ -19,6 +20,14 @@ export const BudgetSchedules: CollectionConfig = {
     plural: 'Budget Automations',
   },
   access: authenticatedOnly,
+  hooks: {
+    afterChange: [
+      async ({ doc, previousDoc, operation, req: { payload } }) => {
+        if (operation === 'update') await realignBudgets(payload, doc, previousDoc)
+        return doc
+      },
+    ],
+  },
   fields: [
     {
       name: 'name',
@@ -67,7 +76,8 @@ export const BudgetSchedules: CollectionConfig = {
           options: getScheduleOptions(),
           defaultValue: 'biweekly',
           admin: {
-            description: 'How often to create new budget periods',
+            description:
+              'How often to create new budget periods. Changing this moves budgets that have nothing recorded in them. A budget already in use keeps its dates, and a short one may follow it.',
           },
         },
         {

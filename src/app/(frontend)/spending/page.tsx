@@ -3,6 +3,7 @@ import { getFrontendDashboardData } from '@/app/(frontend)/_lib/dashboard'
 import type { FrontendPlannedItem, FrontendTransactionRow } from '@/app/(frontend)/_lib/dashboard'
 import type { ActivityRow } from '@/app/(frontend)/spending/_components/SpendingActivity'
 import { SpendingActivity } from '@/app/(frontend)/spending/_components/SpendingActivity'
+import { formatBalance } from '@/domain/accounts/balance'
 import { formatCurrency, formatDate } from '@/shared/formatting'
 import Link from 'next/link'
 
@@ -118,7 +119,7 @@ export default async function SpendingPage(props: {
       <section className="sp-layout">
         <SpendingActivity
           rows={feed}
-          openingBalance={proj?.startingBalance ?? null}
+          openingBalance={proj && formatBalance(proj.accountType, proj.startingBalance)}
           budgetId={data.selectedBudget?.id}
           isLinkedAccount={data.selectedAccount?.accountSource === 'teller'}
         />

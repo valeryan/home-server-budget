@@ -8,7 +8,7 @@ vi.mock('@/domain/schedules/utils', async () => {
 
   return {
     ...actual,
-    getFirstOccurrenceDate: vi.fn(() => new Date('2026-04-09T00:00:00.000Z')),
+    getOccurrences: vi.fn(() => [new Date('2026-04-09T00:00:00.000Z')]),
   }
 })
 

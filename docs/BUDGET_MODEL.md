@@ -6,7 +6,7 @@ This document describes the main collections and how they relate to each other i
 
 ### Accounts
 
-Financial accounts that hold balances, such as checking, savings, and credit cards.
+Financial accounts that hold balances, such as checking, savings, credit cards, and loans.
 
 Important fields include:
 
@@ -15,6 +15,10 @@ Important fields include:
 - `startingBalance`
 - `currentBalance`
 - optional Teller connection fields
+
+A balance is what the account is worth, so a credit card, loan, or line of credit has a negative one.
+The app asks for and shows these as the amount owed. Spending from the account raises that amount,
+and a transfer to it lowers it.
 
 ### Income Categories and Expense Categories
 
@@ -42,15 +46,30 @@ Depending on type, a recurring item can reference:
 - payee
 - account
 - from-account and to-account for transfers
-- schedule details
+- schedule details, or the `every_budget` schedule, which has none and occurs once in every budget
+  period
 
-Expense items are either `single` (one bill, paid by one transaction) or `fund` (an amount
-reserved for a category, such as groceries). Projected expenses include actual spending in a
+Expense items are either `single` (shown as "Bill", paid by one transaction) or `fund` (shown as
+"Spending limit", an amount reserved for a category, such as groceries). Projected expenses include actual spending in a
 fund's category plus whatever is left of the fund. Overspending counts in full.
+
+An expense or a transfer can also be linked to a spending limit to count toward it, whatever its
+category. An allowance is used up the same way whether it is spent or moved to savings.
 
 ### Budgets
 
 Budgets define a date-bounded planning period for a specific account.
+
+A budget automation creates them. A new budget starts on each day of its schedule, and runs until
+the day before the next one. If the schedule changes, current and future budgets with nothing
+recorded in them are replaced. Budgets in use keep their dates, and a short one can follow to lead
+into the new dates.
+
+A budget plans a recurring item once for every time it falls in the period. Each linked
+transaction settles one of those, the one closest to its date, or to the due date it was recorded
+for. A payment up to five days outside a budget can settle an item in it.
+
+A planned budget starts from the projected balance of the one before it.
 
 Important fields include:
 

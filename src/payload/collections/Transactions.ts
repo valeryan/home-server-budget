@@ -79,6 +79,12 @@ export const Transactions: CollectionConfig = {
     ],
     afterDelete: [
       async ({ doc, req: { payload } }) => {
+        // The planned item it was recorded for is due again
+        await payload.delete({
+          collection: 'budget-items',
+          where: { transaction: { equals: doc.id } },
+        })
+
         // Get account ID (handle both string and populated object)
         const accountId = typeof doc.account === 'string' ? doc.account : doc.account?.id
 

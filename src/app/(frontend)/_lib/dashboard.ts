@@ -51,6 +51,7 @@ export interface FrontendTransactionRow {
 
 export interface FrontendPlannedItem {
   id: string
+  recurringItemId: string | null | undefined
   kind: 'income' | 'expense' | 'transfer'
   direction: 'in' | 'out'
   name: string
@@ -102,6 +103,8 @@ export interface FrontendDashboardData {
   transactionOptions: {
     incomeCategories: FrontendTransactionOption[]
     expenseCategories: FrontendTransactionOption[]
+    /** Recurring items that are spending limits in this budget */
+    spendingLimits: FrontendTransactionOption[]
     payees: FrontendTransactionOption[]
     accounts: FrontendAccountOption[]
   }
@@ -142,7 +145,7 @@ function asCurrencyOption(doc: { id: string; name: string }) {
 
 function buildCategoryBreakdown(
   plannedItems: BudgetItem[],
-  actualItems: BudgetItem[],
+  actualItems: Pick<BudgetItem | TransferItem, 'amount' | 'categoryName'>[],
 ): FrontendCategoryBreakdown[] {
   const map = new Map<string, FrontendCategoryBreakdown>()
 
@@ -175,6 +178,7 @@ function buildUpcomingItems(
       .filter((item) => !item.isActual)
       .map((item) => ({
         id: item.id,
+        recurringItemId: item.recurringItemId,
         kind: 'income' as const,
         direction: 'in' as const,
         name: item.name,
@@ -188,6 +192,7 @@ function buildUpcomingItems(
       .filter((item) => !item.isActual && item.recurringMode !== 'fund')
       .map((item) => ({
         id: item.id,
+        recurringItemId: item.recurringItemId,
         kind: 'expense' as const,
         direction: 'out' as const,
         name: item.name,
@@ -201,6 +206,7 @@ function buildUpcomingItems(
       .filter((item) => !item.isActual)
       .map((item) => ({
         id: item.id,
+        recurringItemId: item.recurringItemId,
         kind: 'transfer' as const,
         direction: item.direction,
         name: item.name,
@@ -370,6 +376,9 @@ export async function getFrontendDashboardData(args?: {
     payload.find({ collection: 'accounts', sort: 'name', limit: 100 }),
   ])
 
+  // Setup starts in admin until there is something to show here
+  if (!wizardComplete && accountsResult.totalDocs === 0) redirect('/admin')
+
   const accounts = accountsResult.docs.map((account) => ({
     id: account.id,
     name: account.name,
@@ -401,7 +410,7 @@ export async function getFrontendDashboardData(args?: {
       upcomingItems: [],
       categoryBreakdown: [],
       trend: [],
-      transactionOptions,
+      transactionOptions: { ...transactionOptions, spendingLimits: [] },
     }
   }
 
@@ -448,6 +457,29 @@ export async function getFrontendDashboardData(args?: {
     [...budgets].reverse().find((budget) => budget.status === 'closed') ||
     null
 
+  // When a budget is selected, scope transactions to that period only.
+  // Extract the calendar date (UTC) from whatever was stored and rebuild as
+  // UTC midnight so browser-timezone offsets in stored dates don't shift boundaries.
+  const toUtcDayStart = (iso: string) => {
+    const d = new Date(iso)
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString()
+  }
+  const toUtcDayEnd = (iso: string) => {
+    const d = new Date(iso)
+    return new Date(
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999),
+    ).toISOString()
+  }
+
+  const budgetStart = selectedBudget ? toUtcDayStart(selectedBudget.startDate) : null
+  const budgetEnd = selectedBudget ? toUtcDayEnd(selectedBudget.endDate) : null
+
+  // Apply active match rules before projecting or fetching transactions, so the
+  // displayed budget period uses the latest rule matches.
+  if (budgetStart && budgetEnd) {
+    await applyMatchRules(payload, selectedAccount.id, budgetStart, budgetEnd)
+  }
+
   const projection = selectedBudget
     ? await calculateBudgetProjection(payload, {
         accountId: selectedAccount.id,
@@ -463,27 +495,6 @@ export async function getFrontendDashboardData(args?: {
   const trendStart = new Date(
     Date.UTC(startOfMonth.getUTCFullYear(), startOfMonth.getUTCMonth() - 5, 1, 0, 0, 0, 0),
   )
-
-  // When a budget is selected, scope transactions to that period only.
-  // Extract the calendar date (UTC) from whatever was stored and rebuild as
-  // UTC midnight so browser-timezone offsets in stored dates don't shift boundaries.
-  const toUtcDayStart = (iso: string) => {
-    const d = new Date(iso)
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString()
-  }
-  const toUtcDayEnd = (iso: string) => {
-    const d = new Date(iso)
-    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999)).toISOString()
-  }
-
-  const budgetStart = selectedBudget ? toUtcDayStart(selectedBudget.startDate) : null
-  const budgetEnd = selectedBudget ? toUtcDayEnd(selectedBudget.endDate) : null
-
-  // Apply active match rules before fetching transactions so the displayed
-  // budget period uses the latest rule matches.
-  if (budgetStart && budgetEnd) {
-    await applyMatchRules(payload, selectedAccount.id, budgetStart, budgetEnd)
-  }
 
   const [recentTransactionsResult, monthlyTransactionsResult, trendTransactionsResult] =
     await Promise.all([
@@ -595,6 +606,12 @@ export async function getFrontendDashboardData(args?: {
     }
   })
 
+  const spendingLimits = new Map<string, FrontendTransactionOption>()
+  projection?.plannedItems.expenses.forEach(({ recurringMode, recurringItemId, name }) => {
+    if (recurringMode !== 'fund' || !recurringItemId) return
+    spendingLimits.set(recurringItemId, { id: recurringItemId, name })
+  })
+
   return {
     wizardComplete,
     setupStatus,
@@ -613,12 +630,12 @@ export async function getFrontendDashboardData(args?: {
         )
       : [],
     categoryBreakdown: projection
-      ? buildCategoryBreakdown(
-          projection.plannedItems.expenses,
-          projection.items.expenses.filter((item) => item.isActual),
-        )
+      ? buildCategoryBreakdown(projection.plannedItems.expenses, [
+          ...projection.items.expenses.filter((item) => item.isActual),
+          ...projection.items.transfers.filter((item) => item.isActual && item.categoryId),
+        ])
       : [],
     trend: Array.from(trendMap.values()),
-    transactionOptions,
+    transactionOptions: { ...transactionOptions, spendingLimits: [...spendingLimits.values()] },
   }
 }

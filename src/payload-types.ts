@@ -226,7 +226,7 @@ export interface Payee {
   createdAt: string;
 }
 /**
- * Bank accounts, credit cards, and cash accounts
+ * Bank accounts, credit cards, loans, and cash accounts
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "accounts".
@@ -243,7 +243,7 @@ export interface Account {
    */
   isDefault?: boolean | null;
   description?: string | null;
-  accountType: 'checking' | 'savings' | 'credit_card' | 'cash' | 'investment' | 'other';
+  accountType: 'checking' | 'savings' | 'credit_card' | 'loan' | 'cash' | 'investment' | 'other';
   /**
    * The initial balance of this account
    */
@@ -274,7 +274,7 @@ export interface Account {
    */
   dayOfWeek?: ('0' | '1' | '2' | '3' | '4' | '5' | '6') | null;
   /**
-   * When did/will this bi-weekly cycle start? (e.g., your first paycheck date)
+   * Any day it happens. It repeats every two weeks from there.
    */
   anchorDate?: string | null;
   /**
@@ -423,7 +423,7 @@ export interface RecurringItem {
    */
   incomeCategory?: (string | null) | IncomeCategory;
   /**
-   * Use "Fund" for categories like groceries or fuel that usually span multiple transactions.
+   * Bill: one payment when it’s due, like rent or electric. Spending limit: the most to spend across several purchases, like groceries or gas.
    */
   expenseMode?: ('single' | 'fund') | null;
   /**
@@ -439,7 +439,7 @@ export interface RecurringItem {
    */
   account?: (string | null) | Account;
   /**
-   * Account to transfer from
+   * Account to transfer from. When you turn an expense into a transfer, leave this empty to keep its account.
    */
   fromAccount?: (string | null) | Account;
   /**
@@ -458,9 +458,10 @@ export interface RecurringItem {
     interestRate?: number | null;
   };
   /**
-   * How often this occurs
+   * How often this occurs. "Every budget" adds it to every budget period, so it needs no date.
    */
   scheduleType:
+    | 'every_budget'
     | 'weekly'
     | 'biweekly'
     | 'monthly'
@@ -474,7 +475,7 @@ export interface RecurringItem {
    */
   dayOfWeek?: ('0' | '1' | '2' | '3' | '4' | '5' | '6') | null;
   /**
-   * When did/will this bi-weekly cycle start? (e.g., your first paycheck date)
+   * Any day it happens. It repeats every two weeks from there.
    */
   anchorDate?: string | null;
   /**
@@ -628,7 +629,7 @@ export interface BudgetSchedule {
    */
   account: string | Account;
   /**
-   * How often to create new budget periods
+   * How often to create new budget periods. Changing this moves budgets that have nothing recorded in them. A budget already in use keeps its dates, and a short one may follow it.
    */
   scheduleType:
     | 'weekly'
@@ -644,7 +645,7 @@ export interface BudgetSchedule {
    */
   dayOfWeek?: ('0' | '1' | '2' | '3' | '4' | '5' | '6') | null;
   /**
-   * When did/will this bi-weekly cycle start? (e.g., your first paycheck date)
+   * Any day it happens. It repeats every two weeks from there.
    */
   anchorDate?: string | null;
   /**

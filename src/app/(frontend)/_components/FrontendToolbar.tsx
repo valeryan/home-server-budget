@@ -19,6 +19,7 @@ interface FrontendToolbarProps {
   transactionOptions: {
     incomeCategories: FrontendTransactionOption[]
     expenseCategories: FrontendTransactionOption[]
+    spendingLimits: FrontendTransactionOption[]
     payees: FrontendTransactionOption[]
     accounts: FrontendAccountOption[]
   }
@@ -181,6 +182,9 @@ export function FrontendToolbar({
         >
           {isRefreshingBudget ? 'Refreshing...' : 'Refresh Budget State'}
         </button>
+        <Link className={styles.buttonGhost} href="/import">
+          Import Spreadsheet
+        </Link>
         <Link className={styles.buttonGhost} href="/admin">
           Open Admin
         </Link>
@@ -229,6 +233,7 @@ export function FrontendToolbar({
                     categoryName: categoryName || null,
                     payeeId: payeeId || null,
                     payeeName: payeeName || null,
+                    recurringItemId: String(formData.get('spendingLimit') || '') || undefined,
                     toAccountId: transactionType === 'transfer' ? toAccountId || null : null,
                   }),
                 })
@@ -377,6 +382,20 @@ export function FrontendToolbar({
                 </select>
               </label>
             )}
+
+            {transactionType !== 'income' && transactionOptions.spendingLimits.length > 0 ? (
+              <label className={styles.field}>
+                <span className={styles.label}>Link to Spending Limit (optional)</span>
+                <select className={styles.select} name="spendingLimit">
+                  <option value="">None</option>
+                  {transactionOptions.spendingLimits.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
 
             <label className={styles.field}>
               <span className={styles.label}>Notes</span>

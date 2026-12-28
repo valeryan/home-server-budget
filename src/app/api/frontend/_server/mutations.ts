@@ -16,11 +16,15 @@ export interface CreateFrontendTransactionInput {
   payeeId?: string | null
   payeeName?: string | null
   toAccountId?: string | null
+  /** The planned item this is for, or the spending limit it uses */
+  recurringItemId?: string
 }
 
 export interface ActualizeBudgetItemInput {
   budgetId: string
   recurringItemId: string
+  /** Which occurrence this is for, when the item happens more than once in the budget */
+  dueDate?: string | null
   date: string
   amount?: number
   notes?: string
@@ -84,6 +88,7 @@ export async function createFrontendTransaction(
     amount: input.amount,
     description: input.description,
     notes: input.notes || '',
+    matchedRecurringItem: input.recurringItemId,
   }
 
   const categoryId = await resolveCategoryId(payload, input)
@@ -112,12 +117,14 @@ export async function createFrontendTransaction(
 }
 
 export async function actualizeBudgetItem(payload: Payload, input: ActualizeBudgetItemInput) {
+  const dueDate = new Date(input.dueDate || input.date).toISOString()
   const existing = await payload.find({
     collection: 'budget-items',
     where: {
       and: [
         { budget: { equals: input.budgetId } },
         { recurringItem: { equals: input.recurringItemId } },
+        { dueDate: { equals: dueDate } },
         { isActualized: { equals: true } },
       ],
     },
@@ -125,7 +132,7 @@ export async function actualizeBudgetItem(payload: Payload, input: ActualizeBudg
   })
 
   if (existing.docs.length > 0) {
-    throw new Error('This recurring item is already actualized for the selected budget.')
+    throw new Error('This item has already been recorded.')
   }
 
   const recurringItem = await payload.findByID({
@@ -138,7 +145,7 @@ export async function actualizeBudgetItem(payload: Payload, input: ActualizeBudg
     recurringItem.itemType === 'expense' &&
     (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
   ) {
-    throw new Error('Fund-style recurring items cannot be manually recorded as a transaction.')
+    throw new Error('A spending limit cannot be recorded as a transaction.')
   }
 
   const sourceAccountId =
@@ -156,6 +163,7 @@ export async function actualizeBudgetItem(payload: Payload, input: ActualizeBudg
 
   const transaction = await createFrontendTransaction(payload, {
     accountId: sourceAccountId,
+    recurringItemId: recurringItem.id,
     type: recurringItem.itemType,
     date: input.date,
     amount: input.amount ?? recurringItem.amount,
@@ -190,7 +198,7 @@ export async function actualizeBudgetItem(payload: Payload, input: ActualizeBudg
     data: {
       budget: input.budgetId,
       recurringItem: input.recurringItemId,
-      dueDate: new Date(input.date).toISOString(),
+      dueDate,
       isActualized: true,
       transaction: transaction.id,
       notes: input.notes || '',

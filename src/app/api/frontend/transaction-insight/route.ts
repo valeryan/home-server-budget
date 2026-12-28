@@ -25,24 +25,17 @@ import { getPayloadClient } from '@/payload/client'
 import type { NextRequest } from 'next/server'
 import { NextResponse } from 'next/server'
 
-async function assertRecurringItemCanBeLinked(
+async function isSpendingLimit(
   payload: Awaited<ReturnType<typeof getPayloadClient>>,
   recurringItemId?: string | null,
-) {
-  if (!recurringItemId) return
-
-  const recurringItem = await payload.findByID({
+): Promise<boolean> {
+  if (!recurringItemId) return false
+  const item = await payload.findByID({
     collection: 'recurring-items',
     id: recurringItemId,
     depth: 0,
   })
-
-  if (
-    recurringItem.itemType === 'expense' &&
-    (recurringItem as unknown as { expenseMode?: string | null }).expenseMode === 'fund'
-  ) {
-    throw new Error('Fund-style recurring items cannot be linked to individual transactions.')
-  }
+  return item.itemType === 'expense' && item.expenseMode === 'fund'
 }
 
 function getRelationId(value: unknown): string | null {
@@ -81,8 +74,7 @@ function getExpectedRuleState(
       : null
 
   return {
-    displayTitle:
-      typeof update.displayTitle === 'string' ? (update.displayTitle as string) : null,
+    displayTitle: typeof update.displayTitle === 'string' ? (update.displayTitle as string) : null,
     payeeId: getRelationId(update.payee),
     expenseCategoryId: getRelationId(expenseDetails?.category),
     incomeCategoryId: getRelationId(incomeDetails?.category),
@@ -104,9 +96,10 @@ function isDifferentFromRule(
   if (!expectedRuleState) return false
 
   const currentDisplayTitle =
-    next.displayTitle !== undefined ? next.displayTitle : ((tx.displayTitle as string | null) ?? null)
-  const currentPayeeId =
-    next.payeeId !== undefined ? next.payeeId : getRelationId(tx.payee)
+    next.displayTitle !== undefined
+      ? next.displayTitle
+      : ((tx.displayTitle as string | null) ?? null)
+  const currentPayeeId = next.payeeId !== undefined ? next.payeeId : getRelationId(tx.payee)
   const currentRecurringItemId =
     next.recurringItemId !== undefined
       ? next.recurringItemId
@@ -208,7 +201,11 @@ export async function POST(req: NextRequest) {
       amount: tx.amount as number,
     })
 
-    return NextResponse.json({ transaction: tx, insight: insightDoc, matchedRule: matchedRule ?? null })
+    return NextResponse.json({
+      transaction: tx,
+      insight: insightDoc,
+      matchedRule: matchedRule ?? null,
+    })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to load insight'
     console.error('[transaction-insight]', message)
@@ -271,12 +268,13 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'transactionId is required' }, { status: 400 })
     }
 
-    if (recurringItemId !== undefined) {
-      await assertRecurringItemCanBeLinked(payload, recurringItemId)
-    }
+    const linksToLimit = await isSpendingLimit(payload, recurringItemId)
 
     const tx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 1 })
     if (!tx) return NextResponse.json({ error: 'Transaction not found' }, { status: 404 })
+    if (linksToLimit && tx.type === 'income') {
+      throw new Error('Income cannot be linked to a spending limit.')
+    }
 
     const matchedRule = await findMatchingRule(payload, {
       description: tx.description as string,
@@ -291,7 +289,10 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (matchedRule) {
-        Object.assign(resetData, buildRuleUpdate(tx as unknown as Record<string, unknown>, matchedRule))
+        Object.assign(
+          resetData,
+          buildRuleUpdate(tx as unknown as Record<string, unknown>, matchedRule),
+        )
       }
 
       await payload.update({
@@ -354,9 +355,22 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    if (recurringItemId !== undefined) txUpdate.matchedRecurringItem = recurringItemId || null
+    if (recurringItemId !== undefined) {
+      txUpdate.matchedRecurringItem = recurringItemId || null
 
-    const expectedRuleState = getExpectedRuleState(tx as unknown as Record<string, unknown>, matchedRule)
+      // It no longer pays the planned item it was recorded for
+      if ((recurringItemId || null) !== getRelationId(tx.matchedRecurringItem)) {
+        await payload.delete({
+          collection: 'budget-items',
+          where: { transaction: { equals: transactionId } },
+        })
+      }
+    }
+
+    const expectedRuleState = getExpectedRuleState(
+      tx as unknown as Record<string, unknown>,
+      matchedRule,
+    )
     const shouldSetOverride =
       tx.syncSource === 'teller' &&
       !createRule &&
@@ -387,7 +401,7 @@ export async function PATCH(req: NextRequest) {
       if (payeeId) insightUpdate.acceptedPayee = payeeId
       if (expenseCategoryId) insightUpdate.acceptedExpenseCategory = expenseCategoryId
       if (incomeCategoryId) insightUpdate.acceptedIncomeCategory = incomeCategoryId
-      if (recurringItemId) insightUpdate.acceptedRecurringItem = recurringItemId
+      if (recurringItemId && !linksToLimit) insightUpdate.acceptedRecurringItem = recurringItemId
       if (accept) insightUpdate.status = 'accepted'
 
       if (Object.keys(insightUpdate).length > 0) {
@@ -401,14 +415,19 @@ export async function PATCH(req: NextRequest) {
 
     // Create or update a match-rule from the current form values, then backfill
     if (createRule) {
-      const fullTx = await payload.findByID({ collection: 'transactions', id: transactionId, depth: 1 })
+      const fullTx = await payload.findByID({
+        collection: 'transactions',
+        id: transactionId,
+        depth: 1,
+      })
       if (fullTx) {
         const txDescription = fullTx.description as string
         const txType = fullTx.type as string
         const ruleName =
-          (payeeName ?? (payeeId
+          payeeName ??
+          (payeeId
             ? (await payload.findByID({ collection: 'payees', id: payeeId, depth: 0 }))?.name
-            : null)) ??
+            : null) ??
           txDescription
 
         const ruleData: Record<string, unknown> = {
@@ -421,7 +440,8 @@ export async function PATCH(req: NextRequest) {
         if (payeeId) ruleData.payee = payeeId
         if (expenseCategoryId) ruleData.expenseCategory = expenseCategoryId
         if (incomeCategoryId) ruleData.incomeCategory = incomeCategoryId
-        if (recurringItemId) ruleData.recurringItem = recurringItemId
+        // Linking to a spending limit is a choice about this transaction only
+        if (recurringItemId && !linksToLimit) ruleData.recurringItem = recurringItemId
 
         const existingRules = await payload.find({
           collection: 'match-rules',
@@ -449,7 +469,10 @@ export async function PATCH(req: NextRequest) {
           collection: 'transactions',
           id: transactionId,
           data: {
-            ...buildRuleUpdate(fullTx as unknown as Record<string, unknown>, savedRule as MatchRule),
+            ...buildRuleUpdate(
+              fullTx as unknown as Record<string, unknown>,
+              savedRule as MatchRule,
+            ),
             ruleOverride: false,
             ruleOverrideAt: null,
           } as never,

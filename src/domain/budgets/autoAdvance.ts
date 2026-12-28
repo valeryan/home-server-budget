@@ -1,119 +1,71 @@
+import { addDays, getOccurrences, normalizeDate } from '@/domain/schedules/utils'
+import type { Budget, BudgetSchedule } from '@/payload-types'
 import type { Payload } from 'payload'
 
-interface BudgetSchedule {
-  id: string
-  account: string | { id: string }
-  scheduleType: string
-  budgetNamePattern: string
-  isActive: boolean
-  lookAhead: number
-  // Schedule detail fields
-  dayOfWeek?: string
-  anchorDate?: string
-  dayOfMonth?: string
-  month?: string
+/** Long enough to contain an occurrence of every schedule */
+const YEAR = 366
+
+interface AdvanceResult {
+  closed: number
+  activated: number
+  created: number
 }
 
-interface Budget {
-  id: string
-  name: string
-  startDate: string
-  endDate: string
-  status: 'planning' | 'active' | 'closed'
-  account: string | { id: string }
+const getAccountId = ({ account }: { account: string | { id: string } }) =>
+  typeof account === 'string' ? account : account.id
+
+/** Today's date where the server is, in the form schedules use */
+function getToday(): Date {
+  const now = new Date()
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()))
+}
+
+/** The days a new budget starts */
+function getStartDays(schedule: BudgetSchedule, start: Date, end: Date): Date[] {
+  const data = schedule as unknown as Record<string, unknown>
+  return getOccurrences(schedule.scheduleType, data, start, end)
 }
 
 /**
- * Calculate the next budget period dates based on schedule
- * Uses the schedule details to determine the correct start date
+ * The next budget runs until the day before the schedule's next start day. After a schedule
+ * change that can make one short budget, which leads from the old dates to the new ones.
  */
-function calculateNextPeriod(
-  schedule: BudgetSchedule,
-  lastEndDate: Date,
-): { startDate: Date; endDate: Date } {
-  const scheduleType = schedule.scheduleType
-  const startDate = new Date(lastEndDate)
-  startDate.setUTCDate(startDate.getUTCDate() + 1) // Day after last period ends
-  startDate.setUTCHours(0, 0, 0, 0)
-
-  // For weekly schedules with specific day, adjust startDate to match
-  if (scheduleType === 'weekly' && schedule.dayOfWeek) {
-    const targetDayOfWeek = parseInt(schedule.dayOfWeek)
-    while (startDate.getUTCDay() !== targetDayOfWeek) {
-      startDate.setUTCDate(startDate.getUTCDate() + 1)
-    }
-  } else if (scheduleType === 'monthly' && schedule.dayOfMonth) {
-    const targetDay =
-      schedule.dayOfMonth === 'last'
-        ? new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0)).getUTCDate()
-        : parseInt(schedule.dayOfMonth)
-
-    if (startDate.getUTCDate() > targetDay) {
-      startDate.setUTCMonth(startDate.getUTCMonth() + 1)
-    }
-    const lastDayOfMonth = new Date(Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 0)).getUTCDate()
-    startDate.setUTCDate(Math.min(targetDay, lastDayOfMonth))
-  }
-
-  const endDate = new Date(startDate)
-
-  switch (scheduleType) {
-    case 'weekly':
-      endDate.setUTCDate(endDate.getUTCDate() + 6)
-      break
-    case 'biweekly':
-      endDate.setUTCDate(endDate.getUTCDate() + 13)
-      break
-    case 'monthly':
-      endDate.setUTCMonth(endDate.getUTCMonth() + 1)
-      endDate.setUTCDate(endDate.getUTCDate() - 1)
-      break
-    case 'bimonthly_1_15':
-      if (startDate.getUTCDate() === 1) {
-        endDate.setUTCDate(14)
-      } else {
-        endDate.setUTCMonth(endDate.getUTCMonth() + 1)
-        endDate.setUTCDate(0) // Last day of previous month
-      }
-      break
-    case 'bimonthly_15_last':
-      if (startDate.getUTCDate() === 15) {
-        endDate.setUTCMonth(endDate.getUTCMonth() + 1)
-        endDate.setUTCDate(0) // Last day of current month
-      } else {
-        endDate.setUTCDate(14)
-      }
-      break
-    case 'quarterly':
-      endDate.setUTCMonth(endDate.getUTCMonth() + 3)
-      endDate.setUTCDate(endDate.getUTCDate() - 1)
-      break
-    case 'semiannually':
-      endDate.setUTCMonth(endDate.getUTCMonth() + 6)
-      endDate.setUTCDate(endDate.getUTCDate() - 1)
-      break
-    case 'annually':
-      endDate.setUTCFullYear(endDate.getUTCFullYear() + 1)
-      endDate.setUTCDate(endDate.getUTCDate() - 1)
-      break
-    default:
-      endDate.setUTCDate(endDate.getUTCDate() + 13)
-  }
-
-  endDate.setUTCHours(23, 59, 59, 999)
-
-  return { startDate, endDate }
+function getNextPeriod(schedule: BudgetSchedule, lastEnd: Date) {
+  const startDate = addDays(lastEnd, 1)
+  const [nextStart] = getStartDays(schedule, addDays(startDate, 1), addDays(startDate, YEAR))
+  return { startDate, endDate: addDays(nextStart ?? addDays(startDate, 14), -1) }
 }
 
 /**
  * Format budget name from pattern
  */
-function formatBudgetName(pattern: string, startDate: Date, endDate: Date): string {
-  const formatDate = (date: Date) => {
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-  }
+function formatBudgetName(
+  pattern: string | null | undefined,
+  startDate: Date,
+  endDate: Date,
+): string {
+  const formatDate = (date: Date) =>
+    date.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    })
 
-  return pattern.replace('{start}', formatDate(startDate)).replace('{end}', formatDate(endDate))
+  return (pattern || 'Budget {start} - {end}')
+    .replace('{start}', formatDate(startDate))
+    .replace('{end}', formatDate(endDate))
+}
+
+async function findBudgets(payload: Payload, accountId: string): Promise<Budget[]> {
+  const { docs } = await payload.find({
+    collection: 'budgets',
+    where: { account: { equals: accountId } },
+    sort: 'startDate',
+    depth: 0,
+    pagination: false,
+  })
+  return docs
 }
 
 /**
@@ -125,133 +77,61 @@ function formatBudgetName(pattern: string, startDate: Date, endDate: Date): stri
 export async function autoAdvanceBudgets(
   payload: Payload,
   accountId: string,
-): Promise<{ closed: number; activated: number; created: number }> {
-  const now = new Date()
-  now.setHours(0, 0, 0, 0)
-
-  let closed = 0
-  let activated = 0
-  let created = 0
-
-  // Get the schedule for this account
-  const schedules = await payload.find({
+): Promise<AdvanceResult> {
+  const { docs } = await payload.find({
     collection: 'budget-schedules',
     where: {
       account: { equals: accountId },
       isActive: { equals: true },
     },
+    depth: 0,
     limit: 1,
   })
 
-  if (schedules.docs.length === 0) {
-    return { closed, activated, created }
+  return docs[0] ? advance(payload, docs[0]) : { closed: 0, activated: 0, created: 0 }
+}
+
+async function advance(payload: Payload, schedule: BudgetSchedule): Promise<AdvanceResult> {
+  const accountId = getAccountId(schedule)
+  const today = getToday()
+  const result: AdvanceResult = { closed: 0, activated: 0, created: 0 }
+
+  const getStatus = (startDate: Date, endDate: Date): Budget['status'] => {
+    if (endDate < today) return 'closed'
+    return startDate <= today ? 'active' : 'planning'
   }
 
-  const schedule = schedules.docs[0] as unknown as BudgetSchedule
-
-  // Get all budgets for this account
-  const budgets = await payload.find({
-    collection: 'budgets',
-    where: {
-      account: { equals: accountId },
-    },
-    sort: 'startDate',
-    limit: 100,
-  })
-
-  const budgetDocs = budgets.docs as unknown as Budget[]
-
-  // Close any active budgets past their end date
-  for (const budget of budgetDocs) {
-    if (budget.status === 'active') {
-      const endDate = new Date(budget.endDate)
-      endDate.setHours(0, 0, 0, 0)
-
-      if (endDate < now) {
-        await payload.update({
-          collection: 'budgets',
-          id: budget.id,
-          data: { status: 'closed' },
-        })
-        closed++
-      }
-    }
-  }
-
-  // Activate any planning budgets that should be active
-  for (const budget of budgetDocs) {
-    if (budget.status === 'planning') {
-      const startDate = new Date(budget.startDate)
-      startDate.setHours(0, 0, 0, 0)
-
-      if (startDate <= now) {
-        await payload.update({
-          collection: 'budgets',
-          id: budget.id,
-          data: { status: 'active' },
-        })
-        activated++
-      }
-    }
-  }
-
-  // Refresh budget list after updates
-  const updatedBudgets = await payload.find({
-    collection: 'budgets',
-    where: {
-      account: { equals: accountId },
-    },
-    sort: 'startDate',
-    limit: 100,
-  })
-
-  const updatedDocs = updatedBudgets.docs as unknown as Budget[]
-
-  // Find the last budget end date to chain from
-  const lastBudget = updatedDocs[updatedDocs.length - 1]
-
-  let lastEndDate: Date
-
-  if (lastBudget) {
-    lastEndDate = new Date(lastBudget.endDate)
-  } else if (schedule.scheduleType === 'biweekly' && schedule.anchorDate) {
-    // No budgets at all — jump to the period covering today using the anchor
-    const anchorDate = new Date(schedule.anchorDate)
-    anchorDate.setHours(0, 0, 0, 0)
-    const daysSinceAnchor = Math.floor(
-      (now.getTime() - anchorDate.getTime()) / (24 * 60 * 60 * 1000),
+  const budgets = await findBudgets(payload, accountId)
+  for (const budget of budgets) {
+    const status = getStatus(
+      normalizeDate(new Date(budget.startDate)),
+      normalizeDate(new Date(budget.endDate)),
     )
-    const periodsSinceAnchor = Math.floor(daysSinceAnchor / 14)
-    const currentPeriodStart = new Date(anchorDate)
-    currentPeriodStart.setDate(currentPeriodStart.getDate() + periodsSinceAnchor * 14)
-    lastEndDate = new Date(currentPeriodStart)
-    lastEndDate.setDate(lastEndDate.getDate() - 1)
-    lastEndDate.setHours(23, 59, 59, 999)
-  } else {
-    lastEndDate = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-    lastEndDate.setHours(23, 59, 59, 999)
+    // Someone may have closed a budget early or activated one ahead of time
+    const isDue = status === 'closed' || (budget.status === 'planning' && status === 'active')
+    if (budget.status === 'closed' || !isDue) continue
+
+    await payload.update({ collection: 'budgets', id: budget.id, data: { status } })
+    if (status === 'closed') result.closed++
+    else result.activated++
   }
 
-  // Generate periods from lastEndDate until we have lookAhead future (planning) periods.
-  // This fills the entire gap no matter how many periods were missed.
-  let planningCreated = 0
-  const MAX_PERIODS = 200 // safety cap
+  // Continue from the last budget, or begin with the period that covers today
+  const lastBudget = budgets.at(-1)
+  let lastEnd = lastBudget
+    ? normalizeDate(new Date(lastBudget.endDate))
+    : addDays(getStartDays(schedule, addDays(today, -YEAR), today).at(-1) ?? today, -1)
+  let planned = budgets.filter((budget) => normalizeDate(new Date(budget.startDate)) > today).length
 
-  for (let i = 0; i < MAX_PERIODS; i++) {
-    const { startDate, endDate } = calculateNextPeriod(schedule, lastEndDate)
+  // Fill any gap up to today, however many periods were missed, then look ahead
+  while (lastEnd < today || planned < (schedule.lookAhead ?? 1)) {
+    const { startDate, endDate } = getNextPeriod(schedule, lastEnd)
+    const status = getStatus(startDate, endDate)
+    if (status === 'planning') planned++
+    lastEnd = endDate
 
-    // Determine correct status for this period
-    let status: 'closed' | 'active' | 'planning'
-    if (endDate < now) {
-      status = 'closed'
-    } else if (startDate <= now) {
-      status = 'active'
-    } else {
-      status = 'planning'
-      planningCreated++
-    }
-
-    const existing = await payload.find({
+    // Another request may have created it in the meantime
+    const { totalDocs } = await payload.find({
       collection: 'budgets',
       where: {
         account: { equals: accountId },
@@ -259,28 +139,99 @@ export async function autoAdvanceBudgets(
       },
       limit: 1,
     })
+    if (totalDocs > 0) continue
 
-    if (existing.docs.length === 0) {
-      await payload.create({
-        collection: 'budgets',
-        data: {
-          name: formatBudgetName(schedule.budgetNamePattern, startDate, endDate),
-          startDate: startDate.toISOString(),
-          endDate: endDate.toISOString(),
-          status,
-          account: accountId,
-        },
-      })
-      created++
-    }
-
-    lastEndDate = endDate
-
-    // Stop once we have covered today and built the required lookahead
-    if (planningCreated >= schedule.lookAhead) break
+    await payload.create({
+      collection: 'budgets',
+      data: {
+        name: formatBudgetName(schedule.budgetNamePattern, startDate, endDate),
+        startDate: startDate.toISOString(),
+        endDate: endDate.toISOString(),
+        status,
+        account: accountId,
+      },
+    })
+    result.created++
   }
 
-  return { closed, activated, created }
+  return result
+}
+
+const SCHEDULE_FIELDS = [
+  'scheduleType',
+  'anchorDate',
+  'dayOfWeek',
+  'dayOfMonth',
+  'month',
+] as const satisfies (keyof BudgetSchedule)[]
+
+/**
+ * Moves budgets to a schedule's new dates after it changes. Only current and future budgets
+ * that nobody has used are replaced. The rest keep their dates and everything in them, and
+ * the new dates start after the last of those.
+ */
+export async function realignBudgets(
+  payload: Payload,
+  schedule: BudgetSchedule,
+  previous: BudgetSchedule,
+): Promise<void> {
+  const changed = SCHEDULE_FIELDS.some(
+    (field) => (schedule[field] ?? null) !== (previous[field] ?? null),
+  )
+  if (!changed || !schedule.isActive) return
+
+  const today = getToday()
+  const budgets = await findBudgets(payload, getAccountId(schedule))
+  for (const budget of budgets.reverse()) {
+    const isPast = normalizeDate(new Date(budget.endDate)) < today
+    if (isPast || (await isUsed(payload, budget, previous.budgetNamePattern))) break
+    await payload.delete({ collection: 'budgets', id: budget.id })
+  }
+
+  await advance(payload, schedule)
+}
+
+/** Whether a budget holds anything that isn't there from when it was created */
+async function isUsed(
+  payload: Payload,
+  budget: Budget,
+  namePattern: string | null | undefined,
+): Promise<boolean> {
+  const startDate = normalizeDate(new Date(budget.startDate))
+  const endDate = normalizeDate(new Date(budget.endDate))
+  if (
+    budget.notes ||
+    budget.status === 'closed' ||
+    budget.name !== formatBudgetName(namePattern, startDate, endDate)
+  ) {
+    return true
+  }
+
+  const accountId = getAccountId(budget)
+  const [items, transactions] = await Promise.all([
+    payload.find({
+      collection: 'budget-items',
+      where: { budget: { equals: budget.id } },
+      limit: 1,
+    }),
+    payload.find({
+      collection: 'transactions',
+      where: {
+        and: [
+          { date: { greater_than_equal: startDate.toISOString() } },
+          { date: { less_than: addDays(endDate, 1).toISOString() } },
+          {
+            or: [
+              { account: { equals: accountId } },
+              { 'transferDetails.toAccount': { equals: accountId } },
+            ],
+          },
+        ],
+      },
+      limit: 1,
+    }),
+  ])
+  return items.totalDocs > 0 || transactions.totalDocs > 0
 }
 
 /**
@@ -297,9 +248,7 @@ export async function autoAdvanceAllBudgets(payload: Payload) {
   const results = []
 
   for (const schedule of schedules.docs) {
-    const sched = schedule as unknown as BudgetSchedule
-    const accountId = typeof sched.account === 'string' ? sched.account : sched.account.id
-
+    const accountId = getAccountId(schedule)
     const result = await autoAdvanceBudgets(payload, accountId)
     results.push({ accountId, ...result })
   }
