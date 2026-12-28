@@ -55,6 +55,10 @@
     font: inherit;
   }
 
+  select {
+    min-width: 9.5rem;
+  }
+
   input[type='checkbox'] {
     width: 20px;
     height: 20px;
