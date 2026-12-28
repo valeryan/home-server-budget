@@ -4,6 +4,7 @@ import {
   scheduleRequiresDetails,
 } from '@/domain/schedules'
 import type { CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 export const Accounts: CollectionConfig = {
   slug: 'accounts',
@@ -13,9 +14,7 @@ export const Accounts: CollectionConfig = {
     description: 'Bank accounts, credit cards, and cash accounts',
     group: '⚙️ System',
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'name',
@@ -198,10 +197,11 @@ export const Accounts: CollectionConfig = {
     {
       name: 'tellerAccessToken',
       type: 'text',
-      admin: {
-        description: 'Teller access token (set during Teller Connect)',
-        position: 'sidebar',
-        readOnly: true,
+      // Bank credential: never returned by the API or shown in the admin panel.
+      // Server code that needs it must pass `showHiddenFields: true`.
+      hidden: true,
+      access: {
+        read: () => false,
       },
     },
     {

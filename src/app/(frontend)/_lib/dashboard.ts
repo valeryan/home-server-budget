@@ -3,6 +3,8 @@ import type { BudgetItem, TransferItem } from '@/domain/budgets/types'
 import { applyMatchRules } from '@/domain/matching/applyRules'
 import { autoAdvanceBudgets } from '@/domain/budgets/autoAdvance'
 import { getPayloadClient } from '@/payload/client'
+import { headers as getHeaders } from 'next/headers'
+import { redirect } from 'next/navigation'
 
 type NamedRelation = { id: string; name?: string } | string | null | undefined
 type SearchValue = string | string[] | undefined
@@ -356,6 +358,12 @@ export async function getFrontendDashboardData(args?: {
   transactionLimit?: number
 }): Promise<FrontendDashboardData> {
   const payload = await getPayloadClient()
+
+  // The layout also redirects, but layouts are not re-run on every request,
+  // so the data loader checks for itself before reading or writing anything.
+  const { user } = await payload.auth({ headers: await getHeaders() })
+  if (!user) redirect('/admin/login')
+
   const [{ wizardComplete, setupStatus }, transactionOptions, accountsResult] = await Promise.all([
     getSetupStatus(),
     getTransactionOptions(),

@@ -4,6 +4,7 @@ import {
   getScheduleOptions,
   scheduleRequiresDetails,
 } from '@/domain/schedules'
+import { authenticatedOnly } from '@/payload/access'
 
 /** Normalize a date value to UTC midnight so browser-timezone offsets don't shift it by a day */
 function toUtcMidnight(value: unknown): string | undefined {
@@ -26,9 +27,7 @@ export const RecurringItems: CollectionConfig = {
     defaultColumns: ['name', 'itemType', 'category', 'payee', 'amount', 'account', 'scheduleType'],
     listSearchableFields: ['name'],
   },
-  access: {
-    read: () => true,
-  },
+  access: authenticatedOnly,
   hooks: {
     beforeChange: [
       ({ data, originalDoc }) => {

@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { authenticatedOnly } from '@/payload/access'
 
 export const AppSettings: CollectionConfig = {
   slug: 'app-settings',
@@ -7,12 +8,7 @@ export const AppSettings: CollectionConfig = {
     group: '⚙️ System',
     hidden: true,
   },
-  access: {
-    read: () => true,
-    create: ({ req }) => Boolean(req.user),
-    update: ({ req }) => Boolean(req.user),
-    delete: ({ req }) => Boolean(req.user),
-  },
+  access: authenticatedOnly,
   fields: [
     {
       name: 'wizardComplete',

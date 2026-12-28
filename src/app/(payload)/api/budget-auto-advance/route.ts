@@ -6,6 +6,10 @@ import { getPayload } from 'payload'
 export async function GET(request: NextRequest) {
   try {
     const payload = await getPayload({ config: configPromise })
+    const { user } = await payload.auth({ headers: request.headers })
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     const { searchParams } = new URL(request.url)
     const accountId = searchParams.get('account')
