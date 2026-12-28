@@ -1,8 +1,10 @@
+import { autoAdvanceBudgets } from '@/domain/budgets/autoAdvance'
+import { PAY_FREQUENCIES } from '@/domain/import/billRules'
 import { importBudget } from '@/domain/import/importBudget'
 import { parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
 import type { ImportBill, ImportRequest } from '@/domain/import/types'
-import { getSchedule } from '@/domain/schedules'
-import { describe, expect, it, vi } from 'vitest'
+import { getRecurringScheduleOptions, getSchedule, getScheduleOptions } from '@/domain/schedules'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // Made-up amounts in the layout of the Vertex42 weekly budget template
 const rows = [
@@ -125,7 +127,7 @@ function fakePayload(initial: Record<string, Record<string, unknown>[]> = {}) {
 const run = (payload: ReturnType<typeof fakePayload>, request: Partial<ImportRequest> = {}) =>
   importBudget(payload as never, {
     account: { name: 'Checking', balance: 500 },
-    payday: '2026-12-18',
+    pay: { frequency: 'biweekly', date: '2026-12-18' },
     bills: [withDue('Wages & Tips'), withDue('House Payment'), withDue('Prime')],
     categories: ['Dining'],
     payees: ['Prime', 'Corner Shop'],
@@ -146,7 +148,7 @@ describe('importBudget', () => {
     expect(names(payload.db['expense-categories'])).toEqual(['housing', 'Other', 'Dining'])
     expect(names(payload.db.payees)).toEqual(['Prime', 'Corner Shop'])
     expect(payload.db['recurring-items']).toMatchObject([
-      { name: 'Wages & Tips', payee: null },
+      { name: 'Wages & Tips', scheduleType: 'paycheck', payee: null },
       { name: 'House Payment', expenseCategory: 'housing', payee: null },
       { name: 'Prime', payee: 'payees-1' },
     ])
@@ -154,6 +156,17 @@ describe('importBudget', () => {
       { account: result.accountId, scheduleType: 'biweekly', dayOfWeek: '5' },
     ])
     expect(payload.db['app-settings']).toMatchObject([{ wizardComplete: true }])
+  })
+
+  it('uses the pay periods an account already has', async () => {
+    const payload = fakePayload({
+      accounts: [{ id: 'checking', name: 'Checking' }],
+      'budget-schedules': [{ id: 'weekly', account: 'checking', scheduleType: 'weekly' }],
+    })
+    await run(payload, { account: { id: 'checking' }, pay: null })
+
+    expect(payload.db['budget-schedules']).toHaveLength(1)
+    expect(payload.db['recurring-items']).toHaveLength(3)
   })
 
   it('changes nothing when run again', async () => {
@@ -171,16 +184,21 @@ describe('importBudget', () => {
 
   it.each([
     ['a bad date', { bills: [{ ...withDue('Prime'), date: '2026-02-30' }] }, 'Prime'],
-    ['no payday', { payday: '' }, 'payday'],
+    ['no payday', { pay: { frequency: 'biweekly', date: '' } }, 'payday'],
+    ['no pay schedule', { pay: null }, 'payday'],
+    ['a yearly payday', { pay: { frequency: 'annually', date: '2026-12-18' } }, 'how often'],
     ['no lines', { bills: [] }, 'at least one'],
     ['no balance', { account: { name: 'Checking', balance: NaN } }, 'balance'],
     ['an unknown account', { account: { id: 'nope' } }, 'Not Found'],
-  ])('saves nothing with %s', async (_, request, message) => {
-    const payload = fakePayload()
+  ] satisfies [string, Partial<ImportRequest>, string][])(
+    'saves nothing with %s',
+    async (_, request, message) => {
+      const payload = fakePayload()
 
-    await expect(run(payload, request)).rejects.toThrow(message)
-    expect(payload.create).not.toHaveBeenCalled()
-  })
+      await expect(run(payload, request)).rejects.toThrow(message)
+      expect(payload.create).not.toHaveBeenCalled()
+    },
+  )
 
   it('stores schedules that place each line in the right pay period', async () => {
     const payload = fakePayload()
@@ -203,10 +221,70 @@ describe('importBudget', () => {
       )
     }
 
-    expect(falls('Wages & Tips', '2027-01-01', '2027-01-14')).toBe(true)
     expect(falls('HOA', '2027-01-01', '2027-01-14')).toBe(true)
     expect(falls('HOA', '2027-02-01', '2027-02-14')).toBe(false)
     expect(falls('Prime', '2027-06-11', '2027-06-24')).toBe(true)
     expect(falls('Trash', '2027-01-18', '2027-01-31')).toBe(true)
+  })
+  it('can save every schedule recurring items offer', async () => {
+    const payload = fakePayload()
+    const frequencies = getRecurringScheduleOptions().map(({ value }) => value)
+    await run(payload, {
+      bills: frequencies.map((frequency) => ({
+        ...line('Trash'),
+        name: frequency,
+        frequency,
+        date: '2026-01-05',
+      })),
+    })
+
+    for (const item of payload.db['recurring-items']) {
+      expect(item.scheduleType).toBe(item.name)
+      const { requiredFields, matchesPeriod } = getSchedule(item.name as string)!
+      for (const group of requiredFields) {
+        for (const field of 'fields' in group ? group.fields : []) {
+          expect(item).toHaveProperty([(field as { name: string }).name])
+        }
+      }
+      const year = [new Date('2026-01-01T00:00:00Z'), new Date('2026-12-31T00:00:00Z')] as const
+      expect(matchesPeriod(item, ...year)).toBe(true)
+    }
+  })
+
+  describe('pay periods', () => {
+    afterEach(() => vi.useRealTimers())
+
+    it('never follow the paycheck themselves', () => {
+      expect(getScheduleOptions().map(({ value }) => value as string)).not.toContain('paycheck')
+    })
+
+    it.each(PAY_FREQUENCIES)(
+      'start with the one covering today when pay is %s',
+      async (frequency) => {
+        vi.useFakeTimers({ now: new Date('2026-12-28T12:00:00.000Z') })
+        const payload = fakePayload()
+        const { accountId } = await run(payload, { pay: { frequency, date: '2026-12-18' } })
+        Object.assign(payload.db['budget-schedules'][0], { lookAhead: 1, budgetNamePattern: '' })
+        await autoAdvanceBudgets(payload as never, accountId)
+
+        const periods = payload.db.budgets.map((b) => ({
+          status: b.status,
+          dates: `${String(b.startDate).slice(0, 10)} ${String(b.endDate).slice(0, 10)}`,
+        }))
+        expect(periods).toEqual([
+          { status: 'active', dates: expect.any(String) },
+          { status: 'planning', dates: expect.any(String) },
+        ])
+        expect(periods[0].dates).toBe(
+          {
+            weekly: '2026-12-25 2026-12-31',
+            biweekly: '2026-12-18 2026-12-31',
+            bimonthly_1_15: '2026-12-15 2026-12-31',
+            bimonthly_15_last: '2026-12-15 2026-12-31',
+            monthly: '2026-12-18 2027-01-17',
+          }[frequency as string],
+        )
+      },
+    )
   })
 })

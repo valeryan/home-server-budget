@@ -85,6 +85,9 @@ export function getFirstOccurrenceDate(
   const end = normalizeDate(periodEnd)
 
   switch (scheduleType) {
+    case 'paycheck':
+      // A budget period starts on payday
+      return start
     case 'weekly': {
       const dayOfWeek = parseInt(String(itemData.dayOfWeek ?? '0'))
       const d = new Date(start)

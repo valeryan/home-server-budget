@@ -182,7 +182,10 @@ export async function findRecurringCandidates(
     // Score 3: schedule produces an occurrence near the transaction date
     let timingScore = 0
     let nextOccurrence: string | null = null
-    if (scheduleType) {
+    if (scheduleType === 'paycheck') {
+      // Due in every budget period, so always near, but on no particular day
+      timingScore = 1
+    } else if (scheduleType) {
       const occ = getFirstOccurrenceDate(scheduleType, itemData, windowStart, windowEnd)
       if (occ) {
         timingScore = 1

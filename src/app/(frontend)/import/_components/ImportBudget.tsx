@@ -1,8 +1,7 @@
 'use client'
 
-import { billKey, validateBill } from '@/domain/import/billRules'
+import { billKey, PAY_FREQUENCIES, validateBill, validatePay } from '@/domain/import/billRules'
 import type {
-  ImportFrequency,
   ImportRequest,
   ImportResult,
   ParsedBill,
@@ -10,6 +9,12 @@ import type {
   ParsedWorkbook,
   SuggestedPayee,
 } from '@/domain/import/types'
+import {
+  getRecurringScheduleOptions,
+  getScheduleOptions,
+  scheduleRequiresDetails,
+  type DatedScheduleType,
+} from '@/domain/schedules'
 import { formatCurrency } from '@/shared/formatting'
 import Link from 'next/link'
 import { useState } from 'react'
@@ -17,7 +22,7 @@ import controls from '../../_components/styles.module.scss'
 import styles from './styles.module.scss'
 
 interface ImportBudgetProps {
-  accounts: { id: string; name: string }[]
+  accounts: { id: string; name: string; hasPayPeriods: boolean }[]
   /** Empty when there are no accounts yet */
   defaultAccountId: string
   incomeCategories: string[]
@@ -27,12 +32,7 @@ interface ImportBudgetProps {
   existing: string[]
 }
 
-const FREQUENCIES: [ImportFrequency, string][] = [
-  ['paycheck', 'Every paycheck'],
-  ['monthly', 'Monthly'],
-  ['quarterly', 'Quarterly'],
-  ['annually', 'Yearly'],
-]
+const payOptions = getScheduleOptions().filter(({ value }) => PAY_FREQUENCIES.includes(value))
 
 async function readError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null)
@@ -50,6 +50,7 @@ export function ImportBudget({
   const [accountId, setAccountId] = useState(defaultAccountId)
   const [accountName, setAccountName] = useState('Checking')
   const [balance, setBalance] = useState('')
+  const [payFrequency, setPayFrequency] = useState<DatedScheduleType>('biweekly')
   const [payday, setPayday] = useState('')
   const [useDueDates, setUseDueDates] = useState(true)
   const [sheets, setSheets] = useState<ParsedSheet[]>([])
@@ -63,6 +64,9 @@ export function ImportBudget({
 
   const existingKeys = new Set(existing)
   const alreadyAdded = (bill: ParsedBill) => existingKeys.has(billKey(accountId, bill))
+
+  const needsPay = !accounts.find(({ id }) => id === accountId)?.hasPayPeriods
+  const pay = needsPay ? { frequency: payFrequency, date: payday } : null
 
   const sheet = sheets[sheetIndex]
   const selected = (sheet?.bills ?? []).filter((bill) => bill.include && !alreadyAdded(bill))
@@ -115,7 +119,7 @@ export function ImportBudget({
     const problem =
       (!accountId && !accountName.trim() && 'Name the account.') ||
       (!accountId && balance.trim() === '' && 'Enter the account balance.') ||
-      (!payday && 'Enter a payday.') ||
+      (pay && validatePay(pay)) ||
       selected.map(validateBill).find(Boolean)
     if (problem) {
       setError(problem)
@@ -129,7 +133,7 @@ export function ImportBudget({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           account: accountId ? { id: accountId } : { name: accountName, balance: Number(balance) },
-          payday,
+          pay,
           bills: selected,
           categories: addCategories ? spareCategories : [],
           payees: payees.filter((payee) => payee.include).map((payee) => payee.name),
@@ -272,10 +276,10 @@ export function ImportBudget({
                         aria-label={`How often for ${bill.name}`}
                         value={bill.frequency}
                         onChange={(e) =>
-                          change(index, { frequency: e.target.value as ImportFrequency })
+                          change(index, { frequency: e.target.value as ParsedBill['frequency'] })
                         }
                       >
-                        {FREQUENCIES.map(([value, label]) => (
+                        {getRecurringScheduleOptions().map(({ value, label }) => (
                           <option key={value} value={value}>
                             {label}
                           </option>
@@ -283,7 +287,7 @@ export function ImportBudget({
                       </select>
                     </td>
                     <td>
-                      {bill.frequency !== 'paycheck' && (
+                      {scheduleRequiresDetails(bill.frequency) && (
                         <input
                           aria-label={`Date for ${bill.name}`}
                           type="date"
@@ -390,15 +394,35 @@ export function ImportBudget({
             </label>
           </>
         )}
-        <label className={controls.field}>
-          <span className={controls.label}>A payday (repeats every 2 weeks)</span>
-          <input
-            className={controls.input}
-            type="date"
-            value={payday}
-            onChange={(e) => setPayday(e.target.value)}
-          />
-        </label>
+        {needsPay && (
+          <>
+            <label className={controls.field}>
+              <span className={controls.label}>How often you’re paid</span>
+              <select
+                className={controls.select}
+                value={payFrequency}
+                onChange={(e) => setPayFrequency(e.target.value as DatedScheduleType)}
+              >
+                {payOptions.map(({ label, value }) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {scheduleRequiresDetails(payFrequency) && (
+              <label className={controls.field}>
+                <span className={controls.label}>Any payday</span>
+                <input
+                  className={controls.input}
+                  type="date"
+                  value={payday}
+                  onChange={(e) => setPayday(e.target.value)}
+                />
+              </label>
+            )}
+          </>
+        )}
         <label className={controls.field}>
           <span className={controls.label}>Spreadsheet (.xlsx)</span>
           <input

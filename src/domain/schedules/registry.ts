@@ -8,7 +8,7 @@
  */
 
 import type { Field } from 'payload'
-import type { ScheduleDefinition } from '@/domain/schedules/types'
+import type { DatedScheduleType, ScheduleDefinition, ScheduleType } from '@/domain/schedules/types'
 import {
   getDayOfWeek,
   getLastDayOfMonth,
@@ -64,6 +64,14 @@ function getScheduleData(item: ItemWithScheduleData) {
 }
 
 export const SCHEDULES: Record<string, ScheduleDefinition> = {
+  paycheck: {
+    type: 'paycheck',
+    name: 'Every paycheck',
+    description: 'Occurs once in every budget period',
+    requiredFields: [],
+    matchesPeriod: () => true,
+  },
+
   weekly: {
     type: 'weekly',
     name: 'Weekly',
@@ -443,13 +451,19 @@ export function getSchedule(type: string): ScheduleDefinition | undefined {
 }
 
 /**
- * Get all available schedule types for use in select fields
+ * Options for schedules that follow dates of their own, such as budget periods and interest
  */
-export function getScheduleOptions() {
-  return Object.values(SCHEDULES).map((schedule) => ({
-    label: schedule.name,
-    value: schedule.type,
-  }))
+export function getScheduleOptions(): { label: string; value: DatedScheduleType }[] {
+  return Object.values(SCHEDULES).flatMap(({ name, type }) =>
+    type === 'paycheck' ? [] : [{ label: name, value: type }],
+  )
+}
+
+/**
+ * Options for recurring items, which can also follow the budget period
+ */
+export function getRecurringScheduleOptions(): { label: string; value: ScheduleType }[] {
+  return Object.values(SCHEDULES).map(({ name, type }) => ({ label: name, value: type }))
 }
 
 /**

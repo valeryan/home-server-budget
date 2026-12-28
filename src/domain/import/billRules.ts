@@ -1,4 +1,14 @@
-import type { ImportBill } from '@/domain/import/types'
+import type { ImportBill, ImportRequest } from '@/domain/import/types'
+import { getSchedule, scheduleRequiresDetails, type DatedScheduleType } from '@/domain/schedules'
+
+/** The schedules someone can be paid on */
+export const PAY_FREQUENCIES: DatedScheduleType[] = [
+  'weekly',
+  'biweekly',
+  'bimonthly_1_15',
+  'bimonthly_15_last',
+  'monthly',
+]
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 
@@ -23,11 +33,17 @@ export function validateBill(bill: ImportBill): string | null {
   if (typeof bill.categoryName !== 'string' || !bill.categoryName.trim()) {
     return `${name}: choose a category.`
   }
-  if (!['paycheck', 'monthly', 'quarterly', 'annually'].includes(bill.frequency)) {
+  if (!getSchedule(bill.frequency)) {
     return `${name}: choose how often it happens.`
   }
-  if (bill.frequency !== 'paycheck' && !isCalendarDay(bill.date)) {
+  if (scheduleRequiresDetails(bill.frequency) && !isCalendarDay(bill.date)) {
     return `${name}: enter a date it happens.`
   }
+  return null
+}
+
+export function validatePay(pay: NonNullable<ImportRequest['pay']>): string | null {
+  if (!PAY_FREQUENCIES.includes(pay.frequency)) return 'Choose how often pay comes.'
+  if (scheduleRequiresDetails(pay.frequency) && !isCalendarDay(pay.date)) return 'Enter a payday.'
   return null
 }

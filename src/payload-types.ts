@@ -458,9 +458,10 @@ export interface RecurringItem {
     interestRate?: number | null;
   };
   /**
-   * How often this occurs
+   * How often this occurs. "Every paycheck" adds it to every budget period, so it needs no date.
    */
   scheduleType:
+    | 'paycheck'
     | 'weekly'
     | 'biweekly'
     | 'monthly'

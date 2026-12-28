@@ -8,7 +8,8 @@
 
 import type { Field } from 'payload'
 
-export type ScheduleType =
+/** Schedules that say when something happens, so they can also define budget periods */
+export type DatedScheduleType =
   | 'weekly'
   | 'biweekly'
   | 'monthly'
@@ -17,6 +18,9 @@ export type ScheduleType =
   | 'quarterly'
   | 'semiannually'
   | 'annually'
+
+/** "paycheck" has no date of its own: it happens once in every budget period */
+export type ScheduleType = 'paycheck' | DatedScheduleType
 
 export interface ScheduleDefinition {
   type: ScheduleType

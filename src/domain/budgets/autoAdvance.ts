@@ -230,6 +230,17 @@ export async function autoAdvanceBudgets(
   } else {
     lastEndDate = new Date(now.getTime() - 24 * 60 * 60 * 1000)
     lastEndDate.setHours(23, 59, 59, 999)
+
+    if (['weekly', 'monthly', 'bimonthly_1_15', 'bimonthly_15_last'].includes(schedule.scheduleType)) {
+      // Periods starting today would skip ahead to the next payday, so step through
+      // them from before the last one to find the period covering today
+      let previousEnd = new Date(lastEndDate)
+      previousEnd.setUTCDate(previousEnd.getUTCDate() - 62)
+      while (previousEnd < now) {
+        lastEndDate = previousEnd
+        previousEnd = calculateNextPeriod(schedule, previousEnd).endDate
+      }
+    }
   }
 
   // Generate periods from lastEndDate until we have lookAhead future (planning) periods.

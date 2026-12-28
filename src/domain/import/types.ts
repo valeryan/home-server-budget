@@ -1,5 +1,4 @@
-/** "paycheck" is every payday; the others follow a date of their own */
-export type ImportFrequency = 'paycheck' | 'monthly' | 'quarterly' | 'annually'
+import type { DatedScheduleType, ScheduleType } from '@/domain/schedules/types'
 
 /** One recurring bill or income line, as read from the spreadsheet and edited by the user */
 export interface ImportBill {
@@ -8,8 +7,8 @@ export interface ImportBill {
   amount: number
   expenseMode: 'single' | 'fund'
   categoryName: string
-  frequency: ImportFrequency
-  /** YYYY-MM-DD: a day this occurs on. Not used for "paycheck". */
+  frequency: ScheduleType
+  /** YYYY-MM-DD: a day this occurs on, for schedules that need one */
   date: string
 }
 
@@ -39,8 +38,8 @@ export interface ParsedWorkbook {
 export interface ImportRequest {
   /** An existing account, or one to create */
   account: { id: string } | { name: string; balance: number }
-  /** YYYY-MM-DD: any payday. Paydays repeat every two weeks from it. */
-  payday: string
+  /** How often pay comes and any payday. Null when the account already has budget periods. */
+  pay: { frequency: DatedScheduleType; date: string } | null
   bills: ImportBill[]
   /** Expense categories to add besides the ones the bills use */
   categories: string[]

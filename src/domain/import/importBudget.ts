@@ -4,51 +4,45 @@
  * running an import again, or after a failure part way, is safe.
  */
 
-import { billKey, isCalendarDay, validateBill } from '@/domain/import/billRules'
-import type { ImportBill, ImportRequest, ImportResult } from '@/domain/import/types'
+import { billKey, validateBill, validatePay } from '@/domain/import/billRules'
+import type { ImportRequest, ImportResult } from '@/domain/import/types'
+import type { ScheduleType } from '@/domain/schedules'
 import type { RecurringItem } from '@/payload-types'
 import type { Payload } from 'payload'
 
-type Schedule = Pick<
-  RecurringItem,
-  'scheduleType' | 'anchorDate' | 'dayOfWeek' | 'dayOfMonth' | 'month'
->
-
-const everyTwoWeeks = (payday: string) => {
-  const date = new Date(`${payday}T00:00:00.000Z`)
-  return {
-    scheduleType: 'biweekly' as const,
-    anchorDate: date.toISOString(),
-    dayOfWeek: String(date.getUTCDay()) as RecurringItem['dayOfWeek'],
-  }
-}
-
 /** Turns "this happens every … on this date" into the fields each schedule type stores. */
-function scheduleFields(bill: ImportBill, payday: string): Schedule {
-  if (bill.frequency === 'paycheck') return everyTwoWeeks(payday)
+function scheduleFields<T extends ScheduleType>(scheduleType: T, day: string) {
+  const date = new Date(`${day}T00:00:00.000Z`)
+  const anchorDate = () => date.toISOString()
+  const dayOfWeek = String(date.getUTCDay()) as RecurringItem['dayOfWeek']
+  const dayOfMonth = (
+    date.getUTCDate() === 31 ? 'last' : String(date.getUTCDate())
+  ) as RecurringItem['dayOfMonth']
+  const month = String(date.getUTCMonth() + 1) as RecurringItem['month']
 
-  const date = new Date(`${bill.date}T00:00:00.000Z`)
-  const day = date.getUTCDate()
-  const dayOfMonth = (day === 31 ? 'last' : String(day)) as RecurringItem['dayOfMonth']
-
-  switch (bill.frequency) {
+  switch (scheduleType as ScheduleType) {
+    case 'weekly':
+      return { scheduleType, dayOfWeek }
+    case 'biweekly':
+      return { scheduleType, anchorDate: anchorDate(), dayOfWeek }
     case 'monthly':
-      return { scheduleType: 'monthly', dayOfMonth }
+      return { scheduleType, dayOfMonth }
     case 'quarterly':
-      return { scheduleType: 'quarterly', anchorDate: date.toISOString() }
+    case 'semiannually':
+      return { scheduleType, anchorDate: anchorDate() }
     case 'annually':
-      return {
-        scheduleType: 'annually',
-        month: String(date.getUTCMonth() + 1) as RecurringItem['month'],
-        dayOfMonth,
-      }
+      return { scheduleType, month, dayOfMonth }
+    case 'paycheck':
+    case 'bimonthly_1_15':
+    case 'bimonthly_15_last':
+      return { scheduleType }
   }
 }
 
 const isNameList = (names: unknown) =>
   Array.isArray(names) && names.every((name) => typeof name === 'string' && name.trim())
 
-function findProblem({ account, payday, bills, categories, payees }: ImportRequest): string | null {
+function findProblem({ account, pay, bills, categories, payees }: ImportRequest): string | null {
   if (!Array.isArray(bills) || bills.length === 0) return 'Choose at least one line to add.'
   if (!isNameList(categories)) return 'Every category needs a name.'
   if (!isNameList(payees)) return 'Every payee needs a name.'
@@ -59,7 +53,10 @@ function findProblem({ account, payday, bills, categories, payees }: ImportReque
     if (typeof account.name !== 'string' || !account.name.trim()) return 'Name the account.'
     if (!Number.isFinite(account.balance)) return 'Enter the account balance.'
   }
-  if (!isCalendarDay(payday)) return 'Enter a payday.'
+  if (pay) {
+    const problem = validatePay(pay)
+    if (problem) return problem
+  }
   return bills.map(validateBill).find(Boolean) ?? null
 }
 
@@ -70,7 +67,12 @@ export async function importBudget(
   const problem = findProblem(request)
   if (problem) throw new Error(problem)
 
-  const { payday, bills } = request
+  const { pay, bills } = request
+  // Without budget periods the account has no budget to show the imported items in
+  const existingId = 'id' in request.account ? request.account.id : null
+  if (!pay && !(existingId && (await hasPayPeriods(payload, existingId)))) {
+    throw new Error('Enter a payday.')
+  }
   const accountId = await resolveAccount(payload, request.account)
 
   const existing = await payload.find({
@@ -112,7 +114,7 @@ export async function importBudget(
           : { expenseCategory: category, expenseMode: bill.expenseMode }),
         // Spending limits cover many payees
         payee: bill.expenseMode === 'fund' ? null : payees.find(bill.name),
-        ...scheduleFields(bill, payday),
+        ...scheduleFields(bill.frequency, bill.date),
       },
     })
     created++
@@ -120,7 +122,17 @@ export async function importBudget(
 
   for (const name of request.categories) await categories.expense.findOrCreate(name)
 
-  await ensurePayPeriods(payload, accountId, payday)
+  if (pay && !(await hasPayPeriods(payload, accountId))) {
+    await payload.create({
+      collection: 'budget-schedules',
+      data: {
+        name: 'Paychecks',
+        account: accountId,
+        isActive: true,
+        ...scheduleFields(pay.frequency, pay.date),
+      },
+    })
+  }
   await completeSetup(payload)
 
   return { accountId, created, skipped }
@@ -153,19 +165,13 @@ async function resolveAccount(
   return created.id
 }
 
-/** Without a budget schedule the account has no budget to show the imported items in. */
-async function ensurePayPeriods(payload: Payload, accountId: string, payday: string) {
+async function hasPayPeriods(payload: Payload, accountId: string): Promise<boolean> {
   const { totalDocs } = await payload.find({
     collection: 'budget-schedules',
     where: { account: { equals: accountId } },
     limit: 1,
   })
-  if (totalDocs > 0) return
-
-  await payload.create({
-    collection: 'budget-schedules',
-    data: { name: 'Every paycheck', account: accountId, isActive: true, ...everyTwoWeeks(payday) },
-  })
+  return totalDocs > 0
 }
 
 async function completeSetup(payload: Payload) {

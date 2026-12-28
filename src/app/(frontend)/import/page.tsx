@@ -13,15 +13,15 @@ export default async function ImportPage() {
   if (!user) redirect('/admin/login')
 
   const all = { depth: 0, pagination: false } as const
-  const [accounts, incomeCategories, expenseCategories, recurringItems, payees] = await Promise.all(
-    [
+  const [accounts, incomeCategories, expenseCategories, recurringItems, payees, payPeriods] =
+    await Promise.all([
       payload.find({ collection: 'accounts', sort: 'name', ...all }),
       payload.find({ collection: 'income-categories', sort: 'name', ...all }),
       payload.find({ collection: 'expense-categories', sort: 'name', ...all }),
       payload.find({ collection: 'recurring-items', ...all }),
       payload.find({ collection: 'payees', ...all }),
-    ],
-  )
+      payload.find({ collection: 'budget-schedules', ...all }),
+    ])
 
   return (
     <div className="budget-shell">
@@ -37,7 +37,11 @@ export default async function ImportPage() {
         . Nothing is saved until you have checked it, and you can change everything later.
       </p>
       <ImportBudget
-        accounts={accounts.docs.map(({ id, name }) => ({ id, name }))}
+        accounts={accounts.docs.map(({ id, name }) => ({
+          id,
+          name,
+          hasPayPeriods: payPeriods.docs.some((period) => period.account === id),
+        }))}
         defaultAccountId={(accounts.docs.find((a) => a.isDefault) ?? accounts.docs[0])?.id ?? ''}
         incomeCategories={incomeCategories.docs.map((c) => c.name)}
         expenseCategories={expenseCategories.docs.map((c) => c.name)}

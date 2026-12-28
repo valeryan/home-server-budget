@@ -2,6 +2,7 @@
 
 import { Gutter } from '@payloadcms/ui'
 import React, { useEffect, useMemo, useState } from 'react'
+import { getRecurringScheduleOptions, getSchedule } from '@/domain/schedules'
 import { Modal } from '@/shared/ui/Modal'
 import styles from './styles.module.scss'
 
@@ -480,7 +481,8 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                     <div>
                       <div>{item.name}</div>
                       <div className={styles.listMuted}>
-                        {item.itemType} • {item.scheduleType}
+                        {item.itemType} •{' '}
+                        {getSchedule(item.scheduleType)?.name ?? item.scheduleType}
                       </div>
                     </div>
                     <div className={styles.listActions}>
@@ -1242,14 +1244,11 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                             })
                           }}
                         >
-                          <option value="weekly">Weekly</option>
-                          <option value="biweekly">Bi-weekly</option>
-                          <option value="monthly">Monthly</option>
-                          <option value="bimonthly_1_15">Bi-monthly (1st/15th)</option>
-                          <option value="bimonthly_15_last">Bi-monthly (15th/last)</option>
-                          <option value="quarterly">Quarterly</option>
-                          <option value="semiannually">Semi-annually</option>
-                          <option value="annually">Annually</option>
+                          {getRecurringScheduleOptions().map(({ label, value }) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                     </div>

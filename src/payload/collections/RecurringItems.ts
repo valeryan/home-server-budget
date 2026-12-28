@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
 import {
+  getRecurringScheduleOptions,
   getScheduleDetailFields,
-  getScheduleOptions,
   scheduleRequiresDetails,
 } from '@/domain/schedules'
 import { authenticatedOnly } from '@/payload/access'
@@ -234,9 +234,10 @@ export const RecurringItems: CollectionConfig = {
           name: 'scheduleType',
           type: 'select',
           required: true,
-          options: getScheduleOptions(),
+          options: getRecurringScheduleOptions(),
           admin: {
-            description: 'How often this occurs',
+            description:
+              'How often this occurs. "Every paycheck" adds it to every budget period, so it needs no date.',
           },
         },
         {
