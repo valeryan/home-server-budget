@@ -67,6 +67,12 @@ Each recurring item can include:
 - payee
 - source or destination account
 
+### Import from a spreadsheet
+
+If you already budget in a copy of the Vertex42 weekly budget template, open **Import Bills** from the dashboard and upload the `.xlsx` file. Add the account first, because imported items belong to it.
+
+The import reads the income and expense lists on one tab: names, budgeted amounts, and the due day in the column after Difference. Check its guesses before saving. Items the account already has are skipped.
+
 ## 5. Create Budgets
 
 After setup is complete, use the admin dashboard to create budget periods for an account.

@@ -181,6 +181,9 @@ export function FrontendToolbar({
         >
           {isRefreshingBudget ? 'Refreshing...' : 'Refresh Budget State'}
         </button>
+        <Link className={styles.buttonGhost} href="/import">
+          Import Bills
+        </Link>
         <Link className={styles.buttonGhost} href="/admin">
           Open Admin
         </Link>

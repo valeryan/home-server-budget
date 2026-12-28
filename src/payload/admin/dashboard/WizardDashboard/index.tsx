@@ -410,7 +410,8 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
         <div className={styles.stepPanel}>
           <h2 className={styles.sectionTitle}>Step 4: Recurring Items</h2>
           <p className={styles.sectionDesc}>
-            Add your recurring income, expenses, and transfers.
+            Add your recurring income, expenses, and transfers. Or{' '}
+            <a href="/import">import them from a spreadsheet</a>.
           </p>
           <div className={styles.card}>
             <div className={styles.cardHeaderRow}>
