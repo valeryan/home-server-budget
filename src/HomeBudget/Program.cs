@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Threading.RateLimiting;
 using HomeBudget.Backups;
 using HomeBudget.Budgeting;
 using HomeBudget.Cli;
@@ -57,6 +58,22 @@ builder.Services.ConfigureApplicationCookie(options =>
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
+// Lockout stops guessing at one name. This stops one address from trying many names.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (rejected, stop) =>
+        await rejected.HttpContext.Response.WriteAsync("Too many tries. Wait 15 minutes, then go back and log in.", stop);
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        HttpMethods.IsPost(context.Request.Method) && context.Request.Path.StartsWithSegments("/login")
+            ? RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new()
+            {
+                PermitLimit = config.GetValue("Login:TriesPerAddress", 20),
+                Window = config.GetValue("Login:TriesWindow", TimeSpan.FromMinutes(15)),
+            })
+            : RateLimitPartition.GetNoLimiter("not a login"));
+});
+
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -83,6 +100,7 @@ if (args is [CreateUserCommand.Name, .. var rest])
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment()) app.UseExceptionHandler("/error", createScopeForErrors: true);
 
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
