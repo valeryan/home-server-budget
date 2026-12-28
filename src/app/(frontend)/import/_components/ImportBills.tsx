@@ -20,7 +20,7 @@ interface ImportBillsProps {
 const FREQUENCIES: [ImportFrequency, string][] = [
   ['biweekly', 'Every 2 weeks'],
   ['monthly', 'Monthly'],
-  ['quarterly', 'Every 3 months'],
+  ['quarterly', 'Quarterly'],
   ['annually', 'Yearly'],
 ]
 

@@ -55,8 +55,9 @@
     font: inherit;
   }
 
-  select {
-    min-width: 9.5rem;
+  select,
+  input[list] {
+    min-width: 8rem;
   }
 
   input[type='checkbox'] {
