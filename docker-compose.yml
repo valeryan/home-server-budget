@@ -15,7 +15,7 @@ services:
       - .env
     environment:
       # --- Reverse-proxy wiring from the separate valeryan/home-server stack ---
-      - VIRTUAL_HOST=${HOST} # e.g. budget.samuelhilson.com
+      - VIRTUAL_HOST=${HOST} # e.g. budget.example.com
       - VIRTUAL_PATH=/ # serve Payload at root
       - VIRTUAL_NETWORK=${PROXY_HOST} # network exposed by the home-server proxy stack
       - VIRTUAL_PORT=3000

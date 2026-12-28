@@ -2,7 +2,7 @@
 
 A household budgeting app built with Payload CMS, Next.js, and MongoDB.
 
-This project is intended to run on a home server behind an existing reverse proxy. In your setup, the app is exposed at `https://${HOST}` from `.env`, for example `https://budget.samuelhilson.com`.
+This project is intended to run on a home server behind an existing reverse proxy. In your setup, the app is exposed at `https://${HOST}` from `.env`, for example `https://budget.example.com`.
 
 It depends on the separate home-server proxy stack here:
 
