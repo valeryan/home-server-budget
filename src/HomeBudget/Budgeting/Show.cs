@@ -14,12 +14,39 @@ public static class Show
 
     public static string Period(BudgetPeriod period) => $"{Day(period.Start)} to {Day(period.End)}";
 
+    public static string Due(DateOnly due, DateOnly today) =>
+        due == today ? "Due today" : due == today.AddDays(1) ? "Due tomorrow" : due < today ? $"Was due {Day(due)}" : $"Due {Day(due)}";
+
+    /// <summary>How long a budget is, inside a sentence.</summary>
+    public static string AtATime(BudgetLength length) => length switch
+    {
+        BudgetLength.OneWeek => "one week at a time",
+        BudgetLength.TwoWeeks => "two weeks at a time",
+        BudgetLength.FourWeeks => "four weeks at a time",
+        BudgetLength.TwiceAMonth => "half a month at a time",
+        BudgetLength.OneMonth => "a month at a time",
+        _ => length.ToString(),
+    };
+
+    public static string Icon(AccountType type) => type switch
+    {
+        AccountType.Savings => "piggy-bank",
+        AccountType.CreditCard => "credit-card",
+        AccountType.LineOfCredit => "landmark",
+        AccountType.Loan => "car",
+        _ => "wallet",
+    };
+
     /// <summary>Reads an amount as someone would type it, such as "$1,250.5". Null if it isn't one, or has part of a cent.</summary>
     public static decimal? ReadMoney(string? text) =>
         decimal.TryParse(text, NumberStyles.Currency & ~NumberStyles.AllowParentheses, CultureInfo.GetCultureInfo("en-US"), out var amount)
         && Math.Abs(amount) < 1_000_000_000m && decimal.Round(amount, 2) == amount
             ? amount
             : null;
+
+    /// <summary>Reads a day from an address, such as 2027-01-14. Null if it isn't one, or is too far away to have a budget.</summary>
+    public static DateOnly? ReadDay(string? text) =>
+        DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day.Year is > 1990 and < 2100 ? day : null;
 
     public static string Label(Repeats repeats) => repeats switch
     {

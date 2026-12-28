@@ -52,6 +52,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         account.Use = form.Use;
         // The bank keeps a connected account's balance.
         if (!account.IsConnected) (account.Balance, account.BalanceDate) = (balance, form.BalanceDate);
+        await KnownBalance.KeepAsync(db, account);
         account.InterestRate = form.InterestRate;
 
         if (form.Use == AccountUse.Budgeted)

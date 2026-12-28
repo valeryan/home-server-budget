@@ -12,7 +12,7 @@
     @if (Budgeted.Count > 0)
     {
         <p>@Count(Data.Rules.Count(rule => !rule.IsOff), "rule sorts", "rules sort") what the bank sends. Anything they don't cover waits on the Spending page, with a suggestion.</p>
-        <div class="act"><a class="pri" href="spending">Go to Spending</a></div>
+        <div class="act"><a class="pri" href="">Go to your overview</a></div>
     }
 </section>
 @if (Budgeted.Count > 0 && ToBudget.Count > 0)

@@ -4,7 +4,7 @@ A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for br
 Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
 It replaces the older Next.js app, which is still on `main`. So far it has logins, the setup pages,
-the Spending page, bank sync, rules, AI suggestions, a setup guide, the budget calculations and nightly backups.
+the Overview, Spending and Accounts pages, bank sync, rules, AI suggestions, a setup guide, the budget calculations and nightly backups.
 
 ## Run it on the server
 
@@ -82,6 +82,8 @@ The compose file gives it `/dev/dri`, the built-in graphics chip. On a server wi
 - **Changes apply from a date forward.** Amounts, schedules and budget dates each keep their history.
 - **`BudgetBook` adds it all up.** A budget starts with the known balance, or with what the one before it
   should leave. What was paid replaces what was planned, and overspending a limit counts in full.
+- **Balances are kept each time they're updated.** The bank doesn't send old ones, and interest on a loan doesn't
+  always show up as a transaction, so the payoff chart on Accounts needs them.
 - **Debts are negative** in the database and shown as the amount owed.
 
 ## Develop

@@ -1,0 +1,134 @@
+@page "/"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject HomeClock Clock
+@inject NavigationManager Navigation
+
+<PageTitle>Overview</PageTitle>
+
+@if (data is not null && view is null)
+{
+    <div class="head"><h1>Overview</h1></div>
+    <section class="card">
+        @if (data.Budgeted is [var debt, ..])
+        {
+            <p>The overview follows a checking or savings account, and none has a budget yet. <a href="accounts">Budget one under Accounts</a>, or <a href="spending/@debt.Id">open the budget for @debt.Name</a>.</p>
+        }
+        else
+        {
+            <p>There's no budget yet. The <a href="setup/guide">setup guide</a> builds one from the bank's history, or you can <a href="setup/accounts/new">add an account</a> yourself and choose to budget it.</p>
+        }
+    </section>
+}
+else if (data is not null && view is not null)
+{
+    <PeriodHead View="view" OnGo="day => Go(day, view.Account.Id)" OnAdd="() => panel!.Add()">
+        @if (cash.Count == 1) { <span class="mut sm">@view.Account.Name</span> }
+    </PeriodHead>
+    @if (cash.Count > 1)
+    {
+        <Choice Label="Account" T="int" Value="view.Account.Id" ValueChanged="id => Go(on, id)" Options="@([.. cash.Select(account => (account.Id, account.Name))])" />
+    }
+
+    <div class="g21">
+        <BalanceCard View="view" HasNews="view.Lines.Any(line => line.State == LineState.NeedsReview)" />
+        <SpentCard View="view" />
+    </div>
+
+    <div class="g21">
+        <section class="card" aria-labelledby="against">
+            <div class="ch row"><h2 id="against" class="grow">Budget against actual</h2><a class="lnk" href="@Spending">Open spending</a></div>
+            @if (view.Categories is { Count: > 0 } totals) { <div class="cc2"><CategoryTotals Totals="totals" /></div> }
+            else { <p class="mut">Nothing is planned or spent in this budget. <a href="setup/recurring/new">Add a bill or spending limit</a></p> }
+        </section>
+        <section class="card up" aria-labelledby="next">
+            <div class="ch"><h2 id="next">@(view.IsPast ? "Still open" : "Coming up")</h2></div>
+            @foreach (var account in data.Budgeted)
+            {
+                var count = data.ToReview(account);
+                if (count == 0) continue;
+                <a class="lr tell" href="spending/@account.Id?review=true&on=@(data.FirstToReview(account)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))">
+                    <span class="grow"><b>@(count == 1 ? "1 transaction needs review" : $"{count} transactions need review")</b><span class="sm">@(data.Budgeted.Count > 1 ? $"In {account.Name}" : "Check what the bank sent")</span></span><Icon Name="chevron-right" />
+                </a>
+            }
+            @foreach (var line in due.Take(6))
+            {
+                <div class="lr">
+                    <span class="ico"><Icon Name="@(line.Line!.Item.Kind switch { ItemKind.Income => "banknote", ItemKind.Transfer => "arrow-left-right", _ => "receipt" })" /></span>
+                    <span class="grow"><b>@line.Name</b><span class="sm @(line.Due!.Date <= view.Today ? "amb" : "mut")">@Show.Due(line.Due.Date, view.Today)</span></span>
+                    <span class="am">@(line.Line.Item.ToAccountId == view.Account.Id ? "+" : "")@Show.Money(line.Due.Amount)</span>
+                    <button type="button" class="sec" aria-label="Record @line.Name" @onclick="() => panel!.Open(line)">Record</button>
+                </div>
+            }
+            @if (due.Count > 6) { <a class="lnk" href="@Spending">See @(due.Count - 6) more</a> }
+            @if (due.Count == 0) { <p class="mut">Everything in this budget is recorded.</p> }
+        </section>
+    </div>
+
+    <div class="g21">
+        <LastBudgets Data="data" View="view" />
+        <section class="card" aria-labelledby="latest">
+            <div class="ch row"><h2 id="latest" class="grow">Latest transactions</h2><a class="lnk" href="@Spending">See all</a></div>
+            @foreach (var line in latest)
+            {
+                <button type="button" class="lr" @onclick="() => panel!.Open(line)">
+                    <span class="grow"><b>@line.Name</b><span class="sm mut">@Show.Day(line.Date)@(line.State == LineState.NeedsReview ? ", needs review" : line.State == LineState.Pending ? ", pending" : line.Category is { } category ? $", {category}" : "")</span></span>
+                    <span class="am @(line.Effect > 0 ? "pos" : "")">@(line.Effect > 0 ? "+" : "")@Show.Money(Math.Abs(line.Effect ?? 0))</span>
+                </button>
+            }
+            @if (latest.Count == 0) { <p class="mut">No transactions yet.</p> }
+        </section>
+    </div>
+
+    <EntryPanel @ref="panel" Data="data" View="view" />
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "on")] private string? OnDay { get; set; }
+    [SupplyParameterFromQuery(Name = "account")] private string? AccountId { get; set; }
+
+    private SpendingData? data;
+    private AccountView? view;
+    private EntryPanel? panel;
+    private List<Account> cash = [];
+    private List<LedgerLine> due = [], latest = [];
+    private DateOnly? on;
+
+    private string Spending => $"spending/{view!.Account.Id}{(on is { } day ? $"?on={day:yyyy-MM-dd}" : "")}";
+
+    protected override void OnInitialized() => Changes.Changed += Refresh;
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    protected override Task OnParametersSetAsync()
+    {
+        on = Show.ReadDay(OnDay);
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var read = await Store.LoadAsync();
+        cash = [.. read.Budgeted.Where(account => !account.IsDebt)];
+        var account = cash.Find(a => a.Id.ToString(CultureInfo.InvariantCulture) == AccountId) ?? cash.FirstOrDefault();
+        view = account is null ? null : AccountView.On(read, account, on ?? Clock.Today, Clock.Today);
+        due = [.. view?.Lines.Where(line => line.State == LineState.ToRecord) ?? []];
+        latest = [.. view?.Lines.Where(line => line.State != LineState.ToRecord).Reverse().Take(6) ?? []];
+        data = read;
+    }
+
+    private void Go(DateOnly? day, int account)
+    {
+        var parts = new List<string>();
+        if (day is { } start) parts.Add($"on={start:yyyy-MM-dd}");
+        if (cash.Count > 1) parts.Add($"account={account}");
+        Navigation.NavigateTo(parts.Count == 0 ? "" : "?" + string.Join("&", parts));
+    }
+}

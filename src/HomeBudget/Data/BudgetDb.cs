@@ -7,6 +7,7 @@ namespace HomeBudget.Data;
 public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<IdentityUser>(options)
 {
     public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<KnownBalance> Balances => Set<KnownBalance>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Payee> Payees => Set<Payee>();
     public DbSet<RecurringItem> RecurringItems => Set<RecurringItem>();
@@ -43,6 +44,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             account.Property(a => a.InterestRate).HasConversion(
                 percent => (long?)decimal.Round(percent!.Value * 1000m), stored => stored / 1000m);
         });
+        builder.Entity<KnownBalance>().HasKey(known => new { known.AccountId, known.Date });
         builder.Entity<BudgetDates>().HasIndex(dates => new { dates.AccountId, dates.Start }).IsUnique();
 
         builder.Entity<Category>(category =>
@@ -83,6 +85,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         foreach (var key in builder.Model.GetEntityTypes().SelectMany(type => type.GetForeignKeys()))
         {
             var isPart = key.DeclaringEntityType.ClrType == typeof(BudgetDates)
+                || key.DeclaringEntityType.ClrType == typeof(KnownBalance)
                 || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
                 || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));

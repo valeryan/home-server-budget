@@ -1,4 +1,3 @@
-@page "/"
 @page "/spending"
 @page "/spending/{AccountId:int}"
 @implements IDisposable
@@ -22,31 +21,15 @@ else if (view is not null)
 {
     var budget = view.Budget;
     var isDebt = view.Account.IsDebt;
-    <div class="head">
-        <h1>@Show.Period(view.Period)</h1>
-        <button type="button" class="ib" aria-label="The budget before" disabled="@(view.Before is null)" @onclick="() => Go(view.Before!.Value.Start)"><Icon Name="chevron-left" /></button>
-        <button type="button" class="ib" aria-label="The next budget" @onclick="() => Go(view.After.Start)"><Icon Name="chevron-right" /></button>
-        @if (view.IsNow)
-        {
-            var left = view.Period.End.DayNumber - view.Today.DayNumber;
-            <span class="pill now">@(left == 0 ? "Last day" : left == 1 ? "1 day left" : $"{left} days left")</span>
-        }
-        else
-        {
-            <span class="pill">@(view.IsPast ? "Finished" : $"Starts {Show.Day(view.Period.Start)}")</span>
-            <button type="button" class="lnk" @onclick="() => Go(null)">Go to today</button>
-        }
-        <span class="grow"></span>
-        <button type="button" class="pri" @onclick="() => Open(new Entry())"><Icon Name="plus" />Add transaction</button>
-    </div>
+    <PeriodHead View="view" OnGo="day => Go(day)" OnAdd="() => panel!.Add()" />
 
     <div class="row between">
         <div class="seg" role="group" aria-label="Account">
-            @foreach (var account in budgeted)
+            @foreach (var account in data!.Budgeted)
             {
                 var count = data!.ToReview(account);
                 <button type="button" class="@(account.Id == view.Account.Id ? "on" : "")" aria-pressed="@(account.Id == view.Account.Id ? "true" : "false")" @onclick="() => Go(on, account.Id)">
-                    <Icon Name="@(account.IsDebt ? "landmark" : "wallet")" />@account.Name
+                    <Icon Name="@Show.Icon(account.Type)" />@account.Name
                     @if (count > 0) { <span class="badge">@count<span class="vh"> to review</span></span> }
                 </button>
             }
@@ -91,13 +74,13 @@ else if (view is not null)
                 <section class="card">
                     <h2>Owed after each budget</h2>
                     <p class="@(change > 0 ? "amb" : "pos")">@words</p>
-                    <LineChart Label="@($"Owed after each budget. {words}")" Height="190" Main="@([.. owed.SkipLast(1).Select(point => point.Owed)])" Next="owed[^1].Owed" Steps="owed.Count - 1"
+                    <LineChart Label="@($"Owed after each budget. {words}")" Height="190" Main="@([.. owed.SkipLast(1).Select(point => point.Owed)])" Ahead="[owed[^1].Owed]" Steps="owed.Count - 1"
                                Ticks="@([(0, Show.Day(owed[0].Day)), (owed.Count - 1, Show.Day(owed[^1].Day))])" />
                 </section>
             }
             @if (view.Lines.Any(line => line.State == LineState.NeedsReview))
             {
-                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="isBusy" OnOpen="OpenLine" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
+                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="@(panel?.IsBusy == true)" OnOpen="line => panel!.Open(line)" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
             }
 
             <div class="row between">
@@ -114,67 +97,41 @@ else if (view is not null)
             @switch (look)
             {
                 case "item":
-                    <ItemList View="view" ByName="byName" OnOpen="OpenBudgetLine" />
+                    <ItemList View="view" ByName="byName" OnOpen="line => panel!.Open(line)" />
                     break;
                 case "calendar":
-                    <BudgetCalendarView View="view" OnOpen="OpenBudgetLine" OnReview="() => { showReview = true; }" />
+                    <BudgetCalendarView View="view" OnOpen="line => panel!.Open(line)" OnReview="() => { showReview = true; }" />
                     break;
                 default:
-                    <Ledger View="view" Search="@search" @bind-State="state" OnOpen="OpenLine" />
+                    <Ledger View="view" Search="@search" @bind-State="state" OnOpen="line => panel!.Open(line)" />
                     break;
             }
         </div>
-        <SideColumn Data="data" View="view" OnOpen="OpenBudgetLine" OnPlan="PlanPaymentAsync" IsBusy="isBusy" />
+        <SideColumn Data="data" View="view" OnOpen="line => panel!.Open(line)" OnPlan="PlanPaymentAsync" IsBusy="@(panel?.IsBusy == true)" />
     </div>
 
-    @if (entry is { Plan: { } plan })
-    {
-        <PlanDrawer @key="entry" View="view" Line="plan" OnClose="Close" OnDone="Done" OnOpen="t => Open(new Entry(Transaction: t))" />
-    }
-    else if (entry is not null)
-    {
-        <EntryDrawer @key="entry" Data="data" View="view" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due"
-                     OnClose="Close" OnDone="Done" OnPlan="() => Open(new Entry(Plan: view.LineFor(entry!.Due!.Item.Id, entry.Due.Scheduled)))" />
-    }
-}
-
-@if (toast is not null)
-{
-    <div class="toast" role="status">
-        <span>@toast</span>
-        @if (undo is not null) { <button type="button" disabled="@isBusy" @onclick="UndoAsync">Undo</button> }
-        <button type="button" class="tx" aria-label="Dismiss" @onclick="() => { toast = null; }"><Icon Name="x" /></button>
-    </div>
+    <EntryPanel @ref="panel" Data="data!" View="view" />
 }
 
 @code {
-    /// <summary>What the side panel is showing. With nothing set, it adds something new.</summary>
-    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null)
-    {
-        public Transaction? Transaction { get; } = Transaction;
-        public BankTransaction? Bank { get; } = Bank;
-        public Occurrence? Due { get; } = Due;
-        public BudgetLine? Plan { get; } = Plan;
-        public Suggestion? Suggestion { get; } = Suggestion;
-    }
-
     [Parameter] public int? AccountId { get; set; }
 
     [SupplyParameterFromQuery(Name = "on")] private string? OnDay { get; set; }
 
+    /// <summary>Opens what needs review, for links that promise it.</summary>
+    [SupplyParameterFromQuery(Name = "review")] private bool Review { get; set; }
+
     private static readonly (string, string)[] Looks = [("date", "By date"), ("item", "By item"), ("calendar", "Calendar")];
     private static readonly (bool, string)[] Orders = [(false, "By due date"), (true, "A to Z")];
 
-    private bool loaded, isChecking, isBusy, showReview, byName;
+    private bool loaded, isChecking, showReview, byName;
+    private EntryPanel? panel;
     private SpendingData? data;
     private AccountView? view;
-    private List<Account> budgeted = [];
     private DateOnly? on;
     private string look = "date", search = "";
     private LineState? state;
-    private Entry? entry;
-    private string? toast, bankProblem;
-    private Undo? undo;
+    private string? bankProblem;
 
     protected override void OnInitialized() => Changes.Changed += Refresh;
 
@@ -188,15 +145,15 @@ else if (view is not null)
 
     protected override Task OnParametersSetAsync()
     {
-        on = DateOnly.TryParseExact(OnDay, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day.Year is > 1990 and < 2100 ? day : null;
+        on = Show.ReadDay(OnDay);
+        showReview |= Review;
         return LoadAsync();
     }
 
     private async Task LoadAsync()
     {
         data = await Store.LoadAsync();
-        budgeted = [.. data.Accounts.Where(a => a is { IsRetired: false, FirstBudgetStart: not null }).OrderBy(a => a.IsDebt)];
-        var account = budgeted.Find(a => a.Id == AccountId) ?? budgeted.FirstOrDefault();
+        var account = data.Budgeted.Find(a => a.Id == AccountId) ?? data.Budgeted.FirstOrDefault();
         view = account is null ? null : AccountView.On(data, account, on ?? Clock.Today, Clock.Today);
         loaded = true;
     }
@@ -210,64 +167,16 @@ else if (view is not null)
         return DateOnly.FromDateTime(at.DateTime) == Clock.Today ? $"at {at:h:mm tt}" : $"{at:MMM d} at {at:h:mm tt}";
     }
 
-    // The side panel
+    private Task SameAsync((BankTransaction Bank, Transaction Transaction) pair) => panel!.RunAsync(async () => await Store.LinkAsync(pair.Bank.Id, pair.Transaction.Id), "Matched.");
 
-    private void Open(Entry next) => (entry, toast) = (next, null);
-
-    private void Close() => entry = null;
-
-    private void OpenLine(LedgerLine line)
-    {
-        if (line.Transaction is { } transaction) Open(new(Transaction: transaction));
-        else if (line.Bank is null) Open(new(Due: line.Due));
-        else if (!line.Bank.IsPending) Open(new(Bank: line.Bank, Suggestion: new Suggester(data!).For(line.Bank)));
-        else (toast, undo) = ("The bank hasn't finished this one, so it can still change. You can sort it once it has.", null);
-    }
-
-    private void OpenBudgetLine(BudgetLine line)
-    {
-        if (line.Item.Kind == ItemKind.SpendingLimit || line.Planned == 0 && line.Actual is null) Open(new(Plan: line));
-        else if (data!.Transactions.Find(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled) is { } paid) Open(new(Transaction: paid));
-        else Open(new(Due: new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, line.Note)));
-    }
-
-    private void Done((string Message, Undo Undo) done) => (entry, toast, undo) = (null, done.Message, done.Undo);
-
-    private Task SameAsync((BankTransaction Bank, Transaction Transaction) pair) => RunAsync(async () => await Store.LinkAsync(pair.Bank.Id, pair.Transaction.Id), "Matched.");
-
-    private Task SaveSuggestionAsync((BankTransaction Bank, Suggestion Suggestion, bool AsRule) agreed) => RunAsync(async () =>
+    private Task SaveSuggestionAsync((BankTransaction Bank, Suggestion Suggestion, bool AsRule) agreed) => panel!.RunAsync(async () =>
     {
         var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
         return await Store.SaveAsync(agreed.Suggestion.For(agreed.Bank, agreed.AsRule), user);
     }, agreed.AsRule ? "Saved, with a rule for next time." : $"{agreed.Suggestion.Due?.Item.Name ?? agreed.Suggestion.Payee ?? "It"} is recorded.");
 
-    private Task PlanPaymentAsync((BudgetLine Line, decimal Amount) plan) => RunAsync(
+    private Task PlanPaymentAsync((BudgetLine Line, decimal Amount) plan) => panel!.RunAsync(
         async () => await Store.PlanAsync(plan.Line.Item.Id, plan.Line.Scheduled, plan.Amount, plan.Line.Date, plan.Line.Note), $"{plan.Line.Item.Name} is set to {Show.Money(plan.Amount)}.");
-
-    private Task UndoAsync() => RunAsync(async () =>
-    {
-        await Store.UndoAsync(undo!);
-        return null;
-    }, "Undone.");
-
-    private async Task RunAsync(Func<Task<Undo?>> change, string message)
-    {
-        if (isBusy) return;
-        isBusy = true;
-        try
-        {
-            undo = await change();
-            toast = message;
-        }
-        catch (SetupProblem problem)
-        {
-            (toast, undo) = (problem.Message, null);
-        }
-        finally
-        {
-            isBusy = false;
-        }
-    }
 
     private async Task CheckAsync()
     {

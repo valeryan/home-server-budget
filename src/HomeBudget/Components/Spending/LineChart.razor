@@ -1,5 +1,5 @@
 @* Up to three lines on one scale. The numbers it draws are always also given in words next to it. *@
-<div class="chart" style="height:@(Height)px" role="img" aria-label="@Label">
+<div class="chart @Class" style="height:@(Height)px" role="img" aria-label="@Label">
     @foreach (var mark in marks)
     {
         <div class="gl @(mark == 0 ? "z" : "")" style="top:@Y(mark)%"><span>@mark.ToString("C0")</span></div>
@@ -17,18 +17,35 @@
         {
             <path d="@Path(Main, 0)" class="main"></path>
         }
-        @if (Next is { } next && Main.Count > 0)
+        @if (Ahead.Count > 0 && Main.Count > 0)
         {
-            <path d="@Path([Main[^1], next], Main.Count - 1)" class="main next"></path>
+            <path d="@Path([Main[^1], .. Ahead], Main.Count - 1)" class="main next"></path>
         }
     </svg>
     @if (Main.Count > 0)
     {
-        <i class="dot" style="left:@X(Next is null ? Main.Count - 1 : Main.Count)%;top:@Y(Next ?? Main[^1])%"></i>
+        @if (HasNow && Ahead.Count > 0)
+        {
+            <div class="vl" style="left:@X(Main.Count - 1)%"></div>
+            <i class="dot" style="left:@X(Main.Count - 1)%;top:@Y(Main[^1])%"></i>
+        }
+        <i class="dot" style="left:@X(Main.Count - 1 + Ahead.Count)%;top:@Y(Ahead.Count > 0 ? Ahead[^1] : Main[^1])%"></i>
     }
     @foreach (var (at, text) in Ticks)
     {
-        <span class="xl @(at == 0 ? "st" : at == Steps ? "en" : "")" style="left:@X(at)%">@text</span>
+        <span class="xl @(at == 0 ? "st" : at == Steps ? "en" : "") @(text == "Today" ? "now" : "")" style="left:@X(at)%">@text</span>
+    }
+    @if (Tip is not null)
+    {
+        @* A strip for each step, so pointing at or tapping one shows it without asking the server. *@
+        @for (var i = 1; i <= Steps; i++)
+        {
+            var at = i;
+            <div class="hit" style="left:@Number(100m * (at - 0.5m) / Steps)%;width:@Number(100m / Steps)%">
+                <div class="vl"></div>
+                <div class="tip @(at * 2 > Steps ? "l" : "")">@Tip(at)</div>
+            </div>
+        }
     }
 </div>
 
@@ -38,8 +55,16 @@
     [Parameter] public IReadOnlyList<decimal> Main { get; set; } = [];
     [Parameter] public IReadOnlyList<decimal> Plan { get; set; } = [];
 
-    /// <summary>Where the main line is headed, one step on.</summary>
-    [Parameter] public decimal? Next { get; set; }
+    /// <summary>Where the main line is headed from its last step.</summary>
+    [Parameter] public IReadOnlyList<decimal> Ahead { get; set; } = [];
+
+    /// <summary>Marks where the main line stops and what's ahead begins.</summary>
+    [Parameter] public bool HasNow { get; set; }
+
+    /// <summary>What to show when someone points at a step.</summary>
+    [Parameter] public RenderFragment<int>? Tip { get; set; }
+
+    [Parameter] public string Class { get; set; } = "";
 
     /// <summary>How many steps wide the chart is.</summary>
     [Parameter] public int Steps { get; set; }
@@ -52,7 +77,7 @@
 
     protected override void OnParametersSet()
     {
-        var all = Main.Concat(Plan).Concat(Next is { } next ? [next] : []).DefaultIfEmpty(0).ToList();
+        var all = Main.Concat(Plan).Concat(Ahead).DefaultIfEmpty(0).ToList();
         if (FromZero) all.Add(0);
         var (min, max) = (all.Min(), all.Max());
         var step = new decimal[] { 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000 }.First(size => (max - min) / size <= 3 || size == 100000);

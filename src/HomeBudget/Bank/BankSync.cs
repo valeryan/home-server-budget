@@ -181,6 +181,7 @@ public class BankSync(
             if (account.Account is null) continue;
             account.Account.Balance = from.Balance;
             account.Account.BalanceDate = from.BalanceDate;
+            await KnownBalance.KeepAsync(db, account.Account);
             account.LoadedThrough = clock.Today;
         }
 

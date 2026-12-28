@@ -1,0 +1,173 @@
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using HomeBudget.Spending;
+using static HomeBudget.Tests.Make;
+
+namespace HomeBudget.Tests;
+
+/// <summary>The numbers on Overview and on the payoff page. Two-week budgets from January 1, 2027.</summary>
+public class OverviewTests
+{
+    private static readonly Category Food = new() { Id = 1, Name = "Groceries" }, Power = new() { Id = 2, Name = "Utilities" };
+
+    private static SpendingData Data(Account[] accounts, RecurringItem[] items, params Transaction[] transactions) =>
+        new() { Accounts = [.. accounts], Items = [.. items], Transactions = [.. transactions] };
+
+    private static AccountView View(SpendingData data, string today, string? on = null) => AccountView.On(data, data.Accounts[0], D(on ?? today), D(today))!;
+
+    private static Transaction For(Transaction transaction, Category category, RecurringItem? limit = null)
+    {
+        transaction.Lines = [new SplitLine { Amount = transaction.Amount, Category = category, CategoryId = category.Id, SpendingLimitId = limit?.Id, SpendingLimit = limit }];
+        return transaction;
+    }
+
+    /// <summary>1,000 to begin with, 2,000 in on the 1st, a 300 bill on the 10th and 280 for food.</summary>
+    private static (SpendingData Data, RecurringItem Bill, RecurringItem Limit) Budget()
+    {
+        var pay = Item(ItemKind.Income, 2000, On(Repeats.EveryTwoWeeks, "2027-01-01"), to: Checking);
+        var bill = Item(ItemKind.Bill, 300, On(Repeats.Monthly, "2027-01-10"), from: Checking);
+        var limit = Item(ItemKind.SpendingLimit, 280, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
+        (bill.Category, limit.Category) = (Power, Food);
+        var data = Data([Account(Checking, 1000, "2026-12-31", "2027-01-01")], [pay, bill, limit],
+            Move("2027-01-01", 2000, to: Checking).Settling(pay, "2027-01-01"), For(Move("2027-01-04", 140, Checking), Food, limit));
+        return (data, bill, limit);
+    }
+
+    [Fact]
+    public void The_chart_follows_what_happened_then_what_should_and_ends_where_the_budget_does()
+    {
+        var view = View(Budget().Data, "2027-01-07");
+        var (was, ahead, planned) = view.Balances;
+
+        Assert.Equal([1000, 3000, 3000, 3000, 2860, 2860, 2860, 2860], was);
+        // The 140 left for food goes evenly over the seven days left, and the bill on its day.
+        Assert.Equal([2840, 2820, 2500, 2480, 2460, 2440, 2420], ahead);
+        Assert.Equal(view.Budget.ExpectedLeft, ahead[^1]);
+        Assert.Equal((1000m, 2980m, 2420m), (planned[0], planned[1], planned[^1]));
+        Assert.Equal(view.PlannedLeft, planned[^1]);
+        Assert.Equal(2860, view.BalanceNow);
+    }
+
+    [Fact]
+    public void A_budget_still_to_come_is_all_ahead_and_a_finished_one_is_all_behind()
+    {
+        var data = Budget().Data;
+        var next = View(data, "2027-01-07", "2027-01-15").Balances;
+        Assert.Equal((1, 14), (next.Was.Count, next.Ahead.Count));
+
+        var over = View(data, "2027-01-20", "2027-01-07");
+        Assert.Equal((15, 0), (over.Balances.Was.Count, over.Balances.Ahead.Count));
+        Assert.Equal(over.Budget.ExpectedLeft, over.Balances.Was[^1]);
+    }
+
+    [Fact]
+    public void The_last_day_still_shows_what_should_happen_on_it()
+    {
+        var (was, ahead, _) = View(Budget().Data, "2027-01-14").Balances;
+        Assert.Equal((14, 1), (was.Count, ahead.Count));
+    }
+
+    [Fact]
+    public void What_is_left_to_pay_and_to_spend_are_counted_apart()
+    {
+        var view = View(Budget().Data, "2027-01-07");
+        Assert.Equal((300m, 140m), (view.StillToPay, view.LeftToSpend));
+        Assert.Equal((140m, 580m), (view.Spent, view.PlannedSpending));
+    }
+
+    [Fact]
+    public void Where_it_went_adds_up_to_what_was_spent()
+    {
+        var data = Budget().Data;
+        var bank = new BankAccount { Id = 1, ExternalId = "a", Name = "a", AccountId = Checking, Account = data.Accounts[0] };
+        data.Transactions.AddRange([
+            For(Move("2027-01-05", 90, Checking), Power),
+            // A refund comes off its category, and moving money isn't spending.
+            For(Move("2027-01-06", 15, to: Checking), Food),
+            Move("2027-01-06", 500, Checking, Savings),
+        ]);
+        data.Bank.Add(new BankTransaction { Id = 1, BankAccount = bank, BankAccountId = 1, ExternalId = "t", Description = "?", Date = D("2027-01-06"), Amount = -20 });
+
+        var view = View(data, "2027-01-07");
+        Assert.Equal([("Groceries", 125), ("Utilities", 90), (null, 20)], view.WhereItWent);
+        Assert.Equal(view.Spent, view.WhereItWent.Sum(part => part.Amount));
+    }
+
+    [Fact]
+    public void The_last_budgets_stop_at_the_first_one()
+    {
+        var data = Budget().Data;
+        Assert.Equal([D("2027-01-01"), D("2027-01-15"), D("2027-01-29")],
+            AccountView.Last(6, data, data.Accounts[0], D("2027-02-01")).Select(view => view.Period.Start));
+        Assert.Equal(2, AccountView.Last(2, data, data.Accounts[0], D("2027-02-01")).Count);
+        Assert.Empty(AccountView.Last(6, data, data.Accounts[0], D("2026-12-20")));
+    }
+
+    // Payoff
+
+    private static Account Loan(decimal owed, decimal? rate, string asOf = "2027-01-01")
+    {
+        var loan = Account(Heloc, -owed, asOf);
+        (loan.Type, loan.Use, loan.InterestRate) = (AccountType.Loan, AccountUse.Payoff, rate);
+        return loan;
+    }
+
+    [Fact]
+    public void A_debt_is_paid_off_on_the_day_of_the_payment_that_finishes_it()
+    {
+        var payment = Item(ItemKind.Transfer, 100, On(Repeats.Monthly, "2027-01-20"), Checking, Heloc);
+        var loan = Loan(1000, null);
+        var payoff = Payoff.Of(Data([loan], [payment]), loan, D("2027-01-01"));
+
+        Assert.Equal((1000m, D("2027-01-20"), D("2027-10-20")), (payoff.Owed, payoff.Next!.Date, payoff.PaidOff));
+        Assert.Null(payoff.MonthlyInterest);
+        Assert.Equal(D("2027-05-20"), Payoff.Of(Data([loan], [payment]), loan, D("2027-01-01"), 100).PaidOff);
+    }
+
+    [Fact]
+    public void Interest_makes_a_payoff_take_longer_or_never_end()
+    {
+        var payment = Item(ItemKind.Transfer, 100, On(Repeats.Monthly, "2027-01-20"), Checking, Heloc);
+        var loan = Loan(1000, 12);
+        var payoff = Payoff.Of(Data([loan], [payment]), loan, D("2027-01-01"));
+        // By hand: n = -ln(1 - 1000 * 0.01 / 100) / ln(1.01) = 10.6 payments.
+        Assert.Equal((10m, D("2027-11-20")), (payoff.MonthlyInterest, payoff.PaidOff));
+
+        var big = Loan(10000, 12);
+        Assert.Null(Payoff.Of(Data([big], [payment]), big, D("2027-01-01")).PaidOff);
+    }
+
+    [Fact]
+    public void A_payment_already_made_does_not_count_again()
+    {
+        var payment = Item(ItemKind.Transfer, 100, On(Repeats.Monthly, "2027-01-20"), Checking, Heloc);
+        var loan = Loan(100, null, "2027-01-15");
+        var early = Move("2027-01-10", 100, Checking, Heloc).Settling(payment, "2027-01-20");
+        Assert.Equal(D("2027-02-20"), Payoff.Of(Data([loan], [payment], early), loan, D("2027-01-15")).Next!.Date);
+    }
+
+    [Fact]
+    public void Without_a_payment_there_is_no_date()
+    {
+        var loan = Loan(1000, 5);
+        var payoff = Payoff.Of(Data([loan], []), loan, D("2027-01-01"));
+        Assert.True(payoff is { Next: null, PaidOff: null });
+    }
+
+    [Fact]
+    public void History_uses_the_balances_that_were_kept_where_transactions_do_not_explain_them()
+    {
+        var loan = Loan(900, 5, "2027-03-01");
+        // Paid 100 in February, but 20 of interest never showed up as a transaction.
+        loan.Balances = [new() { Date = D("2027-01-20"), Balance = -980 }, new() { Date = D("2027-03-01"), Balance = -900 }];
+        var data = Data([loan], [], Move("2027-01-10", 50, Checking, Heloc), Move("2027-02-10", 100, Checking, Heloc));
+
+        var history = Payoff.History(data, loan, D("2027-03-01"));
+        Assert.Equal((D("2027-01-10"), 980m), history[0]);
+        Assert.Equal((D("2027-03-01"), 900m), history[^1]);
+        Assert.Equal(980, -data.Book.BalanceWas(loan, D("2027-02-09")));
+        Assert.Equal(880, -data.Book.BalanceWas(loan, D("2027-02-10")));
+        Assert.Equal(1030, -data.Book.BalanceWas(loan, D("2027-01-09")));
+        Assert.Empty(Payoff.History(Data([loan = Loan(1, null)], []), loan, D("2027-01-01")));
+    }
+}

@@ -1,0 +1,92 @@
+@page "/accounts"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject HomeClock Clock
+
+<PageTitle>Accounts</PageTitle>
+<div class="head"><h1>Accounts</h1></div>
+<p class="mut">Budget the accounts you care about. Each gets its own page, so transactions never mix. The rest just show a balance or a payoff date.</p>
+
+@if (data is not null)
+{
+    @foreach (var (title, accounts) in new[] { ("Cash", All(false)), ("Debt", All(true)) })
+    {
+        if (accounts.Count == 0) continue;
+        <section class="card">
+            <div class="ch row"><h2 class="grow">@title</h2><span class="am">@Show.Money(accounts.Sum(Amount))</span></div>
+            @foreach (var account in accounts)
+            {
+                var view = AccountView.On(data, account, Clock.Today, Clock.Today);
+                var count = data.ToReview(account);
+                <div class="acc">
+                    <span class="ico"><Icon Name="@Show.Icon(account.Type)" /></span>
+                    <span><b>@account.Name</b><br /><span class="sm mut">@Show.Label(account.Type)@(account.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span></span>
+                    <span><b>@(view is null ? Show.Label(account.Use) : $"Budgeted, {Show.AtATime(Length(account))}")</b>@if (count > 0) { <span class="pill warn">@count to review</span> }<br />
+                        <span class="sm mut">@(view is null ? "Its transactions stay out of your way" : view.Period.Start > Clock.Today ? $"Starts {Show.Day(view.Period.Start)}" : Show.Period(view.Period))</span></span>
+                    <span class="r"><span class="am">@Show.Money(Amount(account))</span>
+                        <span class="sm mut">@(view is null ? $"Updated {(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))}"
+                            : account.IsDebt ? $"About {Show.Money(-view.Budget.ExpectedLeft)} on {Show.Day(view.Period.End)}" : $"{Show.Money(view.Budget.ExpectedLeft)} left on {Show.Day(view.Period.End)}")</span></span>
+                    <span class="act">
+                        <button type="button" class="sec" aria-label="@(view is null ? "Start a budget for" : "Dates for") @account.Name" @onclick="() => (dates, toast) = (account, null)">@(view is null ? "Budget this" : "Dates")</button>
+                        @if (view is not null) { <a class="pri" href="spending/@account.Id" aria-label="Open the budget for @account.Name">Open budget</a> }
+                        else if (account.IsDebt) { <a class="sec" href="accounts/@account.Id" aria-label="See the payoff for @account.Name">See payoff</a> }
+                    </span>
+                </div>
+            }
+        </section>
+    }
+    @if (data.Accounts.All(account => account.IsRetired))
+    {
+        <section class="card"><p>There are no accounts yet. The <a href="setup/guide">setup guide</a> brings them in from the bank, or you can <a href="setup/accounts/new">add one</a> yourself.</p></section>
+    }
+    else
+    {
+        <p class="sm mut">Names, types and interest rates are under <a href="setup/accounts">Setup, Accounts</a>.</p>
+    }
+
+    @if (dates is not null)
+    {
+        <DatesDrawer @key="dates" Account="dates" Main="data.Budgeted.FirstOrDefault()" OnClose="() => { dates = null; }" OnDone="Done" />
+    }
+}
+@if (toast is not null)
+{
+    <div class="toast" role="status"><span>@toast</span><button type="button" class="tx" aria-label="Dismiss" @onclick="() => { toast = null; }"><Icon Name="x" /></button></div>
+}
+
+@code {
+    private SpendingData? data;
+    private Account? dates;
+    private string? toast;
+
+    protected override Task OnInitializedAsync()
+    {
+        Changes.Changed += Refresh;
+        return LoadAsync();
+    }
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync() => data = await Store.LoadAsync();
+
+    private async Task Done(string message)
+    {
+        (dates, toast) = (null, message);
+        await LoadAsync();
+    }
+
+    private List<Account> All(bool isDebt) => [.. data!.Accounts.Where(a => !a.IsRetired && a.IsDebt == isDebt).OrderBy(a => a.Use).ThenBy(a => a.Type)];
+
+    /// <summary>As people say it: what is there, or what is owed.</summary>
+    private decimal Amount(Account account) => (account.IsDebt ? -1 : 1) * (account.IsConnected ? account.Balance : data!.BalanceNow(account, Clock.Today));
+
+    private BudgetLength Length(Account account) =>
+        (account.BudgetDates.Where(dates => dates.Start <= Clock.Today).MaxBy(dates => dates.Start) ?? account.BudgetDates.MinBy(dates => dates.Start)!).Length;
+}

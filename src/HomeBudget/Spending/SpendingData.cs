@@ -24,6 +24,9 @@ public class SpendingData
     public HashSet<string> NotRecurring { get; init; } = [];
     public BankConnection? Connection { get; init; }
 
+    /// <summary>The accounts with a budget. Cash first, then debt.</summary>
+    public List<Account> Budgeted => [.. Accounts.Where(a => a is { IsRetired: false, FirstBudgetStart: not null }).OrderBy(a => a.IsDebt).ThenBy(a => a.Type)];
+
     private BudgetBook? book;
 
     /// <summary>A bank transaction nobody has explained still counts, because the money moved.</summary>
@@ -36,6 +39,7 @@ public class SpendingData
     {
         await db.Set<BudgetDates>().LoadAsync();
         await db.BankAccounts.LoadAsync();
+        await db.Balances.LoadAsync();
         return new SpendingData
         {
             Accounts = await db.Accounts.OrderBy(a => a.Name).ToListAsync(),
@@ -63,6 +67,14 @@ public class SpendingData
         var since = transaction.RecordedOn is { } day && day > transaction.Date ? day : transaction.Date;
         return since >= account.FirstBudgetStart && since.AddDays(DaysToWait) <= account.BalanceDate;
     }
+
+    /// <summary>What an account has right now, with anything recorded that the bank hasn't sent. Money owed is negative.</summary>
+    public decimal BalanceNow(Account account, DateOnly today) => Book.BalanceOn(account, today);
+
+    /// <summary>The earliest day with something to review, which may be in a budget that's already over.</summary>
+    public DateOnly? FirstToReview(Account account) => account.Use != AccountUse.Budgeted || account.IsRetired ? null
+        : Bank.Where(b => b.BankAccount.AccountId == account.Id && IsForReview(b)).Select(b => (DateOnly?)b.Date)
+            .Concat(Transactions.Where(t => t.EffectOn(account.Id) != 0 && IsOverdue(t, account)).Select(t => (DateOnly?)t.Date)).Min();
 
     public int ToReview(Account account) => account.Use != AccountUse.Budgeted || account.IsRetired ? 0
         : Bank.Count(b => b.BankAccount.AccountId == account.Id && IsForReview(b))

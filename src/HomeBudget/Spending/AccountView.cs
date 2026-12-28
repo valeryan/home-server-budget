@@ -129,13 +129,19 @@ public class AccountView
     {
         // Spending limits have no day of their own, so what is left of them comes off at the end.
         if (day >= Period.End) return Budget.ExpectedLeft;
-        var balance = Budget.StartingBalance
-            + moved.Where(t => t.Date <= day).Sum(t => BudgetBook.Cash(t, Account))
-            + unsorted.Where(b => b.Date <= day).Sum(b => b.Amount);
+        var balance = Moved(day);
         if (Budget.IsOver || day <= Today) return balance;
         return balance + Lines.Where(line => line.State == LineState.ToRecord && line.Date <= day)
             .Sum(line => line.Line!.Item.ToAccountId == Account.Id ? line.Line.Remaining : -line.Line.Remaining);
     }
+
+    /// <summary>The starting balance and everything that has really moved by the end of a day.</summary>
+    private decimal Moved(DateOnly day) => Budget.StartingBalance
+        + moved.Where(t => t.Date <= day).Sum(t => BudgetBook.Cash(t, Account))
+        + unsorted.Where(b => b.Date <= day).Sum(b => b.Amount);
+
+    /// <summary>What the account has now, if this is the budget for today.</summary>
+    public decimal BalanceNow => Moved(Today);
 
     // Totals
 
@@ -146,6 +152,36 @@ public class AccountView
 
     public decimal Income => Effects(t => t.EffectOn(Account.Id) > 0 && !IsRefund(t)) + unsorted.Where(b => b.IsMoneyIn).Sum(b => b.Amount);
     public decimal Expenses => -Effects(t => t.EffectOn(Account.Id) < 0 || IsRefund(t)) - unsorted.Where(b => !b.IsMoneyIn).Sum(b => b.Amount);
+
+    /// <summary>What was bought or paid for. Moving money between accounts isn't spending, unless it counts toward a limit.</summary>
+    private IEnumerable<Transaction> Spending => moved.Where(t => t.EffectOn(Account.Id) < 0 ? !t.IsTransfer || t.Lines.Count > 0 : IsRefund(t));
+
+    private decimal SpentBy(DateOnly day) => -Spending.Where(t => t.Date <= day).Sum(t => t.EffectOn(Account.Id))
+        - unsorted.Where(b => !b.IsMoneyIn && b.Date <= day).Sum(b => b.Amount);
+
+    public decimal Spent => SpentBy(Period.End);
+    public decimal PlannedSpending => Budget.Lines.Where(line => line.Item.Kind is ItemKind.Bill or ItemKind.SpendingLimit).Sum(line => line.Planned);
+
+    /// <summary>Bills and transfers that still have to leave this account.</summary>
+    public decimal StillToPay => Lines.Where(line => line.State == LineState.ToRecord && line.Line!.Item.FromAccountId == Account.Id).Sum(line => line.Line!.Remaining);
+
+    public decimal LeftToSpend => Budget.IsOver ? 0 : Limits.Sum(line => line.Remaining);
+
+    /// <summary>What <see cref="Spent"/> went to, biggest first. The category is null for what nobody has sorted yet, which comes last.</summary>
+    public IReadOnlyList<(string? Category, decimal Amount)> WhereItWent
+    {
+        get
+        {
+            var sorted = Spending.SelectMany(t => t.Lines.Count == 0
+                    ? [(Name: "No category", Amount: -t.EffectOn(Account.Id))]
+                    : t.Lines.Select(line => (Name: line.Category?.Name ?? line.SpendingLimit?.Category?.Name ?? "No category", Amount: -Math.Sign(t.EffectOn(Account.Id)) * line.Amount)))
+                .GroupBy(part => part.Name).Select(group => ((string?)group.Key, group.Sum(part => part.Amount)))
+                .Where(total => total.Item2 != 0).OrderByDescending(total => total.Item2);
+            var rest = -unsorted.Where(b => !b.IsMoneyIn).Sum(b => b.Amount);
+            return [.. sorted, .. rest > 0 ? [(null, rest)] : Array.Empty<(string?, decimal)>()];
+        }
+    }
+
     public decimal PlannedIncome => Budget.Lines.Where(line => line.Item.ToAccountId == Account.Id).Sum(line => line.Planned);
     public decimal PlannedExpenses => Budget.Lines.Where(line => line.Item.FromAccountId == Account.Id).Sum(line => line.Planned);
     public int LeftToRecord => Lines.Count(line => line.State == LineState.ToRecord);
@@ -178,7 +214,6 @@ public class AccountView
         get
         {
             var days = Period.End.DayNumber - Period.Start.DayNumber + 1;
-            var spending = moved.Where(t => t.EffectOn(Account.Id) < 0 ? !t.IsTransfer || t.Lines.Count > 0 : IsRefund(t)).ToList();
             var bills = Budget.Lines.Where(line => line.Item.Kind == ItemKind.Bill).ToList();
             var limits = Limits.Sum(line => line.Planned);
             var spent = new List<decimal> { 0 };
@@ -186,12 +221,53 @@ public class AccountView
             for (var i = 0; i < days; i++)
             {
                 var day = Period.Start.AddDays(i);
-                if (day <= Today)
-                    spent.Add(-spending.Where(t => t.Date <= day).Sum(t => t.EffectOn(Account.Id)) - unsorted.Where(b => !b.IsMoneyIn && b.Date <= day).Sum(b => b.Amount));
+                if (day <= Today) spent.Add(SpentBy(day));
                 planned.Add(bills.Where(line => line.Date <= day).Sum(line => line.Planned) + limits * (i + 1) / days);
             }
             return (spent, planned);
         }
+    }
+
+    /// <summary>What the account would have at the end if everything had gone as planned.</summary>
+    public decimal PlannedLeft => Budget.StartingBalance + PlannedIncome - PlannedExpenses;
+
+    /// <summary>
+    /// The balance at the end of each day, starting with what the budget began with: as it was, as it should go from
+    /// here, and as planned. What is left of the spending limits is spread over the days left.
+    /// </summary>
+    public (IReadOnlyList<decimal> Was, IReadOnlyList<decimal> Ahead, IReadOnlyList<decimal> Planned) Balances
+    {
+        get
+        {
+            var days = Period.End.DayNumber - Period.Start.DayNumber + 1;
+            // The last day isn't over while something can still happen on it.
+            var known = IsPast ? days : Math.Clamp(Today.DayNumber - Period.Start.DayNumber + 1, 0, days - 1);
+            var plans = Budget.Lines.Where(line => line.Item.Kind != ItemKind.SpendingLimit).ToList();
+            var limits = Limits.Sum(line => line.Planned);
+            var was = new List<decimal> { Budget.StartingBalance };
+            var ahead = new List<decimal>();
+            var planned = new List<decimal> { Budget.StartingBalance };
+            for (var i = 1; i <= days; i++)
+            {
+                var day = Period.Start.AddDays(i - 1);
+                if (i <= known) was.Add(BalanceAfter(day));
+                else ahead.Add(BalanceAfter(day) - (i < days ? LeftToSpend * (i - known) / (days - known) : 0));
+                planned.Add(Budget.StartingBalance - limits * i / days
+                    + plans.Where(line => line.Date <= day).Sum(line => line.Item.ToAccountId == Account.Id ? line.Planned : -line.Planned));
+            }
+            return (was, ahead, planned);
+        }
+    }
+
+    /// <summary>What came in and went out in the last budgets and the one a day is in, oldest first.</summary>
+    public static IReadOnlyList<AccountView> Last(int budgets, SpendingData data, Account account, DateOnly today)
+    {
+        var views = new List<AccountView>();
+        if (data.Book.CalendarOf(account.Id) is not { } calendar) return views;
+        for (var period = calendar.Containing(today); period is { } p && views.Count < budgets; period = calendar.Before(p))
+            views.Add(On(data, account, p.Start, today)!);
+        views.Reverse();
+        return views;
     }
 
     /// <summary>What was owed at the start of each of the last budgets and this one, then what will be at the end.</summary>

@@ -515,6 +515,17 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task Each_check_keeps_the_balance_of_the_day()
+    {
+        await ConnectAsync(Sent("a", "2026-12-20", -10, "SHOP"));
+        await sync.CheckNowAsync();
+        await using var db = CreateDbContext();
+        var now = await db.Accounts.SingleAsync(a => a.Id == checking);
+        var kept = await db.Balances.SingleAsync(known => known.AccountId == checking && known.Date == now.BalanceDate);
+        Assert.Equal(now.Balance, kept.Balance);
+    }
+
+    [Fact]
     public async Task A_rule_for_a_bill_links_to_what_was_recorded_and_the_banks_amount_wins()
     {
         await ConnectAsync();

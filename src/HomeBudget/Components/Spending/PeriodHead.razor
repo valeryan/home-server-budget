@@ -1,0 +1,28 @@
+@* Which budget a page shows, and the way to the others. *@
+<div class="head per">
+    <h1>@Show.Period(View.Period)</h1>
+    <button type="button" class="ib" aria-label="The budget before" disabled="@(View.Before is null)" @onclick="() => OnGo.InvokeAsync(View.Before!.Value.Start)"><Icon Name="chevron-left" /></button>
+    <button type="button" class="ib" aria-label="The next budget" @onclick="() => OnGo.InvokeAsync(View.After.Start)"><Icon Name="chevron-right" /></button>
+    @if (View.IsNow)
+    {
+        var left = View.Period.End.DayNumber - View.Today.DayNumber;
+        <span class="pill now">@(left == 0 ? "Last day" : left == 1 ? "1 day left" : $"{left} days left")</span>
+    }
+    else
+    {
+        <span class="pill">@(View.IsPast ? "Finished" : $"Starts {Show.Day(View.Period.Start)}")</span>
+        <button type="button" class="lnk" @onclick="() => OnGo.InvokeAsync(null)">Go to today</button>
+    }
+    @ChildContent
+    <span class="grow"></span>
+    <button type="button" class="pri" @onclick="OnAdd"><Icon Name="plus" />Add transaction</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+
+    /// <summary>A day in the budget to show. Null for today's.</summary>
+    [Parameter] public EventCallback<DateOnly?> OnGo { get; set; }
+    [Parameter] public EventCallback OnAdd { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

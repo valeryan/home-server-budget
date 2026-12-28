@@ -1,0 +1,42 @@
+@* Money in and out, budget by budget. There is nothing to compare until the second one. *@
+@if (views.Count > 1)
+{
+<section class="card" aria-labelledby="last">
+    <div class="ch row"><h2 id="last" class="grow">@(views.Count < Most ? $"Your last {views.Count} budgets" : "Your last six budgets")</h2><div class="leg"><span><i class="sw in-bar"></i>Money in</span><span><i class="sw out-bar"></i>Money out</span></div></div>
+        <div class="cols" aria-hidden="true">
+            @foreach (var view in views)
+            {
+                <div title="@Show.Day(view.Period.Start): @Show.Money(view.Income) in, @Show.Money(view.Expenses) out"><i class="in-bar" style="height:@Height(view.Income)%"></i><i class="out-bar" style="height:@Height(view.Expenses)%"></i></div>
+            }
+        </div>
+        <div class="xs">
+            @foreach (var view in views)
+            {
+                var net = view.Income - view.Expenses;
+                <div>@(view.IsNow ? "So far" : Show.Day(view.Period.Start))<b>@(net > 0 ? "+" : net < 0 ? "-" : "")@Math.Abs(net).ToString("C0")</b><span class="vh">, @Show.Money(view.Income) in and @Show.Money(view.Expenses) out</span></div>
+            }
+        </div>
+        <p class="sm mut">The amount under each date is money in minus money out, including transfers.</p>
+</section>
+}
+
+@code {
+    private const int Most = 6;
+
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+
+    private IReadOnlyList<AccountView> views = [];
+    private decimal top;
+    private SpendingData? read;
+
+    protected override void OnParametersSet()
+    {
+        if (read == Data && views.FirstOrDefault()?.Account == View.Account) return;
+        read = Data;
+        views = AccountView.Last(Most, Data, View.Account, View.Today);
+        top = views.SelectMany(view => new[] { view.Income, view.Expenses }).DefaultIfEmpty(0).Max();
+    }
+
+    private string Height(decimal amount) => (top > 0 ? Math.Clamp(amount / top * 96, 0, 96) : 0).ToString("0.#", CultureInfo.InvariantCulture);
+}

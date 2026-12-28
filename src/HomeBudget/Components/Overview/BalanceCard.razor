@@ -1,0 +1,65 @@
+@* What should be left at the end of the budget, and how the balance gets there. *@
+<section class="card go" aria-labelledby="left">
+    <div class="ch row">
+        <div class="grow">
+            <h2 id="left" class="lead">@lead</h2>
+            <p class="num huge @(left < 0 ? "neg" : "")">@Show.Money(left)</p>
+            <p class="sm mut">@(apart == 0 ? "Right on your plan." : $"{Show.Money(Math.Abs(apart))} {(apart > 0 ? "more" : "less")} than you planned.")@(HasNews ? " Reviewing what's new may change it." : "")</p>
+        </div>
+        <div class="leg"><span><i class="key"></i>@View.Account.Name</span>@if (ahead.Count > 0) { <span><i class="key d"></i>Expected</span> }<span><i class="key p"></i>Your plan</span></div>
+    </div>
+    <LineChart Label="@($"The balance of {View.Account.Name} day by day. {lead} {Show.Money(left)}.")" Height="262" Main="was" Ahead="ahead" Plan="planned"
+               Steps="planned.Count - 1" FromZero="true" HasNow="View.IsNow" Ticks="ticks" Tip="Day" />
+    <div class="stats">
+        <div><span class="sm mut">@(View.IsNow ? "In the account now" : View.IsPast ? "Started with" : "Starts with")</span><span class="num">@Show.Money(View.IsNow ? View.BalanceNow : View.Budget.StartingBalance)</span><span class="sm mut">@Bank</span></div>
+        <div><span class="sm mut">Money in</span><span class="num">@Show.Money(View.Income)</span><span class="sm mut">of @Show.Money(View.PlannedIncome)</span></div>
+        <div><span class="sm mut">Spent</span><span class="num">@Show.Money(View.Spent)</span><span class="sm mut">of @Show.Money(View.PlannedSpending)</span></div>
+        <div><span class="sm mut">Still to pay</span><span class="num">@Show.Money(View.StillToPay)</span><span class="sm mut">bills and transfers</span></div>
+        <div><span class="sm mut">Left to spend</span><span class="num">@Show.Money(View.LeftToSpend)</span><span class="sm mut">in your limits</span></div>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+
+    /// <summary>Something from the bank waits for review, so what it was for still counts as unpaid.</summary>
+    [Parameter] public bool HasNews { get; set; }
+
+    private string lead = "";
+    private decimal left, apart;
+    private IReadOnlyList<decimal> was = [], ahead = [], planned = [];
+    private List<(int, string)> ticks = [];
+
+    private string Bank => !View.IsNow ? ""
+        : View.Account.IsConnected && View.BalanceNow != View.Account.Balance ? $"The bank says {Show.Money(View.Account.Balance)}"
+        : $"Started with {Show.Money(View.Budget.StartingBalance)}";
+
+    protected override void OnParametersSet()
+    {
+        (was, ahead, planned) = View.Balances;
+        left = View.Budget.ExpectedLeft;
+        apart = left - View.PlannedLeft;
+        lead = View.IsPast ? "You finished with" : $"You should have this left on {Show.Day(View.Period.End)}";
+
+        // About four dates, and none so close to today that they'd run together.
+        var days = planned.Count - 1;
+        var now = View.IsNow ? View.Today.DayNumber - View.Period.Start.DayNumber + 1 : 0;
+        ticks = [.. new[] { 1, 1 + (days - 1) / 3, 1 + (days - 1) * 2 / 3, days }.Distinct()
+            .Where(at => now == 0 || Math.Abs(at - now) * 100 / days > 15).Select(at => (at, Show.Day(View.Period.Start.AddDays(at - 1))))];
+        if (now > 0) ticks.Add((now, "Today"));
+    }
+
+    private RenderFragment Day(int at) => __builder =>
+    {
+        var day = View.Period.Start.AddDays(at - 1);
+        var lines = View.Lines.Where(line => line.Date == day && (at >= was.Count || line.Effect is not null)).ToList();
+        <div class="mut">@day.ToString("dddd"), @Show.Day(day)@(at < was.Count ? "" : ", expected")</div>
+        <div class="num">@Show.Money(at < was.Count ? was[at] : ahead[at - was.Count])</div>
+        @foreach (var line in lines.Take(5))
+        {
+            var amount = line.Effect ?? (line.Line!.Item.ToAccountId == View.Account.Id ? 1 : -1) * line.Line!.Remaining;
+            <div class="cr"><span>@line.Name</span><span class="am">@(amount > 0 ? "+" : "")@Show.Money(amount)</span></div>
+        }
+        @if (lines.Count > 5) { <div class="mut">and @(lines.Count - 5) more</div> }
+    };
+}

@@ -130,12 +130,31 @@ public class BudgetBook(
         if (period.Start > account.BalanceDate && calendar.Before(period) is { } before)
             return worked[(account.Id, before)].ExpectedLeft;
 
-        // Take off what the balance has from this budget on, and add what it doesn't have yet from earlier.
-        return account.Balance + transactions.Sum(t => (IsInBalance(t, account), t.Date < period.Start) switch
+        return BalanceOn(account, period.Start.AddDays(-1));
+    }
+
+    /// <summary>What an account had at the end of a day that isn't after today, working from its known balance.</summary>
+    public decimal BalanceOn(Account account, DateOnly day) =>
+        // Take off what the balance has from later days, and add what it doesn't have yet from earlier.
+        account.Balance + transactions.Sum(t => (IsInBalance(t, account), t.Date <= day) switch
         {
             (true, false) => -Cash(t, account),
             (false, true) => Cash(t, account),
             _ => 0,
         });
+
+    /// <summary>
+    /// What an account really had at the end of a past day. Works back from the nearest balance that was kept, because
+    /// interest and fees on a loan don't always show up as transactions.
+    /// </summary>
+    public decimal BalanceWas(Account account, DateOnly day)
+    {
+        // Someone who types in a balance now and then only knows it from that day on.
+        if (!account.IsConnected && account.Balances.Where(known => known.Date <= day).MaxBy(known => known.Date) is { } typed)
+            return typed.Balance + transactions.Where(t => t.Date > typed.Date && t.Date <= day).Sum(t => t.EffectOn(account.Id));
+        if (account.Balances.Where(known => known.Date >= day && known.Date < account.BalanceDate).MinBy(known => known.Date) is not { } known)
+            return BalanceOn(account, day);
+        return known.Balance - transactions.Where(t => t.Date > day && t.Date <= known.Date && (!account.IsConnected || IsInBalance(t, account)))
+            .Sum(t => t.EffectOn(account.Id));
     }
 }

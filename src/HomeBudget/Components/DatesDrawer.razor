@@ -1,0 +1,83 @@
+@* Starts a budget for an account, changes which dates it shows, or stops it. *@
+@inherits SetupPage
+@inject BudgetChanges Changes
+
+<Drawer Title="@(IsBudgeted ? "Dates to show" : "Budget this account")" Subtitle="@($"For {Account.Name}. Only its own transactions show up.")" OnClose="OnClose">
+    <div class="fd">
+        <label for="length">Show this much at a time</label>
+        <select id="length" class="in" @bind="length">
+            @foreach (var choice in Enum.GetValues<BudgetLength>()) { <option value="@choice">@Show.Label(choice)</option> }
+        </select>
+    </div>
+    <div class="fd">
+        <label for="start">Starting from</label>
+        <input id="start" class="in" type="date" @bind="start" />
+        @if (IsBudgeted) { <span class="sm mut">Budgets before that day keep the dates they had.</span> }
+    </div>
+    @if (Coming is { Count: > 0 } coming) { <p class="sm">Coming budgets: @string.Join(", ", coming.Select(Show.Period))</p> }
+    <p class="sm mut">This only sets which dates you see. Bills show up by their due date, as far ahead as you like.</p>
+    <Notice Problem="@Problem" />
+    <div class="act">
+        <button type="button" class="pri" disabled="@(IsSaving || IsBudgeted && !HasChanged)" @onclick="SaveAsync">@(IsBudgeted ? "Save dates" : "Budget this account")</button>
+        @if (IsBudgeted) { <button type="button" class="sec" disabled="@IsSaving" @onclick="StopAsync">Stop budgeting</button> }
+    </div>
+    @if (IsBudgeted) { <p class="sm mut">Stopping only hides its budget. Nothing is deleted, and starting again brings it back.</p> }
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+
+    /// <summary>The household's main budget, which a new one lines up with.</summary>
+    [Parameter] public Account? Main { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnDone { get; set; }
+
+    private (DateOnly? Start, BudgetLength Length) before;
+    private DateOnly? start;
+    private BudgetLength length;
+
+    private bool IsBudgeted => Account.FirstBudgetStart is not null;
+    private bool HasChanged => before != (start, length);
+
+    protected override void OnInitialized()
+    {
+        if (Account.BudgetDates.MaxBy(dates => dates.Start) is { } last)
+        {
+            // From the next budget, so changing them doesn't cut this one short unless someone asks for that.
+            var calendar = new BudgetCalendar(Account.BudgetDates);
+            start = IsBudgeted && last.Start <= Clock.Today && calendar.Containing(Clock.Today) is { } now ? calendar.After(now).Start : last.Start;
+            length = last.Length;
+        }
+        else if (Main?.BudgetDates.MaxBy(dates => dates.Start) is { } main)
+        {
+            start = new BudgetCalendar(Main.BudgetDates).Containing(Clock.Today)?.Start ?? main.Start;
+            length = main.Length;
+        }
+        else (start, length) = (Clock.Today, BudgetLength.TwoWeeks);
+        before = (start, length);
+    }
+
+    private List<BudgetPeriod> Coming
+    {
+        get
+        {
+            if (start is not { } day) return [];
+            var draft = new Account { Name = "", BudgetDates = [.. Account.BudgetDates] };
+            if (!IsBudgeted || HasChanged) draft.ChangeBudgetDates(day, length);
+            return [.. new BudgetCalendar(draft.BudgetDates).Overlapping(Clock.Today, Clock.Today.AddYears(1)).Take(3)];
+        }
+    }
+
+    private Task SaveAsync() => PutAsync(AccountUse.Budgeted, IsBudgeted ? "The dates are changed." : $"{Account.Name} has a budget now.");
+
+    private Task StopAsync() => PutAsync(Account.IsDebt ? AccountUse.Payoff : AccountUse.BalanceOnly,
+        $"{Account.Name} {(Account.IsDebt ? "only shows its payoff now" : "only shows its balance now")}.");
+
+    private async Task PutAsync(AccountUse use, string message)
+    {
+        if (!await TryAsync(() => Store.SaveAccountAsync(Account.Id, new AccountForm(
+            Account.Name, Account.Type, use, Account.Balance, Account.BalanceDate, Account.InterestRate, start, length)))) return;
+        Changes.Announce();
+        await OnDone.InvokeAsync(message);
+    }
+}

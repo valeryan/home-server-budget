@@ -40,6 +40,9 @@ public class Account
     /// <summary>Every set of budget dates this account has used. Each applies until the next one starts.</summary>
     public List<BudgetDates> BudgetDates { get; set; } = [];
 
+    /// <summary>What the balance was each time it was updated. The bank doesn't send old balances, so these can't be looked up later.</summary>
+    public List<KnownBalance> Balances { get; set; } = [];
+
     /// <summary>The bank's side of it, when it's connected.</summary>
     public BankAccount? BankAccount { get; set; }
 
@@ -57,6 +60,23 @@ public class Account
     {
         BudgetDates.RemoveAll(dates => dates.Start >= start);
         BudgetDates.Add(new BudgetDates { Start = start, Length = length });
+    }
+}
+
+/// <summary>An account's balance at the end of a day.</summary>
+public class KnownBalance
+{
+    public int AccountId { get; set; }
+    public Account Account { get; set; } = null!;
+    public DateOnly Date { get; set; }
+    public decimal Balance { get; set; }
+
+    /// <summary>Keeps the balance an account has now, for the caller to save. The last one of a day is the one that stays.</summary>
+    public static async Task KeepAsync(BudgetDb db, Account account)
+    {
+        var known = account.Id == 0 ? null : await db.Balances.FindAsync(account.Id, account.BalanceDate);
+        if (known is null) db.Balances.Add(new KnownBalance { Account = account, Date = account.BalanceDate, Balance = account.Balance });
+        else known.Balance = account.Balance;
     }
 }
 

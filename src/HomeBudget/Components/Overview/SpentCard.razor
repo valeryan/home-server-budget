@@ -1,0 +1,61 @@
+@* Where the money went, by category. The list says everything the ring does. *@
+<section class="card" aria-labelledby="where">
+    <div class="ch"><h2 id="where">Where it went</h2></div>
+    @if (parts.Count == 0)
+    {
+        <p class="mut">@(View.Period.Start > View.Today ? $"Nothing spent yet. This budget starts {Show.Day(View.Period.Start)}." : "Nothing spent yet.")</p>
+    }
+    else
+    {
+        <div class="donut">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+                @foreach (var part in parts)
+                {
+                    <circle cx="50" cy="50" r="43" stroke="@part.Color" stroke-dasharray="@Number(Math.Max(0.5m, part.Share * Around - (parts.Count > 1 ? 2 : 0))) @Number(Around)" stroke-dashoffset="@Number(-part.From * Around)"></circle>
+                }
+            </svg>
+            <p><span class="num big">@Show.Money(View.Spent)</span><span class="sm mut">@(View.IsPast ? "spent" : "spent so far")</span></p>
+        </div>
+        <div class="arc">
+            @foreach (var part in parts)
+            {
+                <div class="cr"><i style="background:@part.Color"></i><span>@part.Name</span><span class="sm mut">@((part.Share * 100).ToString("0"))%</span><span class="am">@Show.Money(part.Amount)</span></div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private const decimal Around = 2 * (decimal)Math.PI * 43;
+
+    private static readonly string[] Colors = ["var(--blue)", "var(--c2)", "var(--go)", "var(--c4)", "var(--c5)", "var(--c6)"];
+
+    private record Part(string Name, string Color, decimal Amount, decimal Share, decimal From);
+
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+
+    private List<Part> parts = [];
+
+    protected override void OnParametersSet()
+    {
+        // Something that brought back more than it cost isn't part of what was spent.
+        var went = View.WhereItWent.Where(part => part.Amount > 0).ToList();
+        var sorted = went.Where(part => part.Category is not null).ToList();
+        // One more than there are colors still fits as the last one, in gray.
+        var named = sorted.Count <= Colors.Length + 1 ? sorted.Count : Colors.Length;
+        List<(string Name, string Color, decimal Amount)> all = [.. sorted.Take(named).Select((part, i) => (part.Category!, i < Colors.Length ? Colors[i] : "var(--c0)", part.Amount))];
+        if (sorted.Count > named) all.Add(($"{sorted.Count - named} others", "var(--c0)", sorted.Skip(named).Sum(part => part.Amount)));
+        if (went.Find(part => part.Category is null) is { Amount: > 0 } rest) all.Add(("Not sorted yet", "var(--badge)", rest.Amount));
+
+        var total = all.Sum(part => part.Amount);
+        parts = [];
+        var from = 0m;
+        foreach (var (name, color, amount) in all)
+        {
+            parts.Add(new(name, color, amount, amount / total, from));
+            from += amount / total;
+        }
+    }
+
+    private static string Number(decimal value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+}

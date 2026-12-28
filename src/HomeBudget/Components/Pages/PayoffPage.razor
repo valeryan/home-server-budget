@@ -1,0 +1,138 @@
+@page "/accounts/{Id:int}"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject HomeClock Clock
+
+<PageTitle>@(account?.Name ?? "Account")</PageTitle>
+
+@if (loaded && account is null)
+{
+    <div class="head"><h1>Accounts</h1></div>
+    <section class="card"><p>There's no debt here to pay off. <a href="accounts">See all accounts</a></p></section>
+}
+else if (loaded && account is not null && payoff is not null)
+{
+    <div class="head">
+        <a class="ib" href="accounts" aria-label="Back to accounts"><Icon Name="chevron-left" /></a>
+        <h1>@account.Name</h1>
+        <span class="pill">@Show.Label(account.Use)</span>
+        <span class="mut sm">@Show.Label(account.Type)@(account.InterestRate is { } rate ? $", {rate:0.###}% interest" : "")</span>
+    </div>
+    <div class="g21">
+        <section class="card" aria-labelledby="owed">
+            <h2 id="owed" class="lead">Owed now</h2>
+            <p class="num huge">@Show.Money(payoff.Owed)</p>
+            @if (history.Count > 0)
+            {
+                var change = payoff.Owed - history[0].Owed;
+                var words = change == 0 ? $"The same as on {Show.Day(history[0].Day)}" : $"{Show.Money(Math.Abs(change))} {(change > 0 ? "more" : "less")} than on {Show.Day(history[0].Day)}";
+                <p class="@(change > 0 ? "amb" : change < 0 ? "pos" : "mut")">@words</p>
+                <LineChart Label="@($"What was owed over time. {words}.")" Height="200" Main="@([.. history.Select(point => point.Owed)])" Steps="history.Count - 1"
+                           Ticks="@([(0, Show.Day(history[0].Day)), (history.Count - 1, "Today")])" />
+            }
+            else
+            {
+                <p class="mut">A chart shows up here once there's a week of history.</p>
+            }
+        </section>
+        <section class="card" aria-labelledby="off">
+            <h2 id="off" class="lead">Paid off by</h2>
+            @if (payoff.Owed <= 0)
+            {
+                <p class="num date">Paid off</p>
+            }
+            else if (payoff.Next is null)
+            {
+                <p class="num date">Not known yet</p>
+                <p class="sm mut">Add its payment as a transfer to @account.Name, and the date shows up here.</p>
+                <a class="sec wide gap" href="setup/recurring/new">Add the payment</a>
+            }
+            else
+            {
+                @if (payoff.PaidOff is { } day)
+                {
+                    <p class="num date">@day.ToString("MMMM yyyy")</p>
+                    <p class="sm pos">If nothing new goes on it.@(sooner is { } then && (then.Year, then.Month) != (day.Year, day.Month) ? $" With {Extra:C0} extra a month, {then:MMMM yyyy}." : "")</p>
+                }
+                else
+                {
+                    <p class="num date neg">Not at this rate</p>
+                    <p class="sm neg">The payments don't get ahead of the interest.</p>
+                }
+                <div class="eq">
+                    @foreach (var item in payoff.Payments)
+                    {
+                        var terms = item.TermsOn(payoff.Next.Date);
+                        <div class="cr"><span>@(payoff.Payments.Count == 1 ? "Payment" : item.Name)</span><span class="am">@Show.Money(terms.Amount) @Often(terms.Schedule.Repeats)</span></div>
+                    }
+                    <div class="cr"><span>Next one</span><span class="am">@Show.Day(payoff.Next.Date)</span></div>
+                    <div class="cr"><span>Paid from</span><span class="am">@string.Join(", ", payoff.Payments.Select(item => item.FromAccount?.Name).Distinct())</span></div>
+                    @if (payoff.MonthlyInterest is { } interest) { <div class="cr"><span>Interest, about</span><span class="am">@Show.Money(interest) a month</span></div> }
+                </div>
+                @if (payoff.MonthlyInterest is null)
+                {
+                    <p class="sm amb">This doesn't count interest. <a href="setup/accounts/@account.Id">Add the interest rate</a> for a better date.</p>
+                }
+            }
+        </section>
+    </div>
+    @if (account.Use != AccountUse.Budgeted)
+    {
+        <section class="card row">
+            <span class="grow"><b>Want to plan what goes on it?</b><span class="sm mut">Give it a budget and its transactions get a page of their own. You can stop any time.</span></span>
+            <button type="button" class="sec" @onclick="() => { isStarting = true; }">Budget this account</button>
+        </section>
+    }
+    @if (isStarting)
+    {
+        <DatesDrawer Account="account" Main="data!.Budgeted.FirstOrDefault()" OnClose="() => { isStarting = false; }" OnDone="@(_ => Navigation.NavigateTo($"spending/{account.Id}"))" />
+    }
+}
+
+@inject NavigationManager Navigation
+
+@code {
+    private const decimal Extra = 200;
+
+    [Parameter] public int Id { get; set; }
+
+    private bool loaded, isStarting;
+    private SpendingData? data;
+    private Account? account;
+    private Payoff? payoff;
+    private DateOnly? sooner;
+    private IReadOnlyList<(DateOnly Day, decimal Owed)> history = [];
+
+    protected override void OnInitialized() => Changes.Changed += Refresh;
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        data = await Store.LoadAsync();
+        account = data.Accounts.Find(a => a.Id == Id && a is { IsDebt: true, IsRetired: false });
+        if (account is not null)
+        {
+            payoff = Payoff.Of(data, account, Clock.Today);
+            sooner = Payoff.Of(data, account, Clock.Today, Extra).PaidOff;
+            history = Payoff.History(data, account, Clock.Today);
+        }
+        loaded = true;
+    }
+
+    private static string Often(Repeats repeats) => repeats switch
+    {
+        Repeats.Monthly => "a month",
+        Repeats.Weekly => "a week",
+        _ => Show.Label(repeats).ToLowerInvariant(),
+    };
+}

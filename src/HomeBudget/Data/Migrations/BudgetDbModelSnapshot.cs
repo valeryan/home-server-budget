@@ -230,6 +230,22 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("Categories");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.KnownBalance", b =>
+                {
+                    b.Property<int>("AccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Balance")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("AccountId", "Date");
+
+                    b.ToTable("Balances");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.Label", b =>
                 {
                     b.Property<int>("Id")
@@ -752,6 +768,17 @@ namespace HomeBudget.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.KnownBalance", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Account", "Account")
+                        .WithMany("Balances")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.Label", b =>
                 {
                     b.HasOne("HomeBudget.Data.Category", "Category")
@@ -932,6 +959,8 @@ namespace HomeBudget.Data.Migrations
 
             modelBuilder.Entity("HomeBudget.Data.Account", b =>
                 {
+                    b.Navigation("Balances");
+
                     b.Navigation("BankAccount");
 
                     b.Navigation("BudgetDates");

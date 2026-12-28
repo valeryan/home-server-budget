@@ -40,7 +40,7 @@
         {
             var due = line.Due!.Date;
             <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(line.Line!)">
-                <span class="grow"><b>@line.Name</b><span class="sm @(due <= View.Today ? "amb" : "mut")">@(due == View.Today ? "Due today" : due == View.Today.AddDays(1) ? "Due tomorrow" : due < View.Today ? $"Was due {Show.Day(due)}" : $"Due {Show.Day(due)}")</span></span>
+                <span class="grow"><b>@line.Name</b><span class="sm @(due <= View.Today ? "amb" : "mut")">@Show.Due(due, View.Today)</span></span>
                 <span class="am">@(line.Line!.Item.ToAccountId == View.Account.Id ? "+" : "")@Show.Money(line.Due.Amount)</span>
             </button>
         }
@@ -54,15 +54,7 @@
     {
         <section class="card">
             <h2>Categories</h2>
-            @foreach (var total in categories)
-            {
-                var apart = total.Planned - total.Spent;
-                <div class="cat">
-                    <span class="cr"><b>@total.Name</b><span class="@(apart < 0 ? "neg" : "pos")">@(apart == 0 ? "On budget" : $"{Show.Money(Math.Abs(apart))} {(apart < 0 ? "over" : "left")}")</span></span>
-                    <Bar Value="total.Spent" Of="total.Planned" Color="@(apart < 0 ? "over" : "")" />
-                    <span class="sm mut">@(total.Planned == 0 ? $"{Show.Money(total.Spent)}, not in the plan" : $"{Show.Money(total.Spent)} of {Show.Money(total.Planned)}")</span>
-                </div>
-            }
+            <CategoryTotals Totals="categories" />
         </section>
     }
 </aside>
