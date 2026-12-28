@@ -95,8 +95,8 @@ public static class Show
 
     public static string Label(AccountUse use) => use switch
     {
-        AccountUse.Budgeted => "Budgeted",
-        AccountUse.Payoff => "Tracking the payoff",
+        AccountUse.Budgeted => "Budget",
+        AccountUse.Payoff => "Payoff",
         AccountUse.BalanceOnly => "Balance only",
         _ => use.ToString(),
     };

@@ -1,7 +1,7 @@
 @* What there is now, and what is left. *@
 <section class="card col">
     <h2>@(Budgeted.Count == 0 ? "There's no budget yet" : "Your budget is ready")</h2>
-    @if (Budgeted.Count == 0) { <p>Choose when budgets start in <a href="setup/guide/3">Paycheck</a>, and the rest follows.</p> }
+    @if (Budgeted.Count == 0) { <p>Choose Budget for an account in <a href="setup/guide/2">Bank</a>, then say when its budgets start in <a href="setup/guide/3">Paycheck</a>.</p> }
     @foreach (var account in Budgeted)
     {
         var items = Data.Items.Where(item => item.FromAccountId == account.Id || item.ToAccountId == account.Id).ToList();
@@ -15,13 +15,17 @@
         <div class="act"><a class="pri" href="">Go to your overview</a></div>
     }
 </section>
-@if (Budgeted.Count > 0 && ToBudget.Count > 0)
+@if (ToBudget.Count > 0)
 {
     <section class="card col">
-        <h2>Budget another account?</h2>
-        <p>If bills are paid from another account, such as a line of credit, it can have a budget of its own.</p>
+        <h2>Not finished yet</h2>
+        <p>@(ToBudget.Count == 1 ? "This account is" : "These accounts are") set to Budget, but @(ToBudget.Count == 1 ? "doesn't" : "don't") have a start date.</p>
         <div class="act">@foreach (var account in ToBudget) { <a class="sec" href="setup/guide/3?account=@account.Id">@account.Name</a> }</div>
     </section>
+}
+else if (Budgeted.Count > 0)
+{
+    <p class="sm mut">Are bills paid from another account too, such as a line of credit? Choose Budget for it in <a href="setup/guide/2">Bank</a>.</p>
 }
 
 @code {

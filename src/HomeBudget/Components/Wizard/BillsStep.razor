@@ -7,7 +7,7 @@
     @if (there.Count > 0)
     {
         <details><summary>@(there.Count == 1 ? "1 is" : $"{there.Count} are") already set up</summary>
-            <ul class="rows sm">@foreach (var item in there) { <li class="cr"><a href="setup/recurring/@item.Id">@item.Name</a><span>@Show.Money(item.TermsOn(Clock.Today).Amount)</span></li> }</ul></details>
+            <ul class="rows sm">@foreach (var item in there) { <li class="cr"><a href="setup/recurring/@item.Id?guide=4&account=@Account.Id">@item.Name</a><span>@Show.Money(item.TermsOn(Clock.Today).Amount)</span></li> }</ul></details>
     }
     @if (drafts.Count > 0)
     {

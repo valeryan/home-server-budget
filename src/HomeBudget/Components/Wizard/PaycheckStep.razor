@@ -9,7 +9,7 @@
         @foreach (var item in there) { <p class="hint"><b>@item.Name</b> is already set up: @Show.Money(item.TermsOn(Clock.Today).Amount), @Lower(Show.Schedule(item.TermsOn(Clock.Today).Schedule)).</p> }
         @if (drafts.Count == 0 && there.Count == 0)
         {
-            <p>No regular deposits showed up in the history. You can <a href="setup/recurring/new">add your paycheck yourself</a>, and choose the budget dates here.</p>
+            <p>No regular deposits showed up in the history. You can <a href="setup/recurring/new?guide=3&account=@Account.Id">add your paycheck yourself</a>, and choose the budget dates here.</p>
         }
         @foreach (var draft in drafts) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Not="Not income I can plan on" OnNot="() => DismissAsync(draft)" /> }
     </section>

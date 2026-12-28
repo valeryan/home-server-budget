@@ -2,7 +2,7 @@
 @page "/setup/recurring/{Id:int}"
 @inherits SetupPage
 
-<SetupHead Title="@(Id is null ? "Add recurring item" : item?.Name ?? "Recurring item")" Back="setup/recurring">
+<SetupHead Title="@(Id is null ? "Add recurring item" : item?.Name ?? "Recurring item")" Back="@BackTo("setup/recurring")">
     @if (item is not null)
     {
         <span class="pill">@Show.Label(item.Kind)</span>
@@ -189,7 +189,8 @@ else if (loaded)
         else if (!loaded)
         {
             first = Clock.Today;
-            fromId = toId = accounts.FirstOrDefault(a => a is { Use: AccountUse.Budgeted, IsRetired: false })?.Id;
+            fromId = toId = (accounts.Find(a => a.Id == GuideAccount) ?? accounts.FirstOrDefault(a => a is { Use: AccountUse.Budgeted, IsRetired: false }))?.Id;
+            if (Guide == 3) kind = ItemKind.Income;
             KindChanged();
         }
         loaded = true;
@@ -220,12 +221,12 @@ else if (loaded)
         var from = saved is null ? (DateOnly?)null : TermsChanged ? since : saved.From;
         var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, categoryId, payeeId);
         if (!await TryAsync(() => Store.SaveItemAsync(Id, form), "Saved.")) return;
-        if (Id is null) Navigation.NavigateTo("setup/recurring");
+        if (Id is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/recurring"));
         else await LoadAsync();
     }
 
     private async Task DeleteAsync()
     {
-        if (await TryAsync(() => Store.DeleteItemAsync(item!.Id))) Navigation.NavigateTo("setup/recurring");
+        if (await TryAsync(() => Store.DeleteItemAsync(item!.Id))) Navigation.NavigateTo(BackTo("setup/recurring"));
     }
 }

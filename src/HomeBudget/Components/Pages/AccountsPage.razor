@@ -23,12 +23,12 @@
                     <span class="ico"><Icon Name="@Show.Icon(account.Type)" /></span>
                     <span><b>@account.Name</b><br /><span class="sm mut">@Show.Label(account.Type)@(account.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span></span>
                     <span><b>@(view is null ? Show.Label(account.Use) : $"Budgeted, {Show.AtATime(Length(account))}")</b>@if (count > 0) { <span class="pill warn">@count to review</span> }<br />
-                        <span class="sm mut">@(view is null ? "Its transactions stay out of your way" : view.Period.Start > Clock.Today ? $"Starts {Show.Day(view.Period.Start)}" : Show.Period(view.Period))</span></span>
+                        <span class="sm mut">@(view is null ? account.Use == AccountUse.Budgeted ? "Choose when its budgets start" : "Its transactions stay out of your way" : view.Period.Start > Clock.Today ? $"Starts {Show.Day(view.Period.Start)}" : Show.Period(view.Period))</span></span>
                     <span class="r"><span class="am">@Show.Money(Amount(account))</span>
                         <span class="sm mut">@(view is null ? $"Updated {(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))}"
                             : account.IsDebt ? $"About {Show.Money(-view.Budget.ExpectedLeft)} on {Show.Day(view.Period.End)}" : $"{Show.Money(view.Budget.ExpectedLeft)} left on {Show.Day(view.Period.End)}")</span></span>
                     <span class="act">
-                        <button type="button" class="sec" aria-label="@(view is null ? "Start a budget for" : "Dates for") @account.Name" @onclick="() => (dates, toast) = (account, null)">@(view is null ? "Budget this" : "Dates")</button>
+                        <button type="button" class="sec" aria-label="@(view is null ? "Start a budget for" : "Dates for") @account.Name" @onclick="() => (dates, toast) = (account, null)">@(view is not null ? "Dates" : account.Use == AccountUse.Budgeted ? "Set the dates" : "Budget this")</button>
                         @if (view is not null) { <a class="pri" href="spending/@account.Id" aria-label="Open the budget for @account.Name">Open budget</a> }
                         else if (account.IsDebt) { <a class="sec" href="accounts/@account.Id" aria-label="See the payoff for @account.Name">See payoff</a> }
                     </span>

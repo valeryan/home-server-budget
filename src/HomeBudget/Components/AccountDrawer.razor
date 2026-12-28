@@ -1,0 +1,33 @@
+@* What an account is called and what kind it is, without leaving the page. *@
+@inherits SetupPage
+@inject BudgetChanges Changes
+
+<Drawer Title="Edit account" Subtitle="@Account.Name" OnClose="OnClose">
+    <form class="col" @onsubmit="SaveAsync">
+        <div class="fd"><label for="called">Name</label><input id="called" class="in" maxlength="100" @bind="name" /></div>
+        <div class="fd"><label for="kind">Type</label>
+            <select id="kind" class="in" @bind="type">@foreach (var choice in Enum.GetValues<AccountType>()) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+        <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
+        <Notice Problem="@Problem" />
+        <div class="act"><button type="submit" class="pri" disabled="@IsSaving">Save</button></div>
+    </form>
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private string? name;
+    private AccountType type;
+    private decimal? rate;
+
+    protected override void OnInitialized() => (name, type, rate) = (Account.Name, Account.Type, Account.InterestRate);
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(() => Store.DescribeAccountAsync(Account.Id, name ?? "", type, rate))) return;
+        Changes.Announce();
+        await OnDone.InvokeAsync();
+    }
+}

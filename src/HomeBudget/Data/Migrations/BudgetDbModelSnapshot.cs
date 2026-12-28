@@ -103,6 +103,9 @@ namespace HomeBudget.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AccountsChosen")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTimeOffset?>("LastChecked")
                         .HasColumnType("TEXT");
 

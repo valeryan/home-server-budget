@@ -1,0 +1,33 @@
+@* What an account is used for, one press each. *@
+<div class="seg use" role="group" aria-label="Use @Name for">
+    @foreach (var choice in Choices)
+    {
+        <button type="button" class="@(choice == Value ? choice is null ? "on" : "on yes" : "")" aria-pressed="@(choice == Value ? "true" : "false")" disabled="@Disabled"
+                @onclick="() => choice == Value ? Task.CompletedTask : OnChoose.InvokeAsync(choice)">@(choice is { } use ? Show.Label(use) : "Not used")</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = "";
+    [Parameter, EditorRequired] public AccountType Type { get; set; }
+
+    /// <summary>Null when it isn't used.</summary>
+    [Parameter] public AccountUse? Value { get; set; }
+
+    /// <summary>One added by hand is always used for something.</summary>
+    [Parameter] public bool CanBeUnused { get; set; } = true;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<AccountUse?> OnChoose { get; set; }
+
+    private IEnumerable<AccountUse?> Choices
+    {
+        get
+        {
+            var usual = Account.IsDebtType(Type) ? AccountUse.Payoff : AccountUse.BalanceOnly;
+            yield return AccountUse.Budgeted;
+            yield return usual;
+            if (Value is { } other && other != AccountUse.Budgeted && other != usual) yield return other;
+            if (CanBeUnused) yield return null;
+        }
+    }
+}

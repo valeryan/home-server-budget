@@ -78,7 +78,7 @@ else if (loaded && account is not null && payoff is not null)
             }
         </section>
     </div>
-    @if (account.Use != AccountUse.Budgeted)
+    @if (account.FirstBudgetStart is null)
     {
         <section class="card row">
             <span class="grow"><b>Want to plan what goes on it?</b><span class="sm mut">Give it a budget and its transactions get a page of their own. You can stop any time.</span></span>

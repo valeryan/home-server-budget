@@ -2,7 +2,7 @@
 @page "/setup/accounts/{Id:int}"
 @inherits SetupPage
 
-<SetupHead Title="@(Id is null ? "Add account" : account?.Name ?? "Account")" Back="setup/accounts">
+<SetupHead Title="@(Id is null ? "Add account" : account?.Name ?? "Account")" Back="@BackTo("setup/accounts")">
     @if (account?.IsRetired == true)
     {
         <span class="pill">Retired</span>
@@ -41,11 +41,11 @@ else if (loaded)
         }
         <div class="two">
             <div class="fd">
-                <label for="use">How to treat it</label>
+                <label for="use">Use it for</label>
                 <select id="use" class="in" @bind="use">
-                    <option value="@AccountUse.Budgeted">Budget it</option>
-                    <option value="@AccountUse.Payoff">Track the payoff</option>
-                    <option value="@AccountUse.BalanceOnly">Just show the balance</option>
+                    <option value="@AccountUse.Budgeted">Budget</option>
+                    <option value="@AccountUse.Payoff">Payoff</option>
+                    <option value="@AccountUse.BalanceOnly">Balance only</option>
                 </select>
             </div>
             <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
@@ -176,7 +176,7 @@ else if (loaded)
         int id = 0;
         var form = new AccountForm(name ?? "", type, use, IsDebt ? -balance : balance, balanceDate, rate, start, length);
         if (!await TryAsync(async () => id = await Store.SaveAccountAsync(Id, form), "Saved.")) return;
-        if (Id is null) Navigation.NavigateTo("setup/accounts");
+        if (Id is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/accounts"));
         else await LoadAsync();
     }
 
@@ -187,6 +187,6 @@ else if (loaded)
 
     private async Task DeleteAsync()
     {
-        if (await TryAsync(() => Store.DeleteAccountAsync(account!.Id))) Navigation.NavigateTo("setup/accounts");
+        if (await TryAsync(() => Store.DeleteAccountAsync(account!.Id))) Navigation.NavigateTo(BackTo("setup/accounts"));
     }
 }

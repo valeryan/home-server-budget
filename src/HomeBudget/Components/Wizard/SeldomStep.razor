@@ -30,7 +30,7 @@
             @foreach (var item in there)
             {
                 var terms = item.TermsOn(Clock.Today);
-                <li class="cr"><span><a href="setup/recurring/@item.Id">@item.Name</a><br /><span class="sm mut">@Show.Schedule(terms.Schedule)</span></span><span class="am">@Show.Money(terms.Amount)</span></li>
+                <li class="cr"><span><a href="setup/recurring/@item.Id?guide=6&account=@Account.Id">@item.Name</a><br /><span class="sm mut">@Show.Schedule(terms.Schedule)</span></span><span class="am">@Show.Money(terms.Amount)</span></li>
             }
         </ul>
     </section>

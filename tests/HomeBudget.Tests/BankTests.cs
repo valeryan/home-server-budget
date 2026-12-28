@@ -203,6 +203,92 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.DoesNotContain("the secret", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(Path.Combine(folder, "budget.db"))));
     }
 
+    // Choosing what to use
+
+    private async Task<int> SeenAsync(string id)
+    {
+        await using var db = CreateDbContext();
+        return (await db.BankAccounts.SingleAsync(a => a.ExternalId == id)).Id;
+    }
+
+    [Fact]
+    public async Task Choosing_a_use_adds_the_account_and_changing_it_keeps_it()
+    {
+        bank.Accounts.Add(new("X", "Everyday Checking (XXXXXXX1234)", 250, D("2026-12-28"), [Sent("1", "2026-12-20", -20, "SHOP")]));
+        bank.Accounts.Add(new("L", "Truck", -9000, D("2026-12-28"), []));
+        await sync.ConnectAsync("a token");
+        Assert.Empty(await setup.AccountsAsync());
+
+        await sync.ChooseAsync(await SeenAsync("X"), AccountUse.Budgeted);
+        await sync.ChooseAsync(await SeenAsync("L"), AccountUse.Payoff);
+        var accounts = await setup.AccountsAsync();
+        Assert.Equal([("Everyday Checking", AccountType.Checking, AccountUse.Budgeted), ("Truck", AccountType.Loan, AccountUse.Payoff)], accounts.Select(a => (a.Name, a.Type, a.Use)));
+        // Its dates come later, and until then it just has no budgets.
+        Assert.Empty((await spending.LoadAsync()).Budgeted);
+
+        await setup.DescribeAccountAsync(accounts[0].Id, "House money", AccountType.Checking, null);
+        await sync.ChooseAsync(await SeenAsync("X"), AccountUse.BalanceOnly);
+        var after = (await setup.AccountsAsync()).Single(a => a.Type == AccountType.Checking);
+        Assert.Equal((accounts[0].Id, "House money", AccountUse.BalanceOnly), (after.Id, after.Name, after.Use));
+    }
+
+    [Fact]
+    public async Task An_account_that_is_not_used_brings_nothing_in_until_it_is_used_again()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
+        await sync.ChooseAsync(await SeenAsync("C"), null);
+        bank.Sends("C", 700, Sent("1", "2026-12-20", -20, "SHOP"), Sent("2", "2026-12-27", -30, "SHOP"));
+        await sync.CheckNowAsync();
+        var data = await spending.LoadAsync();
+        Assert.Equal(["1"], data.Bank.Select(b => b.ExternalId));
+        Assert.Equal(1000, data.Accounts.Single(a => a.Id == checking).Balance);
+        Assert.Empty(data.Budgeted);
+
+        await sync.ChooseAsync(await SeenAsync("C"), AccountUse.Budgeted);
+        await sync.CheckNowAsync();
+        data = await spending.LoadAsync();
+        Assert.Equal(2, data.Bank.Count);
+        Assert.Equal((checking, D("2026-12-18"), 700m), (data.Budgeted.Single().Id, data.Budgeted.Single().FirstBudgetStart!.Value, data.Budgeted.Single().Balance));
+    }
+
+    [Fact]
+    public async Task An_account_with_bills_says_so_instead_of_being_dropped()
+    {
+        await ConnectAsync();
+        await BillAsync("Power", 80, "2026-12-30");
+        var refused = await Assert.ThrowsAsync<SetupProblem>(async () => await sync.ChooseAsync(await SeenAsync("C"), null));
+        Assert.Contains("Power", refused.Message);
+        Assert.Contains((await spending.LoadAsync()).Accounts, a => a.Id == checking && !a.IsRetired);
+    }
+
+    [Fact]
+    public async Task Choosing_a_use_can_carry_on_an_account_from_before()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
+        bank.Accounts.RemoveAll(a => a.Id == "C");
+        bank.Sends("C2", 900, Sent("n1", "2026-12-20", -20, "SHOP"));
+        await sync.ConnectAsync("another token");
+        await sync.ChooseAsync(await SeenAsync("C2"), AccountUse.Budgeted, checking);
+        await sync.CheckNowAsync();
+        var data = await spending.LoadAsync();
+        Assert.Equal("n1", data.Bank.Single().ExternalId);
+        Assert.Equal(2, data.Accounts.Count);
+        Assert.Null(data.Connection!.Problem);
+    }
+
+    [Theory]
+    [InlineData("Everyday Checking (XXXXXXX1234)", 5, "Everyday Checking", "1234", AccountType.Checking)]
+    [InlineData("Everyday Checking (XXXXXXX1234)", -5, "Everyday Checking", "1234", AccountType.Checking)]
+    [InlineData("Home Equity LOC ...4321", -5, "Home Equity LOC", "4321", AccountType.LineOfCredit)]
+    [InlineData("Rainy Day Savings", 5, "Rainy Day Savings", null, AccountType.Savings)]
+    [InlineData("2018 Truck", -5, "2018 Truck", null, AccountType.Loan)]
+    [InlineData("Rewards Visa", 0, "Rewards Visa", null, AccountType.CreditCard)]
+    public void The_name_from_the_bank_says_what_an_account_is(string name, int balance, string brief, string? digits, AccountType type)
+    {
+        var account = new BankAccount { ExternalId = "1", Name = name, Balance = balance };
+        Assert.Equal((brief, digits, type), (account.ShortName, account.LastDigits, account.LikelyType));
+    }
+
     // Connecting again
 
     private async Task ReconnectAsync()

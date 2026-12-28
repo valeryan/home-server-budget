@@ -40,7 +40,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await using var db = await databases.CreateDbContextAsync();
         var name = Clean(form.Name);
         if (form.Balance is not { } balance) throw new SetupProblem("Enter the balance as an amount, such as 1250.50.");
-        if (form.InterestRate is < 0 or > 100) throw new SetupProblem("Enter the interest rate as a percentage between 0 and 100.");
+        CheckRate(form.InterestRate);
         if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != id))
             throw new SetupProblem($"There is already an account called {name}.");
 
@@ -67,9 +67,40 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         return account.Id;
     }
 
+    /// <summary>Changes only what an account is used for. Budget dates can come later, and any it had stay for next time.</summary>
+    public async Task SetUseAsync(int id, AccountUse use)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var account = await db.Accounts.FindAsync(id) ?? throw Gone();
+        (account.Use, account.IsRetired) = (use, false);
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>Changes what describes an account, without touching its balance, use or dates.</summary>
+    public async Task DescribeAccountAsync(int id, string name, AccountType type, decimal? interestRate)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        name = Clean(name);
+        CheckRate(interestRate);
+        if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != id)) throw new SetupProblem($"There is already an account called {name}.");
+        var account = await db.Accounts.FindAsync(id) ?? throw Gone();
+        (account.Name, account.Type, account.InterestRate) = (name, type, interestRate);
+        await db.SaveChangesAsync();
+    }
+
+    private static void CheckRate(decimal? rate)
+    {
+        if (rate is < 0 or > 100) throw new SetupProblem("Enter the interest rate as a percentage between 0 and 100.");
+    }
+
     public async Task RetireAccountAsync(int id, bool retired)
     {
         await using var db = await databases.CreateDbContextAsync();
+        await RetireAccountAsync(db, id, retired);
+    }
+
+    public static async Task RetireAccountAsync(BudgetDb db, int id, bool retired)
+    {
         var account = await db.Accounts.FindAsync(id) ?? throw Gone();
         if (retired)
         {

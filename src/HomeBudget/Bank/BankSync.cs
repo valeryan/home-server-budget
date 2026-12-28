@@ -78,24 +78,81 @@ public class BankSync(
     public Task UseAccountAsync(int bankAccountId, int? accountId) => OneAtATimeAsync(async () =>
     {
         await using var db = await databases.CreateDbContextAsync();
+        await UseAccountAsync(db, bankAccountId, accountId);
+    });
+
+    /// <summary>
+    /// Uses one of the bank's accounts for something, or for nothing. Not using it only sets ours aside, so changing
+    /// your mind brings back its name, its dates and everything that was sorted.
+    /// </summary>
+    /// <param name="sameAs">Ours that it really is, if someone said so. Otherwise it gets one of its own.</param>
+    public Task ChooseAsync(int bankAccountId, AccountUse? use, int? sameAs = null) => OneAtATimeAsync(async () =>
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await using var all = await db.Database.BeginTransactionAsync();
+        var from = await db.BankAccounts.Include(a => a.Account).SingleOrDefaultAsync(a => a.Id == bankAccountId)
+            ?? throw new BankProblem("The bank doesn't list this account any more.");
+        if (use is not { } wanted)
+        {
+            if (from.AccountId is { } old) await SetupStore.RetireAccountAsync(db, old, true);
+            await all.CommitAsync();
+            return;
+        }
+
+        var account = from.Account;
+        if (account is null)
+        {
+            var (full, brief) = (from.Name, from.ShortName);
+            var named = await db.Accounts.Include(a => a.BankAccount).Where(a => a.Name == full || a.Name == brief).ToListAsync();
+            account = sameAs is { } id ? await db.Accounts.FindAsync(id) ?? throw new BankProblem("Someone else deleted that account. Open the list again.")
+                : named.Find(a => a.BankAccount is null);
+            if (account is null)
+            {
+                var name = named.Exists(a => a.Name == brief) ? full : brief;
+                if (named.Exists(a => a.Name == name)) throw new BankProblem($"There is already an account called {name}.");
+                account = db.Accounts.Add(new Account
+                {
+                    Name = name.Length > 100 ? name[..100] : name, Type = from.LikelyType, Balance = from.Balance, BalanceDate = clock.Today,
+                }).Entity;
+                await KnownBalance.KeepAsync(db, account);
+                await db.SaveChangesAsync();
+            }
+            await UseAccountAsync(db, bankAccountId, account.Id);
+        }
+        // The bank's own long name was only ever filled in for them.
+        else if (account.Name == from.Name && !await db.Accounts.AnyAsync(a => a.Name == from.ShortName)) account.Name = from.ShortName;
+        (account.Use, account.IsRetired) = (wanted, false);
+        await db.SaveChangesAsync();
+        await all.CommitAsync();
+    });
+
+    /// <summary>Someone is done choosing what to use, so the setup guide can move on.</summary>
+    public async Task SetAccountsChosenAsync()
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await db.BankConnections.ExecuteUpdateAsync(set => set.SetProperty(c => c.AccountsChosen, true));
+    }
+
+    private static async Task UseAccountAsync(BudgetDb db, int bankAccountId, int? accountId)
+    {
         var account = await db.BankAccounts.FindAsync(bankAccountId) ?? throw new BankProblem("The bank doesn't list this account any more.");
         if (account.AccountId == accountId) return;
         if (accountId is not null && await db.BankAccounts.SingleOrDefaultAsync(a => a.AccountId == accountId) is { } before)
         {
             if (!before.IsMissing || account.AccountId is not null) throw new BankProblem("That account is already connected to another one at the bank.");
-            await using var all = await db.Database.BeginTransactionAsync();
+            await using var all = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync() : null;
             db.BankAccounts.Remove(account);
             await db.SaveChangesAsync();
             (before.ExternalId, before.Name, before.Balance, before.IsMissing) = (account.ExternalId, account.Name, account.Balance, false);
             await db.SaveChangesAsync();
-            await all.CommitAsync();
+            if (all is not null) await all.CommitAsync();
             return;
         }
         if (await db.BankTransactions.AnyAsync(t => t.BankAccountId == bankAccountId && t.TransactionId != null))
             throw new BankProblem("Transactions from this account are already in your budgets, so it has to stay connected as it is.");
         account.AccountId = accountId;
         await db.SaveChangesAsync();
-    });
+    }
 
     private async Task OneAtATimeAsync(Func<Task> work)
     {
@@ -145,7 +202,7 @@ public class BankSync(
         }
 
         var today = clock.Today;
-        var used = await db.BankAccounts.Where(a => a.AccountId != null).ToListAsync();
+        var used = await db.BankAccounts.Where(a => a.Account != null && !a.Account.IsRetired).ToListAsync();
         var oldest = today.AddDays(1 - bank.DaysOfHistory);
         var start = used.Count == 0 ? today
             : used.Min(a => a.LoadedThrough is { } loaded && loaded.AddDays(-OverlapDays) > oldest ? loaded.AddDays(-OverlapDays) : oldest);
@@ -178,8 +235,8 @@ public class BankSync(
             if (!known.TryGetValue(from.Id, out var account))
                 known[from.Id] = account = db.BankAccounts.Add(new BankAccount { ExternalId = from.Id, Name = from.Name }).Entity;
             (account.Name, account.Balance) = (from.Name, from.Balance);
-            if (account.Account is null) continue;
-            account.Account.Balance = from.Balance;
+            if (!account.IsUsed) continue;
+            account.Account!.Balance = from.Balance;
             account.Account.BalanceDate = from.BalanceDate;
             await KnownBalance.KeepAsync(db, account.Account);
             account.LoadedThrough = clock.Today;
@@ -188,16 +245,16 @@ public class BankSync(
         foreach (var group in feeds.SelectMany(feed => feed.Accounts).GroupBy(from => from.Id))
         {
             var account = known[group.Key];
-            if (account.Account is null) continue;
+            if (!account.IsUsed) continue;
             await SaveTransactionsAsync(db, account, group.SelectMany(from => from.Transactions).DistinctBy(from => from.Id).ToList());
         }
 
         foreach (var account in known.Values) account.IsMissing = feeds.All(feed => feed.Accounts.All(from => from.Id != account.ExternalId));
         connection.LastChecked = clock.Now;
         var problems = feeds.SelectMany(feed => feed.Problems).Distinct().ToList();
-        var missing = known.Values.Where(a => a is { AccountId: not null, IsMissing: true }).Select(a => a.Account!.Name).Order().ToList();
+        var missing = known.Values.Where(a => a is { IsUsed: true, IsMissing: true }).Select(a => a.Account!.Name).Order().ToList();
         if (missing.Count > 0)
-            problems.Add($"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, open each account in Setup, Bank and say which one it is.");
+            problems.Add($"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, say which one each is under Setup, Bank.");
         var problem = string.Join(" ", problems);
         connection.Problem = problem.Length == 0 ? null : problem.Length > 500 ? problem[..500] : problem;
 

@@ -163,6 +163,21 @@ div.open { display: grid; gap: 14px; }
 .seg button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--ink2); font-size: 14px; font-weight: 600; }
 .seg button:hover { color: var(--ink); }
 .seg button.on { background: var(--on); color: var(--ink); }
+.seg button.on.yes { background: var(--pri); color: var(--prit); }
+
+/* Accounts and what each is used for */
+.uses { margin: 12px 0 0; padding: 0; list-style: none; }
+.uses > li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 318px; gap: 6px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--l1); }
+.uses .who { display: grid; gap: 2px; justify-items: start; overflow-wrap: anywhere; }
+.uses .no b, .uses .no .am { color: var(--mut); font-weight: 500; }
+.tick { display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--l2); border-radius: 50%; }
+.tick:has(.icon) { border-color: transparent; background: var(--pri); color: var(--prit); }
+.tick .icon { width: 16px; height: 16px; }
+.ed1 { display: inline-grid; place-items: center; width: 34px; height: 30px; margin: -6px 0; border: 0; border-radius: 8px; background: none; color: var(--mut); vertical-align: middle; }
+.ed1:hover { background: var(--chip); color: var(--ink); }
+.ed1 .icon { width: 16px; height: 16px; }
+.same { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.same .in { width: auto; max-width: 100%; }
 .bk { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; color: var(--mut); font-size: 14px; }
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
 .tile { display: grid; gap: 5px; align-content: start; padding: 18px 20px; }
@@ -476,6 +491,8 @@ summary { min-height: 32px; cursor: pointer; }
   .tb { font-size: 14px; }
   .tb th, .tb td { padding-inline: 5px; }
   .hp { display: none; }
+  .uses > li { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px 12px; }
+  .uses .use { grid-column: 1 / -1; display: flex; }
   .nav { gap: 0; }
   .nav a { flex: none; gap: 5px; padding: 0 8px; font-size: 14px; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
