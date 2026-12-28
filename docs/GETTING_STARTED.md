@@ -16,8 +16,8 @@ Go to:
 
 `https://${HOST}/admin`
 
-Log in. If you have no user yet, create one from the server first (the website's signup form
-is disabled):
+Log in. If you have no user yet, create the first one from the server. This can only be
+done from the command line:
 
 ```bash
 docker compose exec payload npm run create-admin

@@ -30,16 +30,16 @@ describe('anonymous access', () => {
     }
   })
 
-  it('rejects anonymous signup over HTTP but allows it from server code', async () => {
+  it('cannot create the first user, but a logged-in user can create users', async () => {
     const { collections } = await config
-    const [hook] = collections.find((c) => c.slug === 'users')!.hooks.beforeValidate!
-    const signup = (payloadAPI: string) =>
-      hook({ operation: 'create', data: {}, req: { user: null, payloadAPI, t: String } } as never)
+    const users = collections.find((c) => c.slug === 'users')!
 
-    for (const api of ['REST', 'GraphQL']) {
-      expect(() => signup(api)).toThrow()
-    }
-    expect(() => signup('local')).not.toThrow()
+    // Payload runs the first endpoint that matches, so ours must come before the built-in one
+    const endpoint = (users.endpoints || []).find((e) => e.path === '/first-register')!
+    const response = await endpoint.handler({} as never)
+    expect(response.status).toBe(404)
+
+    expect(await users.access.create({ req: { user: { id: '1' } } } as never)).toBe(true)
   })
 
   it('never exposes the bank access token', async () => {
