@@ -1,24 +1,34 @@
 'use client'
 
 import { billKey, validateBill } from '@/domain/import/billRules'
-import type { ImportBill, ImportFrequency, ParsedBill, ParsedSheet } from '@/domain/import/types'
+import type {
+  ImportFrequency,
+  ImportRequest,
+  ImportResult,
+  ParsedBill,
+  ParsedSheet,
+  ParsedWorkbook,
+  SuggestedPayee,
+} from '@/domain/import/types'
 import { formatCurrency } from '@/shared/formatting'
 import Link from 'next/link'
 import { useState } from 'react'
 import controls from '../../_components/styles.module.scss'
 import styles from './styles.module.scss'
 
-interface ImportBillsProps {
+interface ImportBudgetProps {
   accounts: { id: string; name: string }[]
+  /** Empty when there are no accounts yet */
   defaultAccountId: string
   incomeCategories: string[]
   expenseCategories: string[]
+  existingPayees: string[]
   /** billKey of every recurring item already in the app */
   existing: string[]
 }
 
 const FREQUENCIES: [ImportFrequency, string][] = [
-  ['biweekly', 'Every 2 weeks'],
+  ['paycheck', 'Every paycheck'],
   ['monthly', 'Monthly'],
   ['quarterly', 'Quarterly'],
   ['annually', 'Yearly'],
@@ -29,39 +39,51 @@ async function readError(response: Response): Promise<string> {
   return body?.error ?? 'Something went wrong. Please try again.'
 }
 
-export function ImportBills({
+export function ImportBudget({
   accounts,
   defaultAccountId,
   incomeCategories,
   expenseCategories,
+  existingPayees,
   existing,
-}: ImportBillsProps) {
+}: ImportBudgetProps) {
   const [accountId, setAccountId] = useState(defaultAccountId)
-  /** Bills on the open tab paid from another account, by row */
-  const [accountOverrides, setAccountOverrides] = useState<Record<number, string>>({})
+  const [accountName, setAccountName] = useState('Checking')
+  const [balance, setBalance] = useState('')
+  const [payday, setPayday] = useState('')
+  const [useDueDates, setUseDueDates] = useState(true)
   const [sheets, setSheets] = useState<ParsedSheet[]>([])
   const [sheetIndex, setSheetIndex] = useState(0)
+  /** Payees not in the app yet, and which of them to add */
+  const [payees, setPayees] = useState<(SuggestedPayee & { include: boolean })[]>([])
   const [addCategories, setAddCategories] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<{ created: number; skipped: string[] } | null>(null)
+  const [result, setResult] = useState<ImportResult | null>(null)
 
   const existingKeys = new Set(existing)
-  const accountFor = (index: number) => accountOverrides[index] ?? accountId
-  const alreadyAdded = (bill: ParsedBill, index: number) =>
-    existingKeys.has(billKey(accountFor(index), bill))
+  const alreadyAdded = (bill: ParsedBill) => existingKeys.has(billKey(accountId, bill))
 
   const sheet = sheets[sheetIndex]
-  const selected: ImportBill[] = (sheet?.bills ?? []).flatMap((bill, index) =>
-    bill.include && !alreadyAdded(bill, index) ? { ...bill, accountId: accountFor(index) } : [],
-  )
+  const selected = (sheet?.bills ?? []).filter((bill) => bill.include && !alreadyAdded(bill))
+  const dueCount = (sheet?.bills ?? []).filter((bill) => bill.due).length
+  // Lines like Dining often have no planned amount, but transactions still need the category
+  const knownCategories = new Set(expenseCategories.map((name) => name.toLowerCase()))
+  const spareCategories = (sheet?.bills ?? [])
+    .filter((bill) => bill.expenseMode === 'fund' && !bill.include && !bill.amount)
+    .map((bill) => bill.categoryName)
+    .filter((name) => name.trim() && !knownCategories.has(name.toLowerCase()))
 
-  // Lines like Dining often have no planned amount but still have transactions filed under them
-  const unpriced = (sheet?.bills ?? []).filter((bill) => !bill.include && !bill.amount)
-
-  const openSheet = (index: number) => {
-    setSheetIndex(index)
-    setAccountOverrides({})
+  const applyDueDates = (use: boolean, all: ParsedSheet[]) => {
+    setUseDueDates(use)
+    setSheets(
+      all.map((item) => ({
+        ...item,
+        bills: item.bills.map((bill) =>
+          bill.due ? { ...bill, ...(use ? bill.due : { frequency: 'paycheck', date: '' }) } : bill,
+        ),
+      })),
+    )
   }
 
   const upload = async (file: File) => {
@@ -73,9 +95,15 @@ export function ImportBills({
       body.set('file', file)
       const response = await fetch('/api/frontend/import/sheet', { method: 'POST', body })
       if (!response.ok) throw new Error(await readError(response))
-      const parsed = ((await response.json()) as { sheets: ParsedSheet[] }).sheets
-      setSheets(parsed)
-      openSheet(0)
+      const parsed = (await response.json()) as ParsedWorkbook
+      const known = new Set(existingPayees.map((name) => name.toLowerCase()))
+      applyDueDates(true, parsed.sheets)
+      setPayees(
+        parsed.payees
+          .filter(({ name }) => !known.has(name.toLowerCase()))
+          .map((payee) => ({ ...payee, include: payee.count > 1 })),
+      )
+      setSheetIndex(0)
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'The upload failed.')
     } finally {
@@ -84,7 +112,11 @@ export function ImportBills({
   }
 
   const save = async () => {
-    const problem = selected.map(validateBill).find(Boolean)
+    const problem =
+      (!accountId && !accountName.trim() && 'Name the account.') ||
+      (!accountId && balance.trim() === '' && 'Enter the account balance.') ||
+      (!payday && 'Enter a payday.') ||
+      selected.map(validateBill).find(Boolean)
     if (problem) {
       setError(problem)
       return
@@ -92,15 +124,16 @@ export function ImportBills({
     setBusy(true)
     setError(null)
     try {
-      const response = await fetch('/api/frontend/import/bills', {
+      const response = await fetch('/api/frontend/import/budget', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          account: accountId ? { id: accountId } : { name: accountName, balance: Number(balance) },
+          payday,
           bills: selected,
-          categories: addCategories
-            ? unpriced.map(({ itemType, name }) => ({ itemType, name }))
-            : [],
-        }),
+          categories: addCategories ? spareCategories : [],
+          payees: payees.filter((payee) => payee.include).map((payee) => payee.name),
+        } satisfies ImportRequest),
       })
       if (!response.ok) throw new Error(await readError(response))
       setResult(await response.json())
@@ -133,7 +166,7 @@ export function ImportBills({
           <p className={controls.meta}>Already there, so skipped: {result.skipped.join(', ')}.</p>
         )}
         <div className={controls.actions}>
-          <Link className="budget-button" href={`/?account=${accountId}`}>
+          <Link className="budget-button" href={`/?account=${result.accountId}`}>
             See the budget
           </Link>
           <Link className="budget-button-secondary" href="/admin/collections/recurring-items">
@@ -162,15 +195,13 @@ export function ImportBills({
                 <th>Amount</th>
                 {itemType === 'expense' && <th>Kind</th>}
                 <th>Category</th>
-                <th>Account</th>
                 <th>How often</th>
                 <th>A date it happens</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(({ bill, index }) => {
-                const added = alreadyAdded(bill, index)
-                const note = added ? 'Already in the app' : bill.note
+                const added = alreadyAdded(bill)
                 return (
                   <tr key={index} className={bill.include && !added ? undefined : styles.off}>
                     <td>
@@ -188,7 +219,7 @@ export function ImportBills({
                         value={bill.name}
                         onChange={(e) => change(index, { name: e.target.value })}
                       />
-                      {note && <span className={styles.note}>{note}</span>}
+                      {added && <span className={styles.note}>Already in the app</span>}
                     </td>
                     <td>
                       <input
@@ -227,21 +258,6 @@ export function ImportBills({
                     </td>
                     <td>
                       <select
-                        aria-label={`Account for ${bill.name}`}
-                        value={accountFor(index)}
-                        onChange={(e) =>
-                          setAccountOverrides({ ...accountOverrides, [index]: e.target.value })
-                        }
-                      >
-                        {accounts.map((account) => (
-                          <option key={account.id} value={account.id}>
-                            {account.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <select
                         aria-label={`How often for ${bill.name}`}
                         value={bill.frequency}
                         onChange={(e) =>
@@ -256,12 +272,14 @@ export function ImportBills({
                       </select>
                     </td>
                     <td>
-                      <input
-                        aria-label={`Date for ${bill.name}`}
-                        type="date"
-                        value={bill.firstDate}
-                        onChange={(e) => change(index, { firstDate: e.target.value })}
-                      />
+                      {bill.frequency !== 'paycheck' && (
+                        <input
+                          aria-label={`Date for ${bill.name}`}
+                          type="date"
+                          value={bill.date}
+                          onChange={(e) => change(index, { date: e.target.value })}
+                        />
+                      )}
                     </td>
                   </tr>
                 )
@@ -273,9 +291,103 @@ export function ImportBills({
     )
   }
 
+  const renderPayees = () => {
+    if (payees.length === 0) return null
+    const boxes = (repeated: boolean) => (
+      <div className={styles.payees}>
+        {payees.map(({ name, count, include }, index) =>
+          count > 1 === repeated ? (
+            <label key={name} className={styles.option}>
+              <input
+                type="checkbox"
+                checked={include}
+                onChange={(e) =>
+                  setPayees(
+                    payees.map((payee, i) =>
+                      i === index ? { ...payee, include: e.target.checked } : payee,
+                    ),
+                  )
+                }
+              />
+              {name}
+              {repeated && <span className={controls.meta}>{count}</span>}
+            </label>
+          ) : null,
+        )}
+      </div>
+    )
+    const once = payees.filter((payee) => payee.count === 1).length
+
+    return (
+      <section className={styles.panel}>
+        <h2 className="budget-section-title">
+          Payees ({payees.filter((payee) => payee.include).length} to add)
+        </h2>
+        <p className={controls.meta}>
+          Names from the Payee column of every tab, with how often each was used.
+        </p>
+        {boxes(true)}
+        {once > 0 && (
+          <details>
+            <summary>{once} used only once</summary>
+            {boxes(false)}
+          </details>
+        )}
+      </section>
+    )
+  }
+
   return (
     <div className={styles.layout}>
       <section className={`${styles.panel} ${controls.controls}`}>
+        {accounts.length > 0 && (
+          <label className={controls.field}>
+            <span className={controls.label}>Account</span>
+            <select
+              className={controls.select}
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+            >
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.name}
+                </option>
+              ))}
+              <option value="">New account</option>
+            </select>
+          </label>
+        )}
+        {!accountId && (
+          <>
+            <label className={controls.field}>
+              <span className={controls.label}>Account your pay goes into</span>
+              <input
+                className={controls.input}
+                value={accountName}
+                onChange={(e) => setAccountName(e.target.value)}
+              />
+            </label>
+            <label className={controls.field}>
+              <span className={controls.label}>Its balance today</span>
+              <input
+                className={controls.input}
+                type="number"
+                step="0.01"
+                value={balance}
+                onChange={(e) => setBalance(e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        <label className={controls.field}>
+          <span className={controls.label}>A payday (repeats every 2 weeks)</span>
+          <input
+            className={controls.input}
+            type="date"
+            value={payday}
+            onChange={(e) => setPayday(e.target.value)}
+          />
+        </label>
         <label className={controls.field}>
           <span className={controls.label}>Spreadsheet (.xlsx)</span>
           <input
@@ -289,27 +401,13 @@ export function ImportBills({
             }}
           />
         </label>
-        <label className={controls.field}>
-          <span className={controls.label}>Main account</span>
-          <select
-            className={controls.select}
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-          >
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </label>
         {sheets.length > 1 && (
           <label className={controls.field}>
-            <span className={controls.label}>Read from</span>
+            <span className={controls.label}>Tab</span>
             <select
               className={controls.select}
               value={sheetIndex}
-              onChange={(e) => openSheet(Number(e.target.value))}
+              onChange={(e) => setSheetIndex(Number(e.target.value))}
             >
               {sheets.map((item, index) => (
                 <option key={item.name} value={index}>
@@ -333,19 +431,31 @@ export function ImportBills({
               <option key={name} value={name} />
             ))}
           </datalist>
+          {dueCount > 0 && (
+            <label className={styles.option}>
+              <input
+                type="checkbox"
+                checked={useDueDates}
+                onChange={(e) => applyDueDates(e.target.checked, sheets)}
+              />
+              The column after Difference has a day or date on {dueCount} lines. Use them as due
+              dates
+            </label>
+          )}
           {renderGroup('income', 'Income')}
           {renderGroup('expense', 'Bills and spending')}
-          {unpriced.length > 0 && (
+          {spareCategories.length > 0 && (
             <label className={styles.option}>
               <input
                 type="checkbox"
                 checked={addCategories}
                 onChange={(e) => setAddCategories(e.target.checked)}
               />
-              Also add the {unpriced.length} lines without an amount as categories, so transactions
-              can be filed under them
+              Also add categories for {spareCategories.join(', ')}, which have no amount in the
+              sheet
             </label>
           )}
+          {renderPayees()}
           <p className={controls.meta}>
             Use a spending pot for things like groceries, where several purchases come out of one
             amount. Everything in its category counts toward it.

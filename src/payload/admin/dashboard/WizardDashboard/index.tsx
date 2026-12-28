@@ -27,6 +27,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
   onComplete,
 }) => {
   const [currentStep, setCurrentStep] = useState<StepKey>('categories')
+  const [byHand, setByHand] = useState(status.accounts > 0 || status.recurringItems > 0)
   const [incomeCategories, setIncomeCategories] = useState<{ id: string; name: string }[]>([])
   const [expenseCategories, setExpenseCategories] = useState<{ id: string; name: string }[]>([])
   const [payees, setPayees] = useState<{ id: string; name: string; description?: string }[]>([])
@@ -175,13 +176,48 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
 
   const canCompleteWizard = steps.every((s) => s.complete)
 
+  if (!byHand) {
+    return (
+      <Gutter>
+        <div className={styles.header}>
+          <h1 className={styles.title}>Setup Guide</h1>
+          <p className={styles.intro}>
+            How would you like to start? You can change everything afterwards.
+          </p>
+        </div>
+        <div className={styles.twoColGrid}>
+          <div className={styles.card}>
+            <h2 className={styles.sectionTitle}>Use a weekly budget spreadsheet</h2>
+            <p className={styles.sectionDesc}>
+              If you budget in a copy of the Vertex42 weekly budget template, upload it to bring in
+              your income, bills and payees in one go.
+            </p>
+            <a className="btn btn--style-primary btn--size-medium" href="/import">
+              Upload a spreadsheet
+            </a>
+          </div>
+          <div className={styles.card}>
+            <h2 className={styles.sectionTitle}>Set up by hand</h2>
+            <p className={styles.sectionDesc}>
+              Add your categories, payees, accounts and recurring items step by step.
+            </p>
+            <button className="btn btn--style-secondary btn--size-medium" onClick={() => setByHand(true)}>
+              Start step by step
+            </button>
+          </div>
+        </div>
+      </Gutter>
+    )
+  }
+
   return (
     <>
     <Gutter>
       <div className={styles.header}>
         <h1 className={styles.title}>Setup Guide</h1>
         <p className={styles.intro}>
-          Let&apos;s configure your budget system step by step. Progress saves as you go.
+          Let&apos;s configure your budget system step by step. Progress saves as you go.{' '}
+          <a href="/import">Use a spreadsheet instead</a>.
         </p>
       </div>
 
@@ -410,8 +446,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
         <div className={styles.stepPanel}>
           <h2 className={styles.sectionTitle}>Step 4: Recurring Items</h2>
           <p className={styles.sectionDesc}>
-            Add your recurring income, expenses, and transfers. Or{' '}
-            <a href="/import">import them from a spreadsheet</a>.
+            Add your recurring income, expenses, and transfers.
           </p>
           <div className={styles.card}>
             <div className={styles.cardHeaderRow}>

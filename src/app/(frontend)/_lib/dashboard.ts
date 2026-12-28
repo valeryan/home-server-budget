@@ -370,6 +370,9 @@ export async function getFrontendDashboardData(args?: {
     payload.find({ collection: 'accounts', sort: 'name', limit: 100 }),
   ])
 
+  // Setup starts in admin until there is something to show here
+  if (!wizardComplete && accountsResult.totalDocs === 0) redirect('/admin')
+
   const accounts = accountsResult.docs.map((account) => ({
     id: account.id,
     name: account.name,

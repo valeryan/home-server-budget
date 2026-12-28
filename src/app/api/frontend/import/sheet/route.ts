@@ -1,4 +1,5 @@
-import { parseWorkbook } from '@/domain/import/parseWorkbook'
+import { parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
+import type { ParsedWorkbook } from '@/domain/import/types'
 import { getPayloadClient } from '@/payload/client'
 import { NextRequest, NextResponse } from 'next/server'
 import readExcelFile from 'read-excel-file/node'
@@ -35,13 +36,22 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const sheets = parseWorkbook(tabs.map((tab) => ({ name: tab.sheet, rows: tab.data })))
-  if (sheets.length === 0) {
+  const budgetTabs = tabs.flatMap((tab) => {
+    const sheet = parseBudgetSheet(tab.sheet, tab.data)
+    return sheet ? { sheet, rows: tab.data } : []
+  })
+  if (budgetTabs.length === 0) {
     return NextResponse.json(
-      { error: 'No tab in that file has the INCOME and EXPENSES lists from the budget template.' },
+      {
+        error:
+          'No tab in that file has the INCOME and EXPENSES lists from the weekly budget template.',
+      },
       { status: 400 },
     )
   }
 
-  return NextResponse.json({ sheets })
+  return NextResponse.json({
+    sheets: budgetTabs.map(({ sheet }) => sheet),
+    payees: suggestPayees(budgetTabs.map(({ rows }) => rows)),
+  } satisfies ParsedWorkbook)
 }

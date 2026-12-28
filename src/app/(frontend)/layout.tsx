@@ -35,18 +35,6 @@ export default async function RootLayout(props: { children: React.ReactNode }) {
     redirect('/admin/login')
   }
 
-  // If wizard not complete and no accounts exist, send to admin to finish setup
-  const [settings, accounts] = await Promise.all([
-    payload.find({ collection: 'app-settings', limit: 1 }),
-    payload.find({ collection: 'accounts', limit: 1 }),
-  ])
-  const wizardComplete = Boolean(settings.docs[0]?.wizardComplete)
-  const hasAccounts = accounts.totalDocs > 0
-
-  if (!wizardComplete && !hasAccounts) {
-    redirect('/admin')
-  }
-
   return (
     <html lang="en">
       <body className={`${sans.variable} ${display.variable} frontendBody`}>

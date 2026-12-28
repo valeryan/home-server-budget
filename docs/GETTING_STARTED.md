@@ -27,6 +27,26 @@ docker compose exec payload npm run create-admin
 
 The admin dashboard opens into a setup wizard until setup is marked complete.
 
+It starts by asking whether to use a spreadsheet or set up by hand.
+
+### Use a spreadsheet
+
+If you budget in a copy of the [Vertex42 weekly budget template](https://www.vertex42.com/ExcelTemplates/weekly-budget.html), upload it as an `.xlsx` file and pick a tab. The app reads the income and expense lists and creates:
+
+- a checking account, if you don't have one yet
+- two-week budget periods, counted from a payday you enter
+- a recurring item for each line with an amount
+- the payees you pick from the names in the Payee columns
+- any categories those need
+
+The template files transactions under its expense lines. The app keeps categories separate, so each line gets a suggested category that you can change. Spending pots such as groceries get a category of their own, because everything in it counts toward the pot.
+
+Lines are set to every paycheck unless you change them. If the column after Difference holds days of the month or dates, you can use them as due dates. Transactions and account balances are not imported.
+
+You check and edit the list before it is saved. Running the import again skips what is already there. It stays available later as **Import Spreadsheet** on the dashboard.
+
+### Set up by hand
+
 Work through these sections:
 
 1. Categories
@@ -66,18 +86,6 @@ Each recurring item can include:
 - category
 - payee
 - source or destination account
-
-### Import from a spreadsheet
-
-If you already budget in a copy of the Vertex42 weekly budget template, open **Import Bills** from the dashboard and upload the `.xlsx` file. Add the account first, because imported items belong to it.
-
-The import reads the income and expense lists: names, budgeted amounts, and due dates from the column after Difference or from names like `HOA, 1,4,7,10`. Each line becomes a recurring item and a category of the same name. Transactions and account balances are not imported.
-
-- If the workbook has `1st` and `2nd` tabs, they are combined with `Template` into one list of usual bills. Otherwise pick a tab.
-- Tabs named for a pay date, such as `12-17-2026`, set the paycheck schedule. Their actual totals are only used to point out bills that look wrong.
-- Choose another account for any bill the main account doesn't pay.
-
-Check the guesses before saving. Items an account already has are skipped.
 
 ## 5. Create Budgets
 

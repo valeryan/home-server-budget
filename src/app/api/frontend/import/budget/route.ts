@@ -1,4 +1,4 @@
-import { createBills } from '@/domain/import/createBills'
+import { importBudget } from '@/domain/import/importBudget'
 import { getPayloadClient } from '@/payload/client'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -10,12 +10,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const { bills, categories = [] } = await request.json()
-    if (!Array.isArray(bills) || !Array.isArray(categories) || bills.length === 0) {
-      return NextResponse.json({ error: 'Choose at least one bill.' }, { status: 400 })
-    }
-
-    return NextResponse.json(await createBills(payload, bills, categories), { status: 201 })
+    return NextResponse.json(await importBudget(payload, await request.json()), { status: 201 })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Import failed'
     return NextResponse.json({ error: message }, { status: 400 })
