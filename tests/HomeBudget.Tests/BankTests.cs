@@ -1,0 +1,484 @@
+using System.Net;
+using System.Text;
+using HomeBudget.Bank;
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using HomeBudget.Rules;
+using HomeBudget.Setup;
+using HomeBudget.Spending;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using static HomeBudget.Tests.Make;
+
+namespace HomeBudget.Tests;
+
+/// <summary>
+/// The bank, the rules and recording, all together on a real database. Two-week budgets from December 18, 2026,
+/// seen from noon on December 28.
+/// </summary>
+public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
+{
+    private sealed class Noon : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 28, 18, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    /// <summary>A bank whose answers the test decides.</summary>
+    private sealed class FakeBank : IBankConnector
+    {
+        public List<BankFeedAccount> Accounts { get; } = [];
+        public List<(DateOnly Start, DateOnly End)> Asked { get; } = [];
+        public string? Refuses { get; set; }
+        public int DaysPerRequest => 45;
+        public int DaysOfHistory => 90;
+
+        public Task<string> ConnectAsync(string pasted, CancellationToken stop = default) => Task.FromResult("the secret");
+
+        public Task<BankFeed> ReadAsync(string secret, DateOnly start, DateOnly end, CancellationToken stop = default)
+        {
+            Assert.Equal("the secret", secret);
+            Asked.Add((start, end));
+            if (Refuses is not null) throw new BankProblem(Refuses);
+            return Task.FromResult(new BankFeed([.. Accounts.Select(a => a with
+            {
+                Transactions = [.. a.Transactions.Where(t => t.IsPending || (t.Date >= start && t.Date < end))],
+            })], []));
+        }
+
+        public void Sends(string account, decimal balance, params BankFeedTransaction[] transactions)
+        {
+            Accounts.RemoveAll(a => a.Id == account);
+            Accounts.Add(new(account, $"Bank {account}", balance, D("2026-12-28"), transactions));
+        }
+    }
+
+    private readonly string folder = Directory.CreateTempSubdirectory("home-budget-").FullName;
+    private readonly Noon time = new();
+    private readonly FakeBank bank = new();
+    private readonly BankSync sync;
+    private readonly SetupStore setup;
+    private readonly SpendingStore spending;
+    private readonly RuleStore rules;
+    private int checking, savings, groceries, utilities, pay;
+
+    public BankTests()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TimeZone"] = "America/Chicago" }).Build();
+        var clock = new HomeClock(time, config);
+        var changes = new BudgetChanges(NullLogger<BudgetChanges>.Instance);
+        (setup, spending, rules) = (new(this), new(this, clock, changes), new(this, changes));
+        sync = new(this, bank, new EphemeralDataProtectionProvider(), clock, changes, config, NullLogger<BankSync>.Instance);
+        using var db = CreateDbContext();
+        db.Database.Migrate();
+    }
+
+    public BudgetDb CreateDbContext() => new(new DbContextOptionsBuilder<BudgetDb>()
+        .UseSqlite($"Data Source={Path.Combine(folder, "budget.db")};Pooling=False").Options);
+
+    public void Dispose() => Directory.Delete(folder, recursive: true);
+
+    private static BankFeedTransaction Sent(string id, string date, decimal amount, string text, string? payee = null, bool pending = false) =>
+        new(id, D(date), amount, text, payee, pending);
+
+    /// <summary>A checking account with budgets and a savings account, both connected.</summary>
+    private async Task ConnectAsync(params BankFeedTransaction[] transactions)
+    {
+        checking = await setup.SaveAccountAsync(null, new("Checking", AccountType.Checking, AccountUse.Budgeted, 0, D("2026-12-18"), null, D("2026-12-18"), BudgetLength.TwoWeeks));
+        savings = await setup.SaveAccountAsync(null, new("Savings", AccountType.Savings, AccountUse.BalanceOnly, 0, D("2026-12-18"), null, null, BudgetLength.TwoWeeks));
+        groceries = await setup.SaveCategoryAsync(null, "Groceries", false);
+        utilities = await setup.SaveCategoryAsync(null, "Utilities", false);
+        pay = await setup.SaveCategoryAsync(null, "Pay", true);
+        bank.Sends("C", 1000, transactions);
+        if (bank.Accounts.All(a => a.Id != "S")) bank.Sends("S", 500);
+        await sync.ConnectAsync("a token");
+        await using var db = CreateDbContext();
+        await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C")).Id, checking);
+        await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "S")).Id, savings);
+        bank.Asked.Clear();
+        await sync.CheckNowAsync();
+    }
+
+    private async Task<int> BillAsync(string name, decimal amount, string due) => await setup.SaveItemAsync(null,
+        new(name, ItemKind.Bill, amount, On(Repeats.Monthly, due), null, null, checking, null, utilities, null));
+
+    private async Task<AccountView> ViewAsync(string day = "2026-12-28")
+    {
+        var data = await spending.LoadAsync();
+        return AccountView.On(data, data.Accounts.Single(a => a.Id == checking), D(day), D("2026-12-28"))!;
+    }
+
+    private async Task<BankTransaction> BankAsync(string id) => (await spending.LoadAsync()).Bank.Single(b => b.ExternalId == id);
+
+    private RuleForm Shop(string contains = "corner market") => new("Market", contains, MoneyType.Expense, Payee: "Corner Market", CategoryId: groceries);
+
+    // Bringing it in
+
+    [Fact]
+    public async Task The_first_load_asks_for_90_days_in_two_parts_and_later_ones_only_for_the_last_weeks()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"), Sent("old", "2026-10-05", -5, "SHOP"));
+        Assert.Equal([(D("2026-09-30"), D("2026-11-14")), (D("2026-11-14"), D("2026-12-29"))], bank.Asked);
+        Assert.Equal(2, (await spending.LoadAsync()).Bank.Count);
+
+        bank.Asked.Clear();
+        await sync.CheckNowAsync();
+        Assert.Equal([(D("2026-12-14"), D("2026-12-29"))], bank.Asked);
+        Assert.Equal(2, (await spending.LoadAsync()).Bank.Count);
+    }
+
+    [Fact]
+    public async Task Look_alikes_with_their_own_ids_are_both_kept()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"), Sent("2", "2026-12-20", -20, "SHOP"));
+        Assert.Equal(2, (await ViewAsync()).Lines.Count(line => line.State == LineState.NeedsReview));
+    }
+
+    [Theory]
+    [InlineData("p1")]
+    [InlineData("a new id")]
+    public async Task A_pending_one_becomes_the_posted_one_whether_or_not_its_id_changes(string postedId)
+    {
+        await ConnectAsync(Sent("p1", "2026-12-28", -30, "PENDING CORNER MARKET", pending: true));
+        await rules.SaveAsync(null, Shop());
+        var before = await ViewAsync();
+        Assert.Equal(LineState.Pending, before.Lines.Single().State);
+        Assert.Equal(970, before.Budget.ExpectedLeft);
+
+        bank.Sends("C", 968.50m, Sent(postedId, "2026-12-28", -31.50m, "CORNER MARKET 0412"));
+        await sync.CheckNowAsync();
+        var after = await ViewAsync();
+        Assert.Equal((LineState.Matched, "Corner Market"), after.Lines.Select(line => (line.State, line.Name)).Single());
+        Assert.Equal(968.50m, after.Budget.ExpectedLeft);
+        Assert.Single((await spending.LoadAsync()).Bank);
+    }
+
+    [Fact]
+    public async Task What_the_bank_posted_never_changes_afterward()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
+        bank.Sends("C", 1000, Sent("1", "2026-12-21", -99, "SOMETHING ELSE"));
+        await sync.CheckNowAsync();
+        var kept = await BankAsync("1");
+        Assert.Equal((D("2026-12-20"), -20m, "SHOP"), (kept.Date, kept.Amount, kept.Description));
+    }
+
+    [Fact]
+    public async Task A_failed_check_changes_nothing_but_the_message()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
+        bank.Refuses = "The bank is closed.";
+        bank.Sends("C", 5, Sent("2", "2026-12-21", -99, "SHOP"));
+        Assert.Equal("The bank is closed.", (await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync)).Message);
+        var data = await spending.LoadAsync();
+        Assert.Equal(("The bank is closed.", 1, 1000m), (data.Connection!.Problem, data.Bank.Count, data.Accounts.Single(a => a.Id == checking).Balance));
+
+        bank.Refuses = null;
+        await sync.CheckNowAsync();
+        Assert.Null((await spending.LoadAsync()).Connection!.Problem);
+    }
+
+    [Fact]
+    public async Task The_bank_is_never_asked_more_than_the_daily_limit()
+    {
+        await ConnectAsync();
+        var used = (await spending.LoadAsync()).Connection!.RequestCount;
+        for (var i = used; i < 20; i++) await sync.CheckNowAsync();
+        bank.Asked.Clear();
+        await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync);
+        Assert.Empty(bank.Asked);
+        time.Now = time.Now.AddDays(1);
+        await sync.CheckNowAsync();
+    }
+
+    [Fact]
+    public async Task The_way_in_to_the_bank_is_not_readable_in_the_database()
+    {
+        await ConnectAsync();
+        Assert.DoesNotContain("secret", (await spending.LoadAsync()).Connection!.ProtectedSecret);
+        Assert.DoesNotContain("the secret", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(Path.Combine(folder, "budget.db"))));
+    }
+
+    // Rules
+
+    [Fact]
+    public async Task The_first_rule_that_fits_wins_and_one_that_is_off_is_skipped()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER   Market 0412 CITY"), Sent("2", "2026-12-21", -400, "CORNER MARKET 0412"));
+        var large = await rules.SaveAsync(null, Shop() with { Name = "Large", SmallestAmount = 300, CategoryId = utilities });
+        await rules.SaveAsync(null, Shop());
+        Assert.Equal(["Market", "Large"], [(await BankAsync("1")).Rule!.Name, (await BankAsync("2")).Rule!.Name]);
+
+        await rules.TurnAsync(large, off: true);
+        bank.Sends("C", 1000, Sent("3", "2026-12-22", -500, "CORNER MARKET 0412"));
+        await sync.CheckNowAsync();
+        Assert.Equal("Market", (await BankAsync("3")).Rule!.Name);
+        // Turning it off doesn't take back what it did.
+        Assert.Equal("Large", (await BankAsync("2")).Rule!.Name);
+    }
+
+    [Fact]
+    public async Task Changing_a_rule_sorts_again_what_it_sorted_but_not_what_a_person_changed()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2"));
+        var rule = await rules.SaveAsync(null, Shop());
+        var edited = (await BankAsync("1")).Transaction!;
+        await spending.SaveAsync(new(edited.Id, null, MoneyType.Expense, edited.Date, edited.Amount, checking, null, "Corner Market", groceries, Notes: "For the party"), "Kat");
+
+        await rules.SaveAsync(rule, Shop() with { CategoryId = utilities });
+        Assert.Equal((groceries, "For the party"), ((await BankAsync("1")).Transaction!.Lines.Single().CategoryId, (await BankAsync("1")).Transaction!.Notes));
+        Assert.Equal(utilities, (await BankAsync("2")).Transaction!.Lines.Single().CategoryId);
+    }
+
+    [Fact]
+    public async Task A_rule_for_a_bill_links_to_what_was_recorded_and_the_banks_amount_wins()
+    {
+        await ConnectAsync();
+        var power = await BillAsync("Power", 140, "2026-12-22");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-21"), 140, checking, null, "City Power", utilities, ItemId: power, Scheduled: D("2026-12-22"), Notes: "Confirmation 88213"), "Kat");
+        Assert.Equal((LineState.Recorded, 860m), ((await ViewAsync()).Lines.Single().State, (await ViewAsync()).Budget.ExpectedLeft));
+
+        await rules.SaveAsync(null, new("Power", "CITY POWER", MoneyType.Expense, RecurringItemId: power));
+        bank.Sends("C", 858, Sent("1", "2026-12-23", -142, "CITY POWER WEB PMT"));
+        await sync.CheckNowAsync();
+
+        var view = await ViewAsync();
+        var line = view.Lines.Single();
+        Assert.Equal((LineState.Matched, -142m, "Confirmation 88213"), (line.State, line.Effect, line.Note));
+        Assert.Equal((140m, 142m), (line.Transaction!.RecordedAmount, line.Transaction.Lines.Single().Amount));
+        Assert.Equal(858, view.Budget.ExpectedLeft);
+    }
+
+    [Fact]
+    public async Task A_rule_for_a_bill_records_it_when_nobody_did_and_never_twice()
+    {
+        await ConnectAsync(Sent("1", "2026-12-23", -142, "CITY POWER"), Sent("2", "2026-12-24", -142, "CITY POWER"));
+        var power = await BillAsync("Power", 140, "2026-12-22");
+        await rules.SaveAsync(null, new("Power", "CITY POWER", MoneyType.Expense, RecurringItemId: power));
+        var view = await ViewAsync();
+        Assert.Equal([LineState.Matched, LineState.NeedsReview], view.Lines.Select(line => line.State));
+        Assert.Equal(D("2026-12-22"), view.Lines[0].Transaction!.Scheduled);
+    }
+
+    [Fact]
+    public async Task Nothing_links_by_itself_when_no_rule_fits()
+    {
+        await ConnectAsync(Sent("1", "2026-12-22", -140, "CITY POWER"));
+        var power = await BillAsync("Power", 140, "2026-12-22");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 140, checking, null, "City Power", utilities, ItemId: power, Scheduled: D("2026-12-22")), "Kat");
+        var view = await ViewAsync();
+        Assert.Equal([LineState.NeedsReview, LineState.Recorded], view.Lines.Select(line => line.State).Order());
+
+        // It's only offered. A person says it's the same one.
+        var data = await spending.LoadAsync();
+        var offered = data.LooksLike(data.Bank.Single())!;
+        var undo = await spending.LinkAsync(data.Bank.Single().Id, offered.Id);
+        Assert.Equal(LineState.Matched, (await ViewAsync()).Lines.Single().State);
+        await spending.UndoAsync(undo);
+        Assert.Equal(2, (await ViewAsync()).Lines.Count);
+    }
+
+    [Fact]
+    public async Task A_transfer_is_one_transaction_with_a_side_from_each_bank_account()
+    {
+        bank.Sends("S", 580, Sent("s1", "2026-12-22", 80, "DEPOSIT"));
+        await ConnectAsync(Sent("c1", "2026-12-21", -80, "XFER TO SAVINGS"));
+        await rules.SaveAsync(null, new("Savings", "XFER TO SAVINGS", MoneyType.Transfer, OtherAccountId: savings));
+        var transfer = (await spending.LoadAsync()).Transactions.Single();
+        Assert.Equal((checking, savings, 2, (int?)null), (transfer.FromAccountId!.Value, transfer.ToAccountId!.Value, transfer.BankTransactions.Count, transfer.PayeeId));
+    }
+
+    [Fact]
+    public async Task Saying_one_side_is_a_transfer_matches_the_other_side_too()
+    {
+        bank.Sends("S", 500, Sent("s1", "2026-12-21", 80, "DEPOSIT FROM CHECKING"));
+        await ConnectAsync(Sent("1", "2026-12-20", -80, "XFER TO SAVINGS"));
+        var first = (await spending.LoadAsync()).Bank.Single(b => b.ExternalId == "1");
+        var undo = await spending.SaveAsync(new(null, first.Id, MoneyType.Transfer, first.Date, null, checking, savings), "Kat");
+        Assert.Equal(2, (await spending.LoadAsync()).Transactions.Single().BankTransactions.Count);
+        await spending.UndoAsync(undo);
+        var after = await spending.LoadAsync();
+        Assert.Empty(after.Transactions);
+        Assert.All(after.Bank, b => Assert.Null(b.TransactionId));
+    }
+
+    [Fact]
+    public async Task A_rule_can_count_a_transfer_toward_a_limit()
+    {
+        await ConnectAsync(Sent("c1", "2026-12-21", -80, "XFER TO SAVINGS"));
+        var allowance = await setup.SaveItemAsync(null, new("Allowance", ItemKind.SpendingLimit, 100, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
+        await rules.SaveAsync(null, new("Allowance", "XFER TO SAVINGS", MoneyType.Transfer, OtherAccountId: savings, SpendingLimitId: allowance));
+        var view = await ViewAsync();
+        Assert.Equal((80m, 20m), view.Limits.Select(line => (line.Actual!.Value, line.Remaining)).Single());
+        // The bank already took the 80, so only the 20 that is left still comes off.
+        Assert.Equal(980, view.Budget.ExpectedLeft);
+    }
+
+    [Fact]
+    public async Task Rules_leave_a_match_alone_once_someone_undid_it()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"));
+        await rules.SaveAsync(null, Shop());
+        await spending.UnlinkAsync((await BankAsync("1")).TransactionId!.Value);
+        await sync.CheckNowAsync();
+        Assert.Equal(LineState.NeedsReview, (await ViewAsync()).Lines.Single().State);
+        Assert.Empty((await spending.LoadAsync()).Transactions);
+    }
+
+    [Fact]
+    public async Task History_from_before_the_first_budget_is_shown_in_a_preview_but_never_needs_review()
+    {
+        await ConnectAsync(Sent("old", "2026-11-20", -20, "CORNER MARKET 1"), Sent("1", "2026-12-20", -20, "CORNER MARKET 1"));
+        var preview = await rules.PreviewAsync(null, Shop());
+        Assert.Equal((1, 1), (preview.Waiting.Count, preview.Sorted.Count));
+        await rules.SaveAsync(null, Shop());
+        Assert.Null((await BankAsync("old")).TransactionId);
+        var data = await spending.LoadAsync();
+        Assert.Equal(0, data.ToReview(data.Accounts.Single(a => a.Id == checking)));
+    }
+
+    // Recording and reviewing
+
+    [Fact]
+    public async Task Saving_a_review_as_a_rule_sorts_the_others_too_and_can_be_undone()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2"));
+        var undo = await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "Corner Market", groceries, Rule: Shop()), "Kat");
+        Assert.All((await ViewAsync()).Lines, line => Assert.Equal((LineState.Matched, "Corner Market"), (line.State, line.Name)));
+        Assert.Equal(["Market", "Market"], (await spending.LoadAsync()).Bank.Select(b => b.Rule!.Name));
+
+        await spending.UndoAsync(undo);
+        var data = await spending.LoadAsync();
+        Assert.Equal((0, 0, 0, 2), (data.Rules.Count, data.Transactions.Count, data.Payees.Count, data.Bank.Count(b => b.TransactionId is null)));
+    }
+
+    [Fact]
+    public async Task Undo_refuses_when_someone_changed_the_same_thing_since()
+    {
+        await ConnectAsync();
+        TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-20"), 20, checking, null, "Market", groceries);
+        await spending.SaveAsync(form, "Kat");
+        var id = (await spending.LoadAsync()).Transactions.Single().Id;
+        var undo = await spending.SaveAsync(form with { Id = id, Notes = "One" }, "Kat");
+        await spending.SaveAsync(form with { Id = id, Notes = "Two" }, "Samuel");
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.UndoAsync(undo));
+        Assert.Equal("Two", (await spending.LoadAsync()).Transactions.Single().Notes);
+    }
+
+    [Fact]
+    public async Task Deleting_can_be_undone_with_its_lines_and_its_link()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"));
+        await rules.SaveAsync(null, Shop());
+        var undo = await spending.DeleteAsync((await BankAsync("1")).TransactionId!.Value);
+        Assert.Null((await BankAsync("1")).TransactionId);
+        await spending.UndoAsync(undo);
+        var back = await BankAsync("1");
+        Assert.Equal((groceries, "Market"), (back.Transaction!.Lines.Single().CategoryId, back.Rule!.Name));
+    }
+
+    [Fact]
+    public async Task Something_the_bank_never_sends_needs_review_after_ten_days()
+    {
+        await ConnectAsync();
+        time.Now = new(2026, 12, 18, 18, 0, 0, TimeSpan.Zero);
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-18"), 20, checking, null, "Market", groceries), "Kat");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-19"), 5, checking, null, "Cafe", groceries), "Kat");
+        var view = await ViewAsync();
+        Assert.Equal([LineState.NeedsReview, LineState.Recorded], view.Lines.Select(line => line.State));
+        Assert.Equal(975, view.Budget.ExpectedLeft);
+
+        // Paid in cash after all, so it never comes out of the account.
+        await spending.KeepWithoutBankAsync(view.Lines[0].Transaction!.Id);
+        view = await ViewAsync();
+        Assert.Equal((LineState.Recorded, 995m), (view.Lines[0].State, view.Budget.ExpectedLeft));
+    }
+
+    [Fact]
+    public async Task A_split_shares_the_tax_by_price_to_the_exact_cent()
+    {
+        await ConnectAsync();
+        TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-20"), 31, checking, null, "Market",
+            Lines: [new("Milk", 10, true, groceries, null), new("Soap", 10, true, utilities, null), new("Bread", 10, false, groceries, null)], Tax: 1.01m);
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(form, "Kat"));
+        await spending.SaveAsync(form with { Amount = 31.01m }, "Kat");
+        Assert.Equal([10.51m, 10.50m, 10m], (await spending.LoadAsync()).Transactions.Single().Lines.Select(line => line.Amount));
+    }
+
+    [Fact]
+    public async Task Next_time_changes_the_budget_from_the_next_due_date_on()
+    {
+        await ConnectAsync();
+        var power = await BillAsync("Power", 140, "2026-12-22");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 150, checking, null, null, utilities, ItemId: power, Scheduled: D("2026-12-22"), NextAmount: 150), "Kat");
+        Assert.Equal(140, (await ViewAsync()).Budget.Lines.Single().Planned);
+        Assert.Equal(150, (await ViewAsync("2027-01-20")).Budget.Lines.Single().Planned);
+    }
+
+    [Fact]
+    public async Task One_time_a_bill_is_due_can_be_changed_or_skipped()
+    {
+        await ConnectAsync();
+        var power = await BillAsync("Power", 140, "2026-12-30");
+        await spending.PlanAsync(power, D("2026-12-30"), 99, D("2026-12-31"), "They owe us a credit");
+        var line = (await ViewAsync()).Lines.Single();
+        Assert.Equal((99m, D("2026-12-31"), "They owe us a credit"), (line.Line!.Planned, line.Date, line.Note));
+        Assert.Equal(140, (await ViewAsync("2027-01-30")).Budget.Lines.Single().Planned);
+
+        await spending.PlanAsync(power, D("2026-12-30"), 0, D("2026-12-30"), null);
+        Assert.Equal((0, 1000m), ((await ViewAsync()).Lines.Count, (await ViewAsync()).Budget.ExpectedLeft));
+    }
+
+    [Fact]
+    public async Task A_limit_can_change_for_one_budget_or_from_now_on()
+    {
+        await ConnectAsync();
+        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingLimit, 100, On(Repeats.Weekly, "2026-12-18"), null, null, checking, null, groceries, null));
+        var period = (await ViewAsync()).Period;
+        await spending.SetLimitAsync(food, period, 250.01m, fromNowOn: false);
+        Assert.Equal([250.01m, 200m], [(await ViewAsync()).Limits.Single().Planned, (await ViewAsync("2027-01-05")).Limits.Single().Planned]);
+        await spending.SetLimitAsync(food, period, 300, fromNowOn: true);
+        Assert.Equal([300m, 300m], [(await ViewAsync()).Limits.Single().Planned, (await ViewAsync("2027-01-05")).Limits.Single().Planned]);
+    }
+
+    [Fact]
+    public async Task A_limit_added_partway_through_a_budget_can_change_from_now_on()
+    {
+        await ConnectAsync();
+        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingLimit, 100, On(Repeats.EveryBudget, "2026-12-28"), null, null, checking, null, groceries, null));
+        await spending.SetLimitAsync(food, (await ViewAsync()).Period, 300, fromNowOn: true);
+        Assert.Equal([300m, 300m], [(await ViewAsync()).Limits.Single().Planned, (await ViewAsync("2027-01-05")).Limits.Single().Planned]);
+    }
+
+    [Fact]
+    public async Task The_last_day_always_ends_with_what_should_be_left()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"), Sent("2", "2026-12-18", 500, "PAYROLL"));
+        await BillAsync("Power", 140, "2026-12-20");
+        await BillAsync("Water", 60, "2026-12-30");
+        var view = await ViewAsync();
+        Assert.Equal(520, view.Budget.StartingBalance);
+        Assert.Equal([1020m, 1000m, 1000m, 860m, 800m], new[] { "2026-12-18", "2026-12-20", "2026-12-28", "2026-12-29", "2026-12-31" }.Select(day => view.BalanceAfter(D(day))));
+        Assert.Equal(800, view.Budget.ExpectedLeft);
+    }
+
+    [Fact]
+    public async Task A_bill_left_over_from_the_last_budget_is_still_expected()
+    {
+        await ConnectAsync();
+        await BillAsync("Power", 140, "2026-12-30");
+        time.Now = new(2027, 1, 2, 18, 0, 0, TimeSpan.Zero);
+        bank.Accounts.Clear();
+        bank.Accounts.Add(new("C", "Bank C", 1000, D("2027-01-02"), []));
+        await sync.CheckNowAsync();
+        var data = await spending.LoadAsync();
+        var view = AccountView.On(data, data.Accounts.Single(a => a.Id == checking), D("2027-01-02"), D("2027-01-02"))!;
+        Assert.Equal((1000m, 860m, "Power"), (view.Budget.StartingBalance, view.Budget.ExpectedLeft, view.Budget.Late.Single().Item.Name));
+        Assert.Equal((LineState.ToRecord, D("2027-01-02")), view.Lines.Select(line => (line.State, line.Date)).Single());
+
+        var last = AccountView.On(data, view.Account, D("2026-12-28"), D("2027-01-02"))!;
+        Assert.Equal((true, 1000m), (last.Budget.IsOver, last.Budget.ExpectedLeft));
+    }
+}

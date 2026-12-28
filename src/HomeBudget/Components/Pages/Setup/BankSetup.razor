@@ -1,0 +1,178 @@
+@page "/setup/bank"
+@inherits SetupPage
+@inject BankSync Bank
+
+<SetupHead Title="Bank" />
+
+@if (loaded)
+{
+    <section class="card">
+        <div class="ch"><h2>@(connection is null ? "Connect the bank" : "Connection")</h2></div>
+        @if (connection is not null)
+        {
+            <p>@(connection.LastChecked is { } at ? $"Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}." : "Not checked yet.")</p>
+            @if (connection.Problem is not null) { <p class="amb">@connection.Problem</p> }
+            <div class="act gap">
+                <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Check now")</button>
+                <button type="button" class="sec" @onclick="() => reconnect = !reconnect">Use a new setup token</button>
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => asking = !asking">Disconnect</button>
+            </div>
+            @if (asking)
+            {
+                <p class="gap">Everything already brought in stays. To connect again you'll need a new setup token.</p>
+                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="DisconnectAsync">Yes, disconnect</button><button type="button" class="sec" @onclick="() => asking = false">Keep it</button></div>
+            }
+        }
+        @if (connection is null || reconnect)
+        {
+            <p class="gap">The bank login happens on <a href="https://bridge.simplefin.org" target="_blank" rel="noopener noreferrer">SimpleFIN's site</a>, never here. Create a setup token there and paste it below. It can be used once.</p>
+            <form class="add gap" @onsubmit="ConnectAsync">
+                <label class="grow"><span class="lb">Setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
+                <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Connecting" : "Connect")</button>
+            </form>
+        }
+        <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div>
+    </section>
+
+    @if (found.Count > 0)
+    {
+        <section class="card">
+            <div class="ch"><h2>Accounts at the bank</h2></div>
+            <p class="mut">Only the ones you use are brought in.</p>
+            <ul class="rows">
+                @foreach (var bank in found)
+                {
+                    <li @key="bank.Id">
+                        <button type="button" class="lr" aria-expanded="@(open == bank.Id ? "true" : "false")" @onclick="() => Open(bank)">
+                            <span class="grow"><b>@bank.Name</b><span class="sm mut">@(bank.Account is { } used ? used.Name == bank.Name ? Show.Label(used.Use) : $"Used as {used.Name}. {Show.Label(used.Use)}." : "Not used")</span></span>
+                            <span class="am">@Show.Money(bank.Balance)</span>
+                            <Icon Name="chevron-down" />
+                        </button>
+                        @if (open == bank.Id)
+                        {
+                            <div class="open">
+                                @if (bank.Account is { } account)
+                                {
+                                    <div class="act"><a class="sec" href="setup/accounts/@account.Id">Change how it's treated</a>
+                                    <button type="button" class="sec" disabled="@IsSaving" @onclick="() => UseAsync(bank, null)">Stop using it</button></div>
+                                }
+                                else
+                                {
+                                    <div class="fd">
+                                        <label for="as">Use it as</label>
+                                        <select id="as" class="in" @bind="useAs">
+                                            <option value="0">A new account</option>
+                                            @foreach (var ours in accounts.Where(a => a is { IsConnected: false, IsRetired: false })) { <option value="@ours.Id">@ours.Name</option> }
+                                        </select>
+                                    </div>
+                                    @if (useAs == 0)
+                                    {
+                                        <div class="two">
+                                            <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
+                                            <div class="fd"><label for="type">Type</label>
+                                                <select id="type" class="in" @bind="type">@foreach (var choice in Enum.GetValues<AccountType>()) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+                                            <div class="fd"><label for="use">How to treat it</label>
+                                                <select id="use" class="in" @bind="use">
+                                                    <option value="@AccountUse.Budgeted">Budget it</option>
+                                                    <option value="@AccountUse.Payoff">Track the payoff</option>
+                                                    <option value="@AccountUse.BalanceOnly">Just show the balance</option>
+                                                </select></div>
+                                        </div>
+                                        @if (use == AccountUse.Budgeted)
+                                        {
+                                            <div class="two">
+                                                <div class="fd"><label for="start">First budget starts on</label><input id="start" class="in" type="date" @bind="start" /></div>
+                                                <div class="fd"><label for="length">Each one lasts</label>
+                                                    <select id="length" class="in" @bind="length">@foreach (var choice in Enum.GetValues<BudgetLength>()) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+                                            </div>
+                                            <p class="sm mut">Only what the bank has from this day on needs sorting.</p>
+                                        }
+                                    }
+                                    <div class="act"><button type="button" class="pri" disabled="@IsSaving" @onclick="() => AddAsync(bank)">Use this account</button></div>
+                                }
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+            @if (toLoad > 0)
+            {
+                <div class="hintbox gap"><span>@(toLoad == 1 ? "1 account hasn't" : $"{toLoad} accounts haven't") been loaded yet. When you've picked them all, bring in the last 90 days.</span>
+                    <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Bring them in")</button></div>
+            }
+        </section>
+    }
+}
+
+@code {
+    private bool loaded, reconnect, asking;
+    private BankConnection? connection;
+    private List<BankAccount> found = [];
+    private List<Account> accounts = [];
+    private int toLoad;
+    private string? token, name;
+    private int? open;
+    private int useAs;
+    private AccountType type;
+    private AccountUse use;
+    private DateOnly? start;
+    private BudgetLength length = BudgetLength.TwoWeeks;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        accounts = await Store.AccountsAsync();
+        (connection, found) = await Store.ReadAsync(async db => (
+            await db.BankConnections.SingleOrDefaultAsync(),
+            await db.BankAccounts.Include(a => a.Account).OrderBy(a => a.Name).ToListAsync()));
+        toLoad = found.Count(a => a is { AccountId: not null, LoadedThrough: null });
+        loaded = true;
+    }
+
+    private void Open(BankAccount bank)
+    {
+        open = open == bank.Id ? null : bank.Id;
+        (name, useAs, start) = (bank.Name, 0, Clock.Today);
+        type = bank.Balance < 0 ? AccountType.Loan : bank.Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Savings : AccountType.Checking;
+        use = type switch { AccountType.Checking => AccountUse.Budgeted, AccountType.Loan => AccountUse.Payoff, _ => AccountUse.BalanceOnly };
+    }
+
+    private async Task ConnectAsync()
+    {
+        var pasted = token ?? "";
+        token = null;
+        if (await TryAsync(() => Bank.ConnectAsync(pasted), "Connected. Now choose the accounts to use.")) reconnect = false;
+        await LoadAsync();
+    }
+
+    private async Task CheckAsync()
+    {
+        await TryAsync(Bank.CheckNowAsync, "Everything the bank has is in.");
+        await LoadAsync();
+    }
+
+    private async Task DisconnectAsync()
+    {
+        await TryAsync(Bank.DisconnectAsync, "Disconnected.");
+        asking = false;
+        await LoadAsync();
+    }
+
+    private async Task AddAsync(BankAccount bank)
+    {
+        await TryAsync(async () =>
+        {
+            var id = useAs != 0 ? useAs : await Store.SaveAccountAsync(null, new(name ?? "", type, use, bank.Balance, Clock.Today, null, start, length));
+            await Bank.UseAccountAsync(bank.Id, id);
+            open = null;
+        });
+        await LoadAsync();
+    }
+
+    private async Task UseAsync(BankAccount bank, int? account)
+    {
+        await TryAsync(() => Bank.UseAccountAsync(bank.Id, account));
+        await LoadAsync();
+    }
+}

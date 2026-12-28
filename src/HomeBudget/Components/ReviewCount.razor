@@ -1,0 +1,33 @@
+@* How many bank transactions are waiting for someone, on every page. *@
+@implements IDisposable
+@inject SpendingStore Spending
+@inject BudgetChanges Changes
+
+@if (count > 0)
+{
+    <span class="badge">@count<span class="vh"> to review</span></span>
+}
+
+@code {
+    private int count;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Changes.Changed += Refresh;
+        await CountAsync();
+    }
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await CountAsync();
+        StateHasChanged();
+    });
+
+    private async Task CountAsync()
+    {
+        var data = await Spending.LoadAsync();
+        count = data.Accounts.Sum(data.ToReview);
+    }
+}

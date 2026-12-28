@@ -1,0 +1,124 @@
+using HomeBudget.Data;
+using HomeBudget.Spending;
+
+namespace HomeBudget.Rules;
+
+/// <summary>
+/// Runs the rules on what the bank sent. It only ever adds a transaction or links to one a person recorded, and
+/// nothing is linked unless a rule or a person said what it is.
+/// </summary>
+public class Matcher(SpendingData data)
+{
+    /// <summary>The two sides of a transfer can reach the banks a few days apart.</summary>
+    private const int TransferDays = 5;
+
+    /// <summary>What it recorded, for the caller to save.</summary>
+    public List<Transaction> Added { get; } = [];
+
+    public void Run()
+    {
+        var open = data.Bank.Where(b => b is { IsPending: false, TransactionId: null, Transaction: null, IsLeftToPeople: false }
+            && b.BankAccount.AccountId is not null).OrderBy(b => b.Date).ThenBy(b => b.Id).ToList();
+        foreach (var bank in open)
+        {
+            if (Pair(bank) || !SpendingData.IsForReview(bank)) continue;
+            foreach (var rule in data.Rules.Where(rule => !rule.IsOff && Fits(rule, bank)).Take(1)) Apply(rule, bank);
+        }
+
+        // The other side of a transfer may have come first, before anything said that it was one.
+        foreach (var bank in open.Where(b => b.Transaction is null)) Pair(bank);
+    }
+
+    /// <summary>Whether a rule describes a bank transaction.</summary>
+    public static bool Fits(Rule rule, BankTransaction bank)
+    {
+        var amount = Math.Abs(bank.Amount);
+        if (amount < rule.SmallestAmount || amount > rule.LargestAmount || bank.Amount == 0) return false;
+        if (rule.Type == MoneyType.Expense && bank.IsMoneyIn || rule.Type == MoneyType.Income && !bank.IsMoneyIn) return false;
+        if (rule.Type == MoneyType.Transfer && rule.OtherAccountId == bank.BankAccount.AccountId) return false;
+
+        // A bill on one account can't be settled from another.
+        if (rule.RecurringItem is { } item && (bank.IsMoneyIn ? item.ToAccountId : item.FromAccountId) != bank.BankAccount.AccountId) return false;
+
+        var pattern = RuleText.Clean(rule.Contains);
+        return RuleText.Clean(bank.Description).Contains(pattern) || RuleText.Clean(bank.Payee).Contains(pattern);
+    }
+
+    /// <summary>Links the second side of a transfer whose first side is already matched.</summary>
+    private bool Pair(BankTransaction bank)
+    {
+        var transfer = data.Waiting(bank, TransferDays)
+            .FirstOrDefault(t => t.IsTransfer && t.BankTransactions.Count > 0 && t.Amount == Math.Abs(bank.Amount));
+        if (transfer is null) return false;
+        Link(bank, transfer);
+        bank.Rule = transfer.BankTransactions[0].Rule;
+        return true;
+    }
+
+    private void Apply(Rule rule, BankTransaction bank)
+    {
+        var made = Describe(rule, bank);
+        if (rule.RecurringItem is { } item)
+        {
+            var recorded = data.Waiting(bank, 20).FirstOrDefault(t => t.RecurringItemId == item.Id);
+            if (recorded is null)
+            {
+                // It already happened this time, or isn't due. That's worth a person's look.
+                if (data.OpenNear(item, bank.Date) is not { } occurrence) return;
+                (made.RecurringItemId, made.RecurringItem, made.Scheduled) = (item.Id, item, occurrence.Scheduled);
+            }
+            else made = recorded;
+        }
+        else
+        {
+            made = data.Waiting(bank).FirstOrDefault(t => t.RecurringItemId is null && t.Amount == made.Amount
+                && (made.IsTransfer ? t.FromAccountId == made.FromAccountId && t.ToAccountId == made.ToAccountId : !t.IsTransfer && t.PayeeId == made.PayeeId))
+                ?? made;
+        }
+
+        if (!data.Transactions.Contains(made))
+        {
+            data.Transactions.Add(made);
+            Added.Add(made);
+        }
+        Link(bank, made);
+        bank.Rule = rule;
+    }
+
+    /// <summary>What a rule says a bank transaction was.</summary>
+    private static Transaction Describe(Rule rule, BankTransaction bank)
+    {
+        var account = bank.BankAccount.AccountId;
+        var isTransfer = rule.Type == MoneyType.Transfer;
+        var made = new Transaction
+        {
+            Date = bank.Date,
+            Amount = Math.Abs(bank.Amount),
+            FromAccountId = !bank.IsMoneyIn ? account : isTransfer ? rule.OtherAccountId : null,
+            ToAccountId = bank.IsMoneyIn ? account : isTransfer ? rule.OtherAccountId : null,
+            PayeeId = isTransfer ? null : rule.PayeeId,
+            Payee = isTransfer ? null : rule.Payee,
+        };
+        if (rule.CategoryId is not null || rule.SpendingLimitId is not null)
+        {
+            made.Lines.Add(new SplitLine
+            {
+                Amount = made.Amount, CategoryId = rule.CategoryId, Category = rule.Category,
+                SpendingLimitId = rule.SpendingLimitId, SpendingLimit = rule.SpendingLimit,
+            });
+        }
+        return made;
+    }
+
+    /// <summary>Ties a bank transaction to what was recorded. The bank's amount wins, and what was entered is remembered.</summary>
+    public static void Link(BankTransaction bank, Transaction transaction)
+    {
+        bank.Transaction = transaction;
+        if (!transaction.BankTransactions.Contains(bank)) transaction.BankTransactions.Add(bank);
+        transaction.IsKeptWithoutBank = false;
+        var amount = Math.Abs(bank.Amount);
+        if (amount == transaction.Amount) return;
+        transaction.RecordedAmount ??= transaction.Amount;
+        transaction.ChangeAmount(amount);
+    }
+}

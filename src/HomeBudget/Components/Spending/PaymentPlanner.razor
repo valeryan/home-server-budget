@@ -1,0 +1,54 @@
+@* How much of this budget's charges on a debt to pay back, and what that leaves in the account it comes from. *@
+<section class="card">
+    <h2>This budget's payment</h2>
+    <div class="eq">
+        <div class="cr"><span>Bills and charges</span><span class="am">@Show.Money(charges - interest)</span></div>
+        @if (interest > 0)
+        {
+            <div class="cr"><span>Interest</span><span class="am">@Show.Money(interest)</span></div>
+        }
+        <div class="cr t"><span>To cover</span><span class="am">@Show.Money(charges)</span></div>
+    </div>
+    @if (open is not null && from is not null)
+    {
+        <div class="cr"><label for="pay" class="lb">Pay from @open.Item.FromAccount?.Name</label><span class="num big">@Show.Money(pay)</span></div>
+        <input id="pay" class="rng" type="range" min="0" max="@most" step="25" value="@pay" @oninput="change => pay = decimal.Parse((string)change.Value!, CultureInfo.InvariantCulture)" />
+        <div class="eq">
+            <div class="cr"><span>Left to cover</span><span class="am @(charges - paid - pay > 0 ? "amb" : "pos")">@(charges - paid - pay > 0 ? Show.Money(charges - paid - pay) : charges - paid - pay == 0 ? "Covered" : $"Covered, plus {Show.Money(pay + paid - charges)}")</span></div>
+            <div class="cr"><span>@open.Item.FromAccount?.Name left on @Show.Day(from.Period.End)</span><span class="am @(Left < 0 ? "neg" : "pos")">@Show.Money(Left)</span></div>
+        </div>
+        <button type="button" class="pri wide" disabled="@(IsBusy || pay == open.Planned || pay == 0)" @onclick="() => OnPlan.InvokeAsync((open, pay))">@(pay == open.Planned ? "In the budget" : $"Put {Show.Money(pay)} in the budget")</button>
+    }
+    else
+    {
+        <p class="mut">@(paid > 0 ? $"{Show.Money(paid)} was paid. {(charges > paid ? $"{Show.Money(charges - paid)} was left to cover." : "That covered everything.")}" : "No payment is due in this budget.")</p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<(BudgetLine Line, decimal Amount)> OnPlan { get; set; }
+
+    private decimal charges, interest, paid, pay, most;
+    private decimal? planned;
+    private BudgetLine? open;
+    private Budget? from;
+
+    private decimal Left => from!.ExpectedLeft + open!.Planned - pay;
+
+    protected override void OnParametersSet()
+    {
+        charges = View.Budget.MoneyOut;
+        interest = View.Budget.Lines.Where(line => line.Item.Kind == ItemKind.Bill && line.Item.Category?.Name.Contains("Interest", StringComparison.OrdinalIgnoreCase) == true)
+            .Sum(line => line.Actual ?? line.Planned);
+        paid = View.Income;
+        open = View.Budget.Lines.FirstOrDefault(line => line.Item.Kind == ItemKind.Transfer && line.Item.ToAccountId == View.Account.Id && line.Actual is null);
+        from = open?.Item.FromAccountId is { } account ? Data.Book.On(account, open.Date) : null;
+        // Keeps where the slider was left, unless the plan itself changed.
+        if (open is null || planned == open.Planned) return;
+        planned = pay = open.Planned;
+        most = Math.Ceiling(Math.Max(charges * 1.5m, open.Planned * 1.5m) / 100) * 100;
+    }
+}

@@ -22,13 +22,19 @@ public static class Occurrences
             .SelectMany(change => Scheduled(item, budgets, change.Scheduled, change.Scheduled));
 
         return planned.Concat(movedIn)
-            .Select(found =>
-            {
-                var change = item.Changes.FirstOrDefault(change => change.Scheduled == found.Day);
-                return new Occurrence(item, found.Day, change?.Date ?? found.Day, change?.Amount ?? found.Terms.Amount, change?.Note);
-            })
+            .Select(found => WithChange(item, found.Day, found.Terms))
             .Where(occurrence => occurrence.Date >= start && occurrence.Date <= end)
             .OrderBy(occurrence => occurrence.Date);
+    }
+
+    /// <summary>The occurrence its schedule puts on a day, even if a one-time change moved it. Null if there isn't one.</summary>
+    public static Occurrence? At(RecurringItem item, BudgetCalendar? budgets, DateOnly scheduled) =>
+        Scheduled(item, budgets, scheduled, scheduled).Select(found => WithChange(item, found.Day, found.Terms)).FirstOrDefault();
+
+    private static Occurrence WithChange(RecurringItem item, DateOnly day, RecurringTerms terms)
+    {
+        var change = item.Changes.FirstOrDefault(change => change.Scheduled == day);
+        return new Occurrence(item, day, change?.Date ?? day, change?.Amount ?? terms.Amount, change?.Note);
     }
 
     private static IEnumerable<(DateOnly Day, RecurringTerms Terms)> Scheduled(

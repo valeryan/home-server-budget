@@ -40,6 +40,13 @@ public class Account
     /// <summary>Every set of budget dates this account has used. Each applies until the next one starts.</summary>
     public List<BudgetDates> BudgetDates { get; set; } = [];
 
+    /// <summary>The bank's side of it, when it's connected.</summary>
+    public BankAccount? BankAccount { get; set; }
+
+    public bool IsConnected => BankAccount is not null;
+
+    public DateOnly? FirstBudgetStart => Use == AccountUse.Budgeted && BudgetDates.Count > 0 ? BudgetDates.Min(dates => dates.Start) : null;
+
     public bool IsDebt => IsDebtType(Type);
 
     public static bool IsDebtType(AccountType type) =>

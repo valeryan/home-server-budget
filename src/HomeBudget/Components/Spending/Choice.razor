@@ -1,0 +1,15 @@
+@typeparam T
+<div class="seg" role="group" aria-label="@Label">
+    @foreach (var (value, text) in Options)
+    {
+        var isOn = EqualityComparer<T>.Default.Equals(value, Value);
+        <button type="button" class="@(isOn ? "on" : "")" aria-pressed="@(isOn ? "true" : "false")" @onclick="() => ValueChanged.InvokeAsync(value)">@text</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<(T Value, string Text)> Options { get; set; } = [];
+    [Parameter] public T Value { get; set; } = default!;
+    [Parameter] public EventCallback<T> ValueChanged { get; set; }
+}

@@ -1,5 +1,5 @@
 @* Keeps exactly what was typed, so a slip can be corrected instead of vanishing. The value is null until it reads as an amount. *@
-<input id="@Id" class="in num" inputmode="decimal" autocomplete="off" placeholder="0.00" value="@text" @onchange="Read"
+<input id="@Id" class="in num" inputmode="decimal" autocomplete="off" placeholder="@Empty" aria-label="@Label" value="@text" @onchange="Read"
        aria-invalid="@(isWrong ? "true" : null)" />
 @if (isWrong)
 {
@@ -8,6 +8,10 @@
 
 @code {
     [Parameter] public string? Id { get; set; }
+    /// <summary>For a field with no label of its own on the page.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string Empty { get; set; } = "0.00";
     [Parameter] public decimal? Value { get; set; }
     [Parameter] public EventCallback<decimal?> ValueChanged { get; set; }
 

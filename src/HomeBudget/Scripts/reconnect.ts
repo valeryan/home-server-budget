@@ -1,5 +1,5 @@
 // Shows a small notice while the connection is down and gets the page working again without help.
-// Every edit is saved as it is made, so reloading never loses data.
+// Reloading loses only what was being typed and not saved yet.
 
 const RETRY_MS = 3000
 

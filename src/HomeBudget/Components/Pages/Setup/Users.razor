@@ -19,6 +19,7 @@
                     {
                         <form class="open add" @onsubmit="() => SetPasswordAsync(name)">
                             <label class="grow"><span class="lb">New password for @name</span><input class="in" type="password" autocomplete="new-password" @bind="password" /></label>
+                            <label class="grow"><span class="lb">The same password again</span><input class="in" type="password" autocomplete="new-password" @bind="passwordAgain" /></label>
                             <button type="submit" class="pri" disabled="@IsSaving">Set password</button>
                             <p class="mut sm">At least 10 characters. Within 5 minutes, @name is signed out everywhere and has to log in with it.</p>
                         </form>
@@ -33,6 +34,7 @@
         <form class="add" @onsubmit="AddAsync">
             <label class="grow"><span class="lb">Name</span><input class="in" autocomplete="off" @bind="newName" /></label>
             <label class="grow"><span class="lb">Password</span><input class="in" type="password" autocomplete="new-password" @bind="newPassword" /></label>
+            <label class="grow"><span class="lb">The same password again</span><input class="in" type="password" autocomplete="new-password" @bind="newPasswordAgain" /></label>
             <button type="submit" class="pri" disabled="@IsSaving">Add</button>
             <p class="mut sm">At least 10 characters. Everyone with a login can see and change everything.</p>
         </form>
@@ -41,25 +43,28 @@
 
 @code {
     private List<string>? names;
-    private string? open, password, newName, newPassword;
+    private string? open, password, passwordAgain, newName, newPassword, newPasswordAgain;
 
     protected override async Task OnInitializedAsync() => names = await Logins.NamesAsync();
 
     private void Open(string name)
     {
         open = open == name ? null : name;
-        password = null;
+        password = passwordAgain = null;
     }
 
     private async Task SetPasswordAsync(string name)
     {
-        if (await TryAsync(() => Logins.SetPasswordAsync(name, password ?? ""), $"{name} has a new password.")) open = password = null;
+        if (await TryAsync(() => Logins.SetPasswordAsync(name, Same(password, passwordAgain)), $"{name} has a new password.")) open = password = passwordAgain = null;
     }
+
+    private static string Same(string? password, string? again) =>
+        password == again ? password ?? "" : throw new SetupProblem("Those passwords don't match. Type them again.");
 
     private async Task AddAsync()
     {
-        if (!await TryAsync(() => Logins.AddAsync(newName ?? "", newPassword ?? ""), $"Added {newName?.Trim()}.")) return;
-        newName = newPassword = null;
+        if (!await TryAsync(() => Logins.AddAsync(newName ?? "", Same(newPassword, newPasswordAgain)), $"Added {newName?.Trim()}.")) return;
+        newName = newPassword = newPasswordAgain = null;
         names = await Logins.NamesAsync();
     }
 }

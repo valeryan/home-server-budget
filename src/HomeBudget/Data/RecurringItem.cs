@@ -59,6 +59,24 @@ public class RecurringItem
             return;
         Terms.Add(new RecurringTerms { From = from, Amount = amount, Schedule = schedule });
     }
+
+    /// <summary>Uses a new amount from a day forward, on the same schedule. A change already planned for later still happens.</summary>
+    public void ChangeAmount(DateOnly from, decimal amount)
+    {
+        var current = TermsOn(from);
+        if (current.Amount == amount) return;
+        // A limit covers its whole budget, so it can change from a day before its first terms begin.
+        if (current.From >= from) (current.From, current.Amount) = (from, amount);
+        else Terms.Add(new RecurringTerms { From = from, Amount = amount, Schedule = current.Schedule });
+    }
+
+    /// <summary>The one-time change for an occurrence, added if there isn't one.</summary>
+    public OneTimeChange ChangeFor(DateOnly scheduled)
+    {
+        var change = Changes.Find(c => c.Scheduled == scheduled);
+        if (change is null) Changes.Add(change = new OneTimeChange { Scheduled = scheduled });
+        return change;
+    }
 }
 
 public class RecurringTerms

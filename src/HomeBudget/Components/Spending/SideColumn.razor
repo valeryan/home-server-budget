@@ -1,0 +1,76 @@
+<aside class="col">
+    @if (View.Account.IsDebt)
+    {
+        <PaymentPlanner Data="Data" View="View" OnPlan="OnPlan" IsBusy="IsBusy" />
+    }
+    else
+    {
+        var (spent, planned) = View.Pace;
+        var apart = planned[spent.Count - 1] - spent[^1];
+        var words = spent.Count == 1 ? $"{Show.Money(planned[^1])} planned for this budget."
+            : $"{Show.Money(spent[^1])} spent, {(apart == 0 ? "right on plan" : $"{Show.Money(Math.Abs(apart))} {(apart > 0 ? "less" : "more")} than planned")}{(View.IsPast ? "." : " by today.")}";
+        <section class="card">
+            <h2>Spending so far</h2>
+            <p class="sm @(apart < 0 ? "amb" : "mut")">@words</p>
+            <LineChart Label="@($"Spending day by day against the plan. {words}")" Main="spent" Plan="planned" Steps="planned.Count - 1" FromZero="true"
+                       Ticks="[(0, Show.Day(View.Period.Start)), (planned.Count - 1, Show.Day(View.Period.End))]" />
+            <div class="leg"><span><i class="key"></i>Spent</span><span><i class="key p"></i>Your plan</span></div>
+        </section>
+    }
+
+    @if (View.Limits.Any())
+    {
+        <section class="card">
+            <h2>Spending limits</h2>
+            @foreach (var line in View.Limits)
+            {
+                var actual = line.Actual ?? 0;
+                <button type="button" class="cat" @onclick="() => OnOpen.InvokeAsync(line)">
+                    <span class="cr"><b>@line.Item.Name</b><span class="@(actual > line.Planned ? "neg" : "pos")">@Show.Money(Math.Abs(line.Planned - actual)) @(actual > line.Planned ? "over" : "left")</span></span>
+                    <Bar Value="actual" Of="line.Planned" Color="@(actual > line.Planned ? "over" : "")" />
+                    <span class="sm mut">@Show.Money(actual) of @Show.Money(line.Planned)</span>
+                </button>
+            }
+        </section>
+    }
+
+    <section class="card">
+        <h2>Upcoming</h2>
+        @foreach (var line in View.Lines.Where(line => line.State == LineState.ToRecord).Take(8))
+        {
+            var due = line.Due!.Date;
+            <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(line.Line!)">
+                <span class="grow"><b>@line.Name</b><span class="sm @(due <= View.Today ? "amb" : "mut")">@(due == View.Today ? "Due today" : due == View.Today.AddDays(1) ? "Due tomorrow" : due < View.Today ? $"Was due {Show.Day(due)}" : $"Due {Show.Day(due)}")</span></span>
+                <span class="am">@(line.Line!.Item.ToAccountId == View.Account.Id ? "+" : "")@Show.Money(line.Due.Amount)</span>
+            </button>
+        }
+        @if (View.LeftToRecord == 0)
+        {
+            <p class="mut">Everything in this budget is recorded.</p>
+        }
+    </section>
+
+    @if (!View.Account.IsDebt && View.Categories is { Count: > 0 } categories)
+    {
+        <section class="card">
+            <h2>Categories</h2>
+            @foreach (var total in categories)
+            {
+                var apart = total.Planned - total.Spent;
+                <div class="cat">
+                    <span class="cr"><b>@total.Name</b><span class="@(apart < 0 ? "neg" : "pos")">@(apart == 0 ? "On budget" : $"{Show.Money(Math.Abs(apart))} {(apart < 0 ? "over" : "left")}")</span></span>
+                    <Bar Value="total.Spent" Of="total.Planned" Color="@(apart < 0 ? "over" : "")" />
+                    <span class="sm mut">@(total.Planned == 0 ? $"{Show.Money(total.Spent)}, not in the plan" : $"{Show.Money(total.Spent)} of {Show.Money(total.Planned)}")</span>
+                </div>
+            }
+        </section>
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<BudgetLine> OnOpen { get; set; }
+    [Parameter] public EventCallback<(BudgetLine Line, decimal Amount)> OnPlan { get; set; }
+}

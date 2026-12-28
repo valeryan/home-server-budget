@@ -1,4 +1,3 @@
-@page "/"
 @page "/setup"
 @inherits SetupPage
 @inject Backups.BackupStore Backups
@@ -10,7 +9,9 @@
 {
     <section class="card links">
         <SetupLink Href="setup/accounts" Icon="landmark" Title="Accounts" Count="accounts">Choose which accounts to budget, and when each budget starts</SetupLink>
+        <SetupLink Href="setup/bank" Icon="refresh" Title="Bank" Count="connected">Connect the bank and choose which accounts to bring in</SetupLink>
         <SetupLink Href="setup/recurring" Icon="repeat" Title="Recurring items" Count="items">Bills, income, transfers and spending limits</SetupLink>
+        <SetupLink Href="setup/rules" Icon="zap" Title="Rules" Count="rules">Sort bank transactions on their own</SetupLink>
         <SetupLink Href="setup/categories" Icon="tag" Title="Categories" Count="categories">What money is spent on, and where it comes from</SetupLink>
         <SetupLink Href="setup/payees" Icon="store" Title="Payees" Count="payees">Who gets paid, and who pays you</SetupLink>
         <SetupLink Href="setup/users" Icon="users" Title="Users" Count="users">Add a login or set a new password</SetupLink>
@@ -31,15 +32,17 @@
 
 @code {
     private bool loaded;
-    private int accounts, items, categories, payees, users;
+    private int accounts, connected, items, rules, categories, payees, users;
     private DateTimeOffset? latest;
     private bool isOld;
 
     protected override async Task OnInitializedAsync()
     {
-        (accounts, items, categories, payees, users) = await Store.ReadAsync(async db => (
+        (accounts, connected, items, rules, categories, payees, users) = await Store.ReadAsync(async db => (
             await db.Accounts.CountAsync(a => !a.IsRetired),
+            await db.BankAccounts.CountAsync(a => a.AccountId != null),
             await db.RecurringItems.CountAsync(i => i.EndsOn == null || i.EndsOn >= Clock.Today),
+            await db.Rules.CountAsync(r => !r.IsOff),
             await db.Categories.CountAsync(c => !c.IsRetired),
             await db.Payees.CountAsync(p => !p.IsRetired),
             await db.Users.CountAsync()));

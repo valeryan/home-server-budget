@@ -1,0 +1,281 @@
+@page "/"
+@page "/spending"
+@page "/spending/{AccountId:int}"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject BankSync Bank
+@inject HomeClock Clock
+@inject NavigationManager Navigation
+
+<PageTitle>Spending</PageTitle>
+
+@if (loaded && view is null)
+{
+    <div class="head"><h1>Spending</h1></div>
+    <section class="card">
+        <p>There's no budget yet. <a href="setup/bank">Connect the bank</a> or <a href="setup/accounts/new">add an account</a>, and choose to budget it.</p>
+    </section>
+}
+else if (view is not null)
+{
+    var budget = view.Budget;
+    var isDebt = view.Account.IsDebt;
+    <div class="head">
+        <h1>@Show.Period(view.Period)</h1>
+        <button type="button" class="ib" aria-label="The budget before" disabled="@(view.Before is null)" @onclick="() => Go(view.Before!.Value.Start)"><Icon Name="chevron-left" /></button>
+        <button type="button" class="ib" aria-label="The next budget" @onclick="() => Go(view.After.Start)"><Icon Name="chevron-right" /></button>
+        @if (view.IsNow)
+        {
+            var left = view.Period.End.DayNumber - view.Today.DayNumber;
+            <span class="pill now">@(left == 0 ? "Last day" : left == 1 ? "1 day left" : $"{left} days left")</span>
+        }
+        else
+        {
+            <span class="pill">@(view.IsPast ? "Finished" : $"Starts {Show.Day(view.Period.Start)}")</span>
+            <button type="button" class="lnk" @onclick="() => Go(null)">Go to today</button>
+        }
+        <span class="grow"></span>
+        <button type="button" class="pri" @onclick="() => Open(new Entry())"><Icon Name="plus" />Add transaction</button>
+    </div>
+
+    <div class="row between">
+        <div class="seg" role="group" aria-label="Account">
+            @foreach (var account in budgeted)
+            {
+                var count = data!.ToReview(account);
+                <button type="button" class="@(account.Id == view.Account.Id ? "on" : "")" aria-pressed="@(account.Id == view.Account.Id ? "true" : "false")" @onclick="() => Go(on, account.Id)">
+                    <Icon Name="@(account.IsDebt ? "landmark" : "wallet")" />@account.Name
+                    @if (count > 0) { <span class="badge">@count<span class="vh"> to review</span></span> }
+                </button>
+            }
+        </div>
+        @if (data!.Connection is { } connection)
+        {
+            <div class="bk">
+                <span class="@(connection.Problem is null ? "" : "amb")">@(isChecking ? "Checking the bank" : connection.LastChecked is { } at ? $"Bank checked {When(at)}" : "The bank hasn't been checked")</span>
+                <button type="button" class="lnk" disabled="@isChecking" @onclick="CheckAsync"><Icon Name="refresh" />Check now</button>
+            </div>
+        }
+    </div>
+    @if ((bankProblem ?? data.Connection?.Problem) is { } trouble)
+    {
+        <p class="notice warn" role="status">@trouble <a href="setup/bank">Bank settings</a></p>
+    }
+
+    <div class="tiles">
+        @if (isDebt)
+        {
+            <section class="card tile"><span class="lb2">@(view.IsPast ? "Owed at the end" : view.IsNow ? "Owed now" : "Owed at the start")</span><span class="num">@Show.Money(-(view.IsPast ? budget.ExpectedLeft : view.IsNow ? view.Account.Balance : budget.StartingBalance))</span><span class="sm mut">@(view.Account.InterestRate is { } rate ? $"{rate:0.###}% interest" : "")</span></section>
+            <section class="card tile"><span class="lb2">Charges</span><span class="num neg">@Show.Money(view.Expenses)</span><span class="sm mut">of @Show.Money(view.PlannedExpenses) budgeted</span><Bar Value="view.Expenses" Of="view.PlannedExpenses" Color="over" /></section>
+            <section class="card tile"><span class="lb2">Paid</span><span class="num pos">@Show.Money(view.Income)</span><span class="sm mut">@(view.PlannedIncome > 0 ? $"of {Show.Money(view.PlannedIncome)} planned" : "nothing due in this budget")</span><Bar Value="view.Income" Of="view.PlannedIncome" Color="full" /></section>
+        }
+        else
+        {
+            <section class="card tile"><span class="lb2">@(budget.IsOver ? "Left at the end" : $"Left on {Show.Day(view.Period.End)}")</span><span class="num @(budget.ExpectedLeft < 0 ? "neg" : "pos")">@Show.Money(budget.ExpectedLeft)</span><span class="sm mut">@(budget.IsOver ? "" : data.ToReview(view.Account) > 0 ? "if the rest goes to plan. Reviewing what's new may change it." : "if the rest goes to plan")</span></section>
+            <section class="card tile"><span class="lb2">Income</span><span class="num pos">@Show.Money(view.Income)</span><span class="sm mut">of @Show.Money(view.PlannedIncome) planned</span><Bar Value="view.Income" Of="view.PlannedIncome" Color="full" /></section>
+            <section class="card tile"><span class="lb2">Expenses</span><span class="num neg">@Show.Money(view.Expenses)</span><span class="sm mut">of @Show.Money(view.PlannedExpenses) budgeted</span><Bar Value="view.Expenses" Of="view.PlannedExpenses" Color="over" /></section>
+        }
+        <section class="card tile"><span class="lb2">Still to record</span><span class="num">@view.LeftToRecord</span><span class="sm mut">@(isDebt ? view.LeftToRecord == 0 ? "all done" : "bills and payments" : $"{(view.Income >= view.Expenses ? "+" : "-")}{Show.Money(Math.Abs(view.Income - view.Expenses))} net so far")</span></section>
+    </div>
+
+    <div class="sp">
+        <div class="col">
+            @if (isDebt)
+            {
+                var owed = view.Owed(6);
+                var change = owed[^1].Owed - owed[^2].Owed;
+                var words = change == 0 ? "You end this budget owing what you started with."
+                    : $"On {Show.Day(view.Period.End)} you {(budget.IsOver ? "owed" : "will owe about")} {Show.Money(owed[^1].Owed)}, {Show.Money(Math.Abs(change))} {(change > 0 ? "more" : "less")} than when this budget started.";
+                <section class="card">
+                    <h2>Owed after each budget</h2>
+                    <p class="@(change > 0 ? "amb" : "pos")">@words</p>
+                    <LineChart Label="@($"Owed after each budget. {words}")" Height="190" Main="@([.. owed.SkipLast(1).Select(point => point.Owed)])" Next="owed[^1].Owed" Steps="owed.Count - 1"
+                               Ticks="@([(0, Show.Day(owed[0].Day)), (owed.Count - 1, Show.Day(owed[^1].Day))])" />
+                </section>
+            }
+            @if (view.Lines.Any(line => line.State == LineState.NeedsReview))
+            {
+                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="isBusy" OnOpen="OpenLine" OnSame="SameAsync" />
+            }
+
+            <div class="row between">
+                <Choice Label="View" T="string" @bind-Value="look" Options="Looks" />
+                @if (look == "date")
+                {
+                    <label class="sr"><Icon Name="search" /><input type="search" placeholder="Search payee, bill or note" aria-label="Search this budget" value="@search" @oninput="change => search = ((string?)change.Value ?? string.Empty).Trim()" /></label>
+                }
+                else if (look == "item")
+                {
+                    <Choice Label="Order" T="bool" @bind-Value="byName" Options="Orders" />
+                }
+            </div>
+            @switch (look)
+            {
+                case "item":
+                    <ItemList View="view" ByName="byName" OnOpen="OpenBudgetLine" />
+                    break;
+                case "calendar":
+                    <BudgetCalendarView View="view" OnOpen="OpenBudgetLine" OnReview="() => { showReview = true; }" />
+                    break;
+                default:
+                    <Ledger View="view" Search="@search" @bind-State="state" OnOpen="OpenLine" />
+                    break;
+            }
+        </div>
+        <SideColumn Data="data" View="view" OnOpen="OpenBudgetLine" OnPlan="PlanPaymentAsync" IsBusy="isBusy" />
+    </div>
+
+    @if (entry is { Plan: { } plan })
+    {
+        <PlanDrawer @key="entry" View="view" Line="plan" OnClose="Close" OnDone="Done" OnOpen="t => Open(new Entry(Transaction: t))" />
+    }
+    else if (entry is not null)
+    {
+        <EntryDrawer @key="entry" Data="data" View="view" Transaction="entry.Transaction" Bank="entry.Bank" Due="entry.Due"
+                     OnClose="Close" OnDone="Done" OnPlan="() => Open(new Entry(Plan: view.LineFor(entry!.Due!.Item.Id, entry.Due.Scheduled)))" />
+    }
+}
+
+@if (toast is not null)
+{
+    <div class="toast" role="status">
+        <span>@toast</span>
+        @if (undo is not null) { <button type="button" disabled="@isBusy" @onclick="UndoAsync">Undo</button> }
+        <button type="button" class="tx" aria-label="Dismiss" @onclick="() => { toast = null; }"><Icon Name="x" /></button>
+    </div>
+}
+
+@code {
+    /// <summary>What the side panel is showing. With nothing set, it adds something new.</summary>
+    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null)
+    {
+        public Transaction? Transaction { get; } = Transaction;
+        public BankTransaction? Bank { get; } = Bank;
+        public Occurrence? Due { get; } = Due;
+        public BudgetLine? Plan { get; } = Plan;
+    }
+
+    [Parameter] public int? AccountId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "on")] private string? OnDay { get; set; }
+
+    private static readonly (string, string)[] Looks = [("date", "By date"), ("item", "By item"), ("calendar", "Calendar")];
+    private static readonly (bool, string)[] Orders = [(false, "By due date"), (true, "A to Z")];
+
+    private bool loaded, isChecking, isBusy, showReview, byName;
+    private SpendingData? data;
+    private AccountView? view;
+    private List<Account> budgeted = [];
+    private DateOnly? on;
+    private string look = "date", search = "";
+    private LineState? state;
+    private Entry? entry;
+    private string? toast, bankProblem;
+    private Undo? undo;
+
+    protected override void OnInitialized() => Changes.Changed += Refresh;
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    protected override Task OnParametersSetAsync()
+    {
+        on = DateOnly.TryParseExact(OnDay, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day.Year is > 1990 and < 2100 ? day : null;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        data = await Store.LoadAsync();
+        budgeted = [.. data.Accounts.Where(a => a is { IsRetired: false, FirstBudgetStart: not null }).OrderBy(a => a.IsDebt)];
+        var account = budgeted.Find(a => a.Id == AccountId) ?? budgeted.FirstOrDefault();
+        view = account is null ? null : AccountView.On(data, account, on ?? Clock.Today, Clock.Today);
+        loaded = true;
+    }
+
+    private void Go(DateOnly? day, int? account = null) => Navigation.NavigateTo(
+        $"spending/{account ?? view!.Account.Id}{(day is null ? "" : $"?on={day:yyyy-MM-dd}")}");
+
+    private string When(DateTimeOffset at)
+    {
+        at = Clock.AtHome(at);
+        return DateOnly.FromDateTime(at.DateTime) == Clock.Today ? $"at {at:h:mm tt}" : $"{at:MMM d} at {at:h:mm tt}";
+    }
+
+    // The side panel
+
+    private void Open(Entry next) => (entry, toast) = (next, null);
+
+    private void Close() => entry = null;
+
+    private void OpenLine(LedgerLine line)
+    {
+        if (line.Transaction is { } transaction) Open(new(Transaction: transaction));
+        else if (line.Bank is null) Open(new(Due: line.Due));
+        else if (!line.Bank.IsPending) Open(new(Bank: line.Bank));
+        else (toast, undo) = ("The bank hasn't finished this one, so it can still change. You can sort it once it has.", null);
+    }
+
+    private void OpenBudgetLine(BudgetLine line)
+    {
+        if (line.Item.Kind == ItemKind.SpendingLimit || line.Planned == 0 && line.Actual is null) Open(new(Plan: line));
+        else if (data!.Transactions.Find(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled) is { } paid) Open(new(Transaction: paid));
+        else Open(new(Due: new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, line.Note)));
+    }
+
+    private void Done((string Message, Undo Undo) done) => (entry, toast, undo) = (null, done.Message, done.Undo);
+
+    private Task SameAsync((BankTransaction Bank, Transaction Transaction) pair) => RunAsync(async () => await Store.LinkAsync(pair.Bank.Id, pair.Transaction.Id), "Matched.");
+
+    private Task PlanPaymentAsync((BudgetLine Line, decimal Amount) plan) => RunAsync(
+        async () => await Store.PlanAsync(plan.Line.Item.Id, plan.Line.Scheduled, plan.Amount, plan.Line.Date, plan.Line.Note), $"{plan.Line.Item.Name} is set to {Show.Money(plan.Amount)}.");
+
+    private Task UndoAsync() => RunAsync(async () =>
+    {
+        await Store.UndoAsync(undo!);
+        return null;
+    }, "Undone.");
+
+    private async Task RunAsync(Func<Task<Undo?>> change, string message)
+    {
+        if (isBusy) return;
+        isBusy = true;
+        try
+        {
+            undo = await change();
+            toast = message;
+        }
+        catch (SetupProblem problem)
+        {
+            (toast, undo) = (problem.Message, null);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task CheckAsync()
+    {
+        (isChecking, bankProblem) = (true, null);
+        try
+        {
+            await Bank.CheckNowAsync();
+        }
+        catch (SetupProblem problem)
+        {
+            bankProblem = problem.Message;
+        }
+        finally
+        {
+            isChecking = false;
+        }
+        await LoadAsync();
+    }
+}

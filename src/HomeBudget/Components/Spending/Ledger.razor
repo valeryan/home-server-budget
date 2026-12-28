@@ -1,0 +1,140 @@
+@* The budget by date, with a running balance. *@
+<div class="scs" role="group" aria-label="Show by state">
+    <button type="button" class="sc @(State is null ? "on" : "")" aria-pressed="@(State is null ? "true" : "false")" @onclick="() => StateChanged.InvokeAsync(null)">All <b>@found.Count</b></button>
+    @foreach (var (state, text, look, tip) in States)
+    {
+        var count = found.Count(line => line.State == state);
+        if (state == LineState.Pending && count == 0 && State != state) continue;
+        <button type="button" class="sc @look @(State == state ? "on" : "")" title="@tip" aria-pressed="@(State == state ? "true" : "false")" @onclick="() => StateChanged.InvokeAsync(state)">
+            @if (state == LineState.Matched) { <Icon Name="zap" /> } else { <i aria-hidden="true"></i> }
+            @text <b>@count</b>
+        </button>
+    }
+</div>
+@if (State is not null)
+{
+    <p class="sm mut">@States.First(state => state.State == State).Tip</p>
+}
+
+<section class="card led" aria-label="This budget by date">
+    <div class="lg lh">
+        <span>Description</span><span class="hp">Category</span>
+        <button type="button" class="lnk hp" @onclick="() => newestFirst = !newestFirst">Date @(newestFirst ? "↓" : "↑")</button>
+        <span class="r hp">Budget</span><span class="r">Actual</span><span class="r hp">Status</span>
+    </div>
+    @if (!newestFirst) { @Opening }
+    @foreach (var day in newestFirst ? days.Reverse() : days)
+    {
+        var isToday = day.Key == View.Today;
+        <div class="gd @(isToday ? "now" : "")"><span>@DayName(day.Key)</span><span>@BalanceOn(day.Key)</span></div>
+        @foreach (var line in day)
+        {
+            <div class="lg rw @(line.State switch { LineState.NeedsReview => "need", LineState.ToRecord or LineState.Pending => "pend", _ => "" })">
+                <button type="button" class="de" @onclick="() => OnOpen.InvokeAsync(line)">
+                    <b>@line.Name</b>
+                    <span class="sm @(line.State == LineState.NeedsReview ? "amb" : "mut")">@line.Detail</span>
+                    @if (line.Note is not null)
+                    {
+                        <span class="note"><Icon Name="note" /><span>@line.Note</span></span>
+                    }
+                </button>
+                <span class="hp mut">@line.Category</span>
+                <span class="hp sm @(line.State == LineState.ToRecord && line.Due!.Date <= View.Today ? "amb" : "mut")">@(line.Due is null ? "" : $"Due {Show.Day(line.Due.Date)}")</span>
+                <span class="r mut hp">@(line.Due is null ? "" : Show.Money(line.Due.Amount))</span>
+                <span class="r">
+                    @if (line.Effect is { } effect)
+                    {
+                        <span class="am @(effect > 0 ? "pos" : "")">@(effect > 0 ? "+" : "")@Show.Money(Math.Abs(effect))</span>
+                        @if (line.Due is { } due && Math.Abs(effect) - due.Amount is not 0 and var apart)
+                        {
+                            <span class="sm @((apart > 0) == (due.Item.Kind == ItemKind.Income) ? "pos" : "neg")">@Show.Money(Math.Abs(apart)) @(apart > 0 ? due.Item.Kind == ItemKind.Income ? "more" : "over" : due.Item.Kind == ItemKind.Income ? "less" : "under")</span>
+                        }
+                        @if (line.Transaction?.RecordedAmount is { } entered)
+                        {
+                            <span class="sm mut">You entered @Show.Money(entered)</span>
+                        }
+                    }
+                    else if (line.Due is not null)
+                    {
+                        <span class="ph am mut">@Show.Money(line.Due.Amount)</span>
+                    }
+                </span>
+                <span class="stc">
+                    @switch (line.State)
+                    {
+                        case LineState.ToRecord:
+                            <button type="button" class="sec rb" aria-label="Record @line.Name" @onclick="() => OnOpen.InvokeAsync(line)">Record</button>
+                            break;
+                        case LineState.NeedsReview:
+                            <button type="button" class="sec rb" aria-label="Review @line.Name" @onclick="() => OnOpen.InvokeAsync(line)">Review</button>
+                            break;
+                        case LineState.Matched:
+                            <span class="ss m" role="img" aria-label="Matched" title="Matched to the bank"><Icon Name="zap" /></span>
+                            break;
+                        default:
+                            <span class="ss"><Icon Name="clock" />@(line.State == LineState.Pending ? "Pending" : "Recorded")</span>
+                            break;
+                    }
+                </span>
+            </div>
+        }
+    }
+    @if (days.Count == 0)
+    {
+        <p class="mut none">@(Search.Length > 0 || State is not null ? "Nothing here matches that." : "Nothing in this budget yet.")</p>
+    }
+    @if (newestFirst) { @Opening }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public string Search { get; set; } = "";
+    [Parameter] public LineState? State { get; set; }
+    [Parameter] public EventCallback<LineState?> StateChanged { get; set; }
+    [Parameter] public EventCallback<LedgerLine> OnOpen { get; set; }
+
+    private static readonly (LineState State, string Text, string Look, string Tip)[] States =
+    [
+        (LineState.ToRecord, "To record", "todo", "Bills, income and transfers nobody has recorded yet."),
+        (LineState.NeedsReview, "Needs review", "need", "The bank has it but no rule matched it, or the bank never sent it."),
+        (LineState.Recorded, "Recorded", "rec", "You entered it. The bank hasn't sent it yet."),
+        (LineState.Pending, "Pending", "wait", "The bank hasn't finished these. They can still change."),
+        (LineState.Matched, "Matched", "match", "Recorded, and linked to the bank transaction."),
+    ];
+
+    private bool newestFirst;
+    private List<LedgerLine> found = [];
+    private IReadOnlyList<IGrouping<DateOnly, LedgerLine>> days = [];
+
+    protected override void OnParametersSet()
+    {
+        found = [.. View.Lines.Where(line => Search.Length == 0 || line.Has(Search))];
+        days = [.. found.Where(line => State is null || line.State == State).GroupBy(line => line.Date)];
+    }
+
+    private string DayName(DateOnly day) => (day.DayNumber - View.Today.DayNumber) switch
+    {
+        0 => $"Today, {Show.Day(day)}",
+        1 => $"Tomorrow, {Show.Day(day)}",
+        _ => day.ToString("ddd, MMM d"),
+    };
+
+    private string BalanceOn(DateOnly day)
+    {
+        var balance = View.BalanceAfter(day);
+        var amount = Show.Money(View.Account.IsDebt ? -balance : balance);
+        var isExpected = day > View.Today;
+        return View.Account.IsDebt ? $"{amount} owed{(isExpected ? ", expected" : "")}" : isExpected ? $"{amount} expected" : $"{amount} left";
+    }
+
+    private RenderFragment Opening => @<text>
+        @if (Search.Length == 0 && State is null)
+        {
+            <div class="lg ob">
+                <span><b>Opening balance</b><span class="sm mut">@(View.Account.IsDebt ? "Owed when this budget started" : "Carried over from before")</span></span>
+                <span class="hp"></span><span class="hp"></span><span class="hp"></span>
+                <span class="r am">@Show.Money(View.Account.IsDebt ? -View.Budget.StartingBalance : View.Budget.StartingBalance)</span><span class="hp"></span>
+            </div>
+        }
+    </text>;
+}

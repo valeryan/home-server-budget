@@ -11,6 +11,10 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
     public DbSet<Payee> Payees => Set<Payee>();
     public DbSet<RecurringItem> RecurringItems => Set<RecurringItem>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
+    public DbSet<BankConnection> BankConnections => Set<BankConnection>();
+    public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
+    public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
+    public DbSet<Rule> Rules => Set<Rule>();
     public DbSet<SplitLine> SplitLines => Set<SplitLine>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
@@ -20,6 +24,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         configuration.Properties<AccountType>().HaveConversion<string>();
         configuration.Properties<AccountUse>().HaveConversion<string>();
         configuration.Properties<BudgetLength>().HaveConversion<string>();
+        configuration.Properties<MoneyType>().HaveConversion<string>();
         configuration.Properties<ItemKind>().HaveConversion<string>();
         configuration.Properties<Budgeting.Repeats>().HaveConversion<string>();
     }
@@ -56,6 +61,18 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         });
         builder.Entity<OneTimeChange>().HasIndex(change => new { change.RecurringItemId, change.Scheduled }).IsUnique();
         builder.Entity<Transaction>().HasIndex(transaction => transaction.Date);
+
+        builder.Entity<BankAccount>(account =>
+        {
+            account.HasIndex(a => a.ExternalId).IsUnique();
+            account.HasOne(a => a.Account).WithOne(a => a.BankAccount).HasForeignKey<BankAccount>(a => a.AccountId);
+        });
+        builder.Entity<BankTransaction>(bank =>
+        {
+            bank.HasIndex(b => new { b.BankAccountId, b.ExternalId }).IsUnique();
+            // One recorded transaction can't stand for two on the same account.
+            bank.HasIndex(b => new { b.TransactionId, b.BankAccountId }).IsUnique();
+        });
 
         // Deleting something never takes history with it. Only the parts of a record go with the record.
         foreach (var key in builder.Model.GetEntityTypes().SelectMany(type => type.GetForeignKeys()))

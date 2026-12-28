@@ -11,9 +11,13 @@ public record BudgetLine(RecurringItem Item, DateOnly Scheduled, DateOnly Date, 
 /// <param name="StartingBalance">The account's balance as the budget begins. Money owed is negative.</param>
 /// <param name="MoneyIn">Everything that came in, plus what is still expected to.</param>
 /// <param name="MoneyOut">Everything that went out, plus what is still expected to.</param>
-public record Budget(BudgetPeriod Period, decimal StartingBalance, decimal MoneyIn, decimal MoneyOut, IReadOnlyList<BudgetLine> Lines)
+/// <param name="Late">From the budget before: due by its last day, and still not paid or received.</param>
+/// <param name="IsOver">The balance is known past the last day, so nothing more is expected.</param>
+public record Budget(
+    BudgetPeriod Period, decimal StartingBalance, decimal MoneyIn, decimal MoneyOut,
+    IReadOnlyList<BudgetLine> Lines, IReadOnlyList<BudgetLine> Late, bool IsOver)
 {
-    /// <summary>What should be in the account when the budget ends.</summary>
+    /// <summary>What should be in the account when the budget ends, or what was in it.</summary>
     public decimal ExpectedLeft => StartingBalance + MoneyIn - MoneyOut;
 }
 
@@ -57,18 +61,38 @@ public class BudgetBook(
     private Budget WorkOne(Account account, BudgetCalendar calendar, BudgetPeriod period)
     {
         var moved = transactions.Where(t => period.Contains(t.Date) && t.EffectOn(account.Id) != 0).ToList();
-        var lines = items
-            .Where(item => item.FromAccountId == account.Id || item.ToAccountId == account.Id)
-            .SelectMany(item => LinesFor(item, account.Id, period, moved))
-            .OrderBy(line => line.Date).ThenBy(line => line.Item.Name)
-            .ToList();
+        var lines = AllLines(account.Id, period, moved);
+        var isOver = period.End < account.BalanceDate;
 
-        var moneyIn = moved.Sum(t => Math.Max(0, t.EffectOn(account.Id)))
-            + lines.Where(line => line.Item.ToAccountId == account.Id).Sum(line => line.Remaining);
-        var moneyOut = moved.Sum(t => Math.Max(0, -t.EffectOn(account.Id)))
-            + lines.Where(line => line.Item.FromAccountId == account.Id).Sum(line => line.Remaining);
-        return new Budget(period, StartingBalance(account, calendar, period), moneyIn, moneyOut, lines);
+        // Later budgets already carry on from one that counts everything as paid. The one the balance is in doesn't.
+        List<BudgetLine> late = !isOver && period.Start <= account.BalanceDate && calendar.Before(period) is { } before
+            ? [.. AllLines(account.Id, before, []).Where(line => line.Item.Kind != ItemKind.SpendingLimit && line.Remaining > 0)]
+            : [];
+
+        List<BudgetLine> expected = isOver ? [] : [.. lines, .. late];
+        var moneyIn = moved.Sum(t => Math.Max(0, Cash(t, account)))
+            + expected.Where(line => line.Item.ToAccountId == account.Id).Sum(line => line.Remaining);
+        var moneyOut = moved.Sum(t => Math.Max(0, -Cash(t, account)))
+            + expected.Where(line => line.Item.FromAccountId == account.Id).Sum(line => line.Remaining);
+        return new Budget(period, StartingBalance(account, calendar, period), moneyIn, moneyOut, lines, late, isOver);
     }
+
+    private List<BudgetLine> AllLines(int accountId, BudgetPeriod period, List<Transaction> moved) =>
+        [.. items
+            .Where(item => item.FromAccountId == accountId || item.ToAccountId == accountId)
+            .SelectMany(item => LinesFor(item, accountId, period, moved))
+            .OrderBy(line => line.Date).ThenBy(line => line.Item.Name)];
+
+    /// <summary>What a transaction does to an account's real balance, now or once the bank has it.</summary>
+    public static decimal Cash(Transaction transaction, Account account) =>
+        account.IsConnected && transaction.IsKeptWithoutBank && transaction.InBank(account.Id) is null ? 0 : transaction.EffectOn(account.Id);
+
+    /// <summary>
+    /// Whether the known balance already includes a transaction. A connected account's balance has only what the
+    /// bank finished, so something recorded ahead of the bank still has to come off it.
+    /// </summary>
+    private static bool IsInBalance(Transaction transaction, Account account) =>
+        account.IsConnected ? transaction.InBank(account.Id) is { IsPending: false } : transaction.Date <= account.BalanceDate;
 
     private IEnumerable<BudgetLine> LinesFor(RecurringItem item, int accountId, BudgetPeriod period, List<Transaction> moved)
     {
@@ -98,18 +122,20 @@ public class BudgetBook(
     }
 
     /// <summary>
-    /// A budget that has begun counts back from the known balance. A later one carries on from what the
+    /// A budget that has begun works back from the known balance. A later one carries on from what the
     /// budget before it should leave.
     /// </summary>
     private decimal StartingBalance(Account account, BudgetCalendar calendar, BudgetPeriod period)
     {
-        if (period.Start <= account.BalanceDate)
-            return account.Balance - Moved(account.Id, period.Start, account.BalanceDate);
-        if (calendar.Before(period) is { } before)
+        if (period.Start > account.BalanceDate && calendar.Before(period) is { } before)
             return worked[(account.Id, before)].ExpectedLeft;
-        return account.Balance + Moved(account.Id, account.BalanceDate.AddDays(1), period.Start.AddDays(-1));
-    }
 
-    private decimal Moved(int accountId, DateOnly start, DateOnly end) =>
-        transactions.Where(t => t.Date >= start && t.Date <= end).Sum(t => t.EffectOn(accountId));
+        // Take off what the balance has from this budget on, and add what it doesn't have yet from earlier.
+        return account.Balance + transactions.Sum(t => (IsInBalance(t, account), t.Date < period.Start) switch
+        {
+            (true, false) => -Cash(t, account),
+            (false, true) => Cash(t, account),
+            _ => 0,
+        });
+    }
 }

@@ -1,11 +1,14 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using HomeBudget.Backups;
+using HomeBudget.Bank;
 using HomeBudget.Budgeting;
 using HomeBudget.Cli;
 using HomeBudget.Components;
 using HomeBudget.Data;
+using HomeBudget.Rules;
 using HomeBudget.Setup;
+using HomeBudget.Spending;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server;
@@ -28,6 +31,12 @@ builder.Services.AddDbContextFactory<BudgetDb>(options => options.UseSqlite(conf
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<HomeClock>();
 builder.Services.AddSingleton<SetupStore>();
+builder.Services.AddSingleton<BudgetChanges>();
+builder.Services.AddSingleton<SpendingStore>();
+builder.Services.AddSingleton<RuleStore>();
+builder.Services.AddSingleton<IBankConnector, SimpleFin>();
+builder.Services.AddSingleton<BankSync>();
+builder.Services.AddHostedService<ScheduledBankSync>();
 builder.Services.AddSingleton<Logins>();
 builder.Services.AddSingleton<BackupStore>();
 builder.Services.AddHostedService<NightlyBackup>();

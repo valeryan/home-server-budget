@@ -20,7 +20,14 @@ public static class CreateUserCommand
         }
 
         var logins = services.GetRequiredService<Logins>();
-        var password = ReadPassword();
+        var password = ReadPassword("Password: ");
+        // Typed blind, so a slip would only show up as a login that doesn't work.
+        if (!Console.IsInputRedirected && ReadPassword("Password again: ") != password)
+        {
+            Console.Error.WriteLine("Those passwords don't match, so nothing was changed. Run it again.");
+            return 1;
+        }
+
         try
         {
             var exists = await logins.ExistsAsync(userName);
@@ -36,11 +43,11 @@ public static class CreateUserCommand
         }
     }
 
-    private static string ReadPassword()
+    private static string ReadPassword(string prompt)
     {
         if (Console.IsInputRedirected) return Console.ReadLine() ?? "";
 
-        Console.Write("Password: ");
+        Console.Write(prompt);
         var password = new StringBuilder();
         while (Console.ReadKey(intercept: true) is { Key: not ConsoleKey.Enter } key)
         {

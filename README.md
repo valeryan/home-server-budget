@@ -4,7 +4,7 @@ A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for br
 Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
 It replaces the older Next.js app, which is still on `main`. So far it has logins, the setup pages,
-the budget calculations and nightly backups. Recording spending comes next.
+the Spending page, bank sync, rules, the budget calculations and nightly backups.
 
 ## Run it on the server
 
@@ -45,6 +45,19 @@ podman run --rm -v home-budget_data:/data --entrypoint sh localhost/home-budget 
   'rm -f /data/budget.db-wal /data/budget.db-shm && cp /data/backups/FILE /data/budget.db'
 podman start home-budget
 ```
+
+## Bank sync
+
+Setup, Bank connects to [SimpleFIN](https://www.simplefin.org) with a setup token, or with an access address
+you already have. The address is encrypted in the database and never shown again.
+
+- The app checks every `Bank:CheckEvery` and when someone presses "Check now", up to `Bank:MostRequestsPerDay`.
+- What the bank sent is never edited. Money that nobody has explained still counts, and waits for review.
+- Rules run from the top down and the first match wins. Without a rule or a person, nothing gets linked.
+- When the bank's amount differs from what was entered, the bank's amount is used and the line shows both.
+- Something recorded that the bank hasn't sent after 10 days goes to review.
+
+To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
 
 ## How the money math works
 

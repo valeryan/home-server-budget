@@ -1,5 +1,6 @@
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
+using HomeBudget.Spending;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomeBudget.Setup;
@@ -26,12 +27,13 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     // Accounts
 
     public Task<List<Account>> AccountsAsync() => ReadAsync(db =>
-        db.Accounts.Include(a => a.BudgetDates).OrderBy(a => a.Name).ToListAsync());
+        db.Accounts.Include(a => a.BudgetDates).Include(a => a.BankAccount).OrderBy(a => a.Name).ToListAsync());
 
-    public async Task<BudgetBook> BookAsync() => await ReadAsync(async db => new BudgetBook(
-        await db.Accounts.Include(a => a.BudgetDates).ToListAsync(),
-        await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().ToListAsync(),
-        await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync()));
+    public async Task<BudgetBook> BookAsync()
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        return (await SpendingData.LoadAsync(db)).Book;
+    }
 
     public async Task<int> SaveAccountAsync(int? id, AccountForm form)
     {
@@ -44,12 +46,12 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
         var account = id is null
             ? db.Accounts.Add(new Account { Name = name }).Entity
-            : await db.Accounts.Include(a => a.BudgetDates).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
+            : await db.Accounts.Include(a => a.BudgetDates).Include(a => a.BankAccount).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
         account.Name = name;
         account.Type = form.Type;
         account.Use = form.Use;
-        account.Balance = balance;
-        account.BalanceDate = form.BalanceDate;
+        // The bank keeps a connected account's balance.
+        if (!account.IsConnected) (account.Balance, account.BalanceDate) = (balance, form.BalanceDate);
         account.InterestRate = form.InterestRate;
 
         if (form.Use == AccountUse.Budgeted)
@@ -83,8 +85,11 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     {
         await using var db = await databases.CreateDbContextAsync();
         if (await db.RecurringItems.AnyAsync(i => i.FromAccountId == id || i.ToAccountId == id)
-            || await db.Transactions.AnyAsync(t => t.FromAccountId == id || t.ToAccountId == id))
+            || await db.Transactions.AnyAsync(t => t.FromAccountId == id || t.ToAccountId == id)
+            || await db.Rules.AnyAsync(r => r.OtherAccountId == id))
             throw new SetupProblem("This account has been used, so it can be retired but not deleted.");
+        if (await db.BankAccounts.AnyAsync(a => a.AccountId == id))
+            throw new SetupProblem("This account is connected to the bank. Stop using it under Setup, Bank first.");
         await db.Accounts.Where(a => a.Id == id).ExecuteDeleteAsync();
     }
 
@@ -141,6 +146,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await using var db = await databases.CreateDbContextAsync();
         if (await db.Transactions.AnyAsync(t => t.RecurringItemId == id) || await db.SplitLines.AnyAsync(l => l.SpendingLimitId == id))
             throw new SetupProblem("This has transactions, so it can be ended but not deleted.");
+        if (await db.Rules.Where(r => r.RecurringItemId == id || r.SpendingLimitId == id).Select(r => r.Name).FirstOrDefaultAsync() is { } rule)
+            throw new SetupProblem($"The rule {rule} uses this. Change or delete the rule first.");
         await db.RecurringItems.Where(i => i.Id == id).ExecuteDeleteAsync();
     }
 
@@ -161,10 +168,10 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
     /// <summary>The ids that something points to. Anything else can be deleted outright.</summary>
     public Task<HashSet<int>> UsedCategoriesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.CategoryId)
-        .Union(db.SplitLines.Select(l => l.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
+        .Union(db.SplitLines.Select(l => l.CategoryId)).Union(db.Rules.Select(r => r.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
 
     public Task<HashSet<int>> UsedPayeesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.PayeeId)
-        .Union(db.Transactions.Select(t => t.PayeeId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
+        .Union(db.Transactions.Select(t => t.PayeeId)).Union(db.Rules.Select(r => r.PayeeId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
 
     public async Task<int> SaveCategoryAsync(int? id, string name, bool isIncome)
     {
@@ -202,7 +209,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     public async Task DeleteCategoryAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        if (await db.RecurringItems.AnyAsync(i => i.CategoryId == id) || await db.SplitLines.AnyAsync(l => l.CategoryId == id))
+        if (await db.RecurringItems.AnyAsync(i => i.CategoryId == id) || await db.SplitLines.AnyAsync(l => l.CategoryId == id)
+            || await db.Rules.AnyAsync(r => r.CategoryId == id))
             throw new SetupProblem("This category is in use, so it can be retired but not deleted.");
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
     }
@@ -210,7 +218,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     public async Task DeletePayeeAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        if (await db.RecurringItems.AnyAsync(i => i.PayeeId == id) || await db.Transactions.AnyAsync(t => t.PayeeId == id))
+        if (await db.RecurringItems.AnyAsync(i => i.PayeeId == id) || await db.Transactions.AnyAsync(t => t.PayeeId == id)
+            || await db.Rules.AnyAsync(r => r.PayeeId == id))
             throw new SetupProblem("This payee is in use, so it can be retired but not deleted.");
         await db.Payees.Where(p => p.Id == id).ExecuteDeleteAsync();
     }
@@ -225,6 +234,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         if (id == into || from.IsIncome != target.IsIncome) throw new SetupProblem("Choose a different category of the same type.");
         await db.RecurringItems.Where(i => i.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.CategoryId, into));
         await db.SplitLines.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
+        await db.Rules.Where(r => r.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.CategoryId, into));
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
         await all.CommitAsync();
     }
@@ -238,6 +248,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         if (await db.Payees.CountAsync(p => p.Id == id || p.Id == into) != 2) throw Gone();
         await db.RecurringItems.Where(i => i.PayeeId == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.PayeeId, into));
         await db.Transactions.Where(t => t.PayeeId == id).ExecuteUpdateAsync(set => set.SetProperty(t => t.PayeeId, into));
+        await db.Rules.Where(r => r.PayeeId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.PayeeId, into));
         await db.Payees.Where(p => p.Id == id).ExecuteDeleteAsync();
         await all.CommitAsync();
     }

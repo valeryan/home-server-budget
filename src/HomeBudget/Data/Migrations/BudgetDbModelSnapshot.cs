@@ -58,6 +58,125 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("Accounts");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.BankAccount", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Balance")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("LoadedThrough")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId")
+                        .IsUnique();
+
+                    b.HasIndex("ExternalId")
+                        .IsUnique();
+
+                    b.ToTable("BankAccounts");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BankConnection", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("LastChecked")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Problem")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedSecret")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RequestCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("RequestDay")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("BankConnections");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Amount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("BankAccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsLeftToPeople")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsPending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Payee")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("RuleId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("TransactionId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RuleId");
+
+                    b.HasIndex("BankAccountId", "ExternalId")
+                        .IsUnique();
+
+                    b.HasIndex("TransactionId", "BankAccountId")
+                        .IsUnique();
+
+                    b.ToTable("BankTransactions");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.BudgetDates", b =>
                 {
                     b.Property<int>("Id")
@@ -245,6 +364,68 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("RecurringTerms");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.Rule", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Contains")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsOff")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LargestAmount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("OtherAccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("PayeeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("RecurringItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("SmallestAmount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SpendingLimitId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("OtherAccountId");
+
+                    b.HasIndex("PayeeId");
+
+                    b.HasIndex("RecurringItemId");
+
+                    b.HasIndex("SpendingLimitId");
+
+                    b.ToTable("Rules");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.SplitLine", b =>
                 {
                     b.Property<int>("Id")
@@ -257,7 +438,14 @@ namespace HomeBudget.Data.Migrations
                     b.Property<int?>("CategoryId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Name")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("SpendingLimitId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("Tax")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("TransactionId")
@@ -289,12 +477,28 @@ namespace HomeBudget.Data.Migrations
                     b.Property<int?>("FromAccountId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsByHand")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsKeptWithoutBank")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("PayeeId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<long?>("RecordedAmount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RecordedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly?>("RecordedOn")
+                        .HasColumnType("TEXT");
 
                     b.Property<int?>("RecurringItemId")
                         .HasColumnType("INTEGER");
@@ -448,6 +652,41 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.BankAccount", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Account", "Account")
+                        .WithOne("BankAccount")
+                        .HasForeignKey("HomeBudget.Data.BankAccount", "AccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
+                {
+                    b.HasOne("HomeBudget.Data.BankAccount", "BankAccount")
+                        .WithMany()
+                        .HasForeignKey("BankAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HomeBudget.Data.Rule", "Rule")
+                        .WithMany()
+                        .HasForeignKey("RuleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HomeBudget.Data.Transaction", "Transaction")
+                        .WithMany("BankTransactions")
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("BankAccount");
+
+                    b.Navigation("Rule");
+
+                    b.Navigation("Transaction");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.BudgetDates", b =>
                 {
                     b.HasOne("HomeBudget.Data.Account", null)
@@ -504,6 +743,44 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("RecurringItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.Rule", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HomeBudget.Data.Account", "OtherAccount")
+                        .WithMany()
+                        .HasForeignKey("OtherAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HomeBudget.Data.Payee", "Payee")
+                        .WithMany()
+                        .HasForeignKey("PayeeId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HomeBudget.Data.RecurringItem", "RecurringItem")
+                        .WithMany()
+                        .HasForeignKey("RecurringItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HomeBudget.Data.RecurringItem", "SpendingLimit")
+                        .WithMany()
+                        .HasForeignKey("SpendingLimitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Category");
+
+                    b.Navigation("OtherAccount");
+
+                    b.Navigation("Payee");
+
+                    b.Navigation("RecurringItem");
+
+                    b.Navigation("SpendingLimit");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.SplitLine", b =>
@@ -589,6 +866,8 @@ namespace HomeBudget.Data.Migrations
 
             modelBuilder.Entity("HomeBudget.Data.Account", b =>
                 {
+                    b.Navigation("BankAccount");
+
                     b.Navigation("BudgetDates");
                 });
 
@@ -601,6 +880,8 @@ namespace HomeBudget.Data.Migrations
 
             modelBuilder.Entity("HomeBudget.Data.Transaction", b =>
                 {
+                    b.Navigation("BankTransactions");
+
                     b.Navigation("Lines");
                 });
 #pragma warning restore 612, 618

@@ -1,0 +1,28 @@
+@* What a rule would match, before it's saved. *@
+@{
+    var waiting = Preview.Waiting.Where(bank => bank.Id != Except).ToList();
+    var sorted = Preview.Sorted.Where(bank => bank.Id != Except).ToList();
+}
+@if (waiting.Count + sorted.Count == 0)
+{
+    <p class="sm mut">@(Except is null ? "Nothing from the bank matches this yet." : "Nothing else from the bank matches this yet.")</p>
+}
+else
+{
+    <details>
+        <summary class="sm">@(Except is null ? "Matches" : "Also matches") <b>@waiting.Count</b> waiting for review and <b>@sorted.Count</b> older or already sorted</summary>
+        <ul class="rows sm">
+            @foreach (var bank in waiting.Concat(sorted).Take(30))
+            {
+                <li class="cr"><span>@bank.Description<span class="mut">, @Show.Day(bank.Date)</span></span><span class="am">@Show.Money(Math.Abs(bank.Amount))</span></li>
+            }
+        </ul>
+    </details>
+}
+
+@code {
+    [Parameter, EditorRequired] public RulePreview Preview { get; set; } = null!;
+
+    /// <summary>The one the rule is being made from, which goes without saying.</summary>
+    [Parameter] public int? Except { get; set; }
+}

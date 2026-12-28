@@ -1,0 +1,173 @@
+@page "/setup/rules/new"
+@page "/setup/rules/{Id:int}"
+@inherits SetupPage
+@inject RuleStore RuleBook
+
+<SetupHead Title="@(Id is null ? "Add rule" : rule?.Name ?? "Rule")" Back="setup/rules">
+    @if (rule?.IsOff == true) { <span class="pill">Off</span> }
+</SetupHead>
+
+@if (loaded && Id is not null && rule is null)
+{
+    <p>This rule isn't here any more.</p>
+}
+else if (loaded)
+{
+    <form class="card form" @onsubmit="SaveAsync">
+        <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
+        <fieldset>
+            <legend>When</legend>
+            <div class="fd"><label for="contains">The bank's text contains</label><input id="contains" class="in" maxlength="200" @bind="contains" @bind:after="PreviewAsync" /></div>
+            <div class="two">
+                <div class="fd"><label for="smallest">Smallest amount</label><MoneyInput Id="smallest" Empty="Any" Value="smallest" ValueChanged="value => { smallest = value; return PreviewAsync(); }" /></div>
+                <div class="fd"><label for="largest">Largest amount</label><MoneyInput Id="largest" Empty="Any" Value="largest" ValueChanged="value => { largest = value; return PreviewAsync(); }" /></div>
+            </div>
+            <div class="fd">
+                <label for="type">Type</label>
+                <select id="type" class="in" @bind="type" @bind:after="ChangeTypeAsync">
+                    <option value="@MoneyType.Expense">Expense: money going out</option>
+                    <option value="@MoneyType.Income">Income: money coming in</option>
+                    <option value="@MoneyType.Transfer">Transfer: money between your accounts</option>
+                </select>
+            </div>
+            @if (preview is not null) { <RuleMatches Preview="preview" /> }
+        </fieldset>
+        <fieldset>
+            <legend>Then</legend>
+            <div class="fd">
+                <label for="item">Record it as (optional)</label>
+                <select id="item" class="in" @bind="itemId" @bind:after="ChangeItemAsync">
+                    <option value="">Nothing recurring</option>
+                    @foreach (var item in items.Where(i => i.Kind == Kind && (i.EndsOn is null || i.EndsOn >= Clock.Today || i.Id == rule?.RecurringItemId))) { <option value="@item.Id">@item.Name</option> }
+                </select>
+            </div>
+            @if (type == MoneyType.Transfer && itemId is null)
+            {
+                <div class="fd">
+                    <label for="other">The other account</label>
+                    <select id="other" class="in" @bind="otherId" @bind:after="PreviewAsync">
+                        <option value="">Choose one</option>
+                        @foreach (var account in accounts.Where(a => !a.IsRetired || a.Id == otherId)) { <option value="@account.Id">@account.Name</option> }
+                    </select>
+                </div>
+            }
+            @if (itemId is null)
+            {
+                <div class="fd">
+                    <label for="limit">Count it toward (optional)</label>
+                    <select id="limit" class="in" @bind="limitId" @bind:after="ChangeLimit">
+                        <option value="">No spending limit</option>
+                        @foreach (var limit in items.Where(i => i.Kind == ItemKind.SpendingLimit)) { <option value="@limit.Id">@limit.Name</option> }
+                    </select>
+                </div>
+            }
+            @if (type != MoneyType.Transfer)
+            {
+                <div class="two">
+                    <div class="fd"><label for="payee">Payee</label><input id="payee" class="in" list="payees" maxlength="100" autocomplete="off" @bind="payee" />
+                        <datalist id="payees">@foreach (var known in payees.Where(p => !p.IsRetired)) { <option value="@known.Name"></option> }</datalist></div>
+                    <div class="fd"><label for="category">Category</label>
+                        <select id="category" class="in" @bind="categoryId">
+                            <option value="">Choose one</option>
+                            @foreach (var category in categories.Where(c => (c.IsIncome == (type == MoneyType.Income) || type == MoneyType.Income) && (!c.IsRetired || c.Id == categoryId)).OrderByDescending(c => c.IsIncome)) { <option value="@category.Id">@category.Name</option> }
+                        </select></div>
+                </div>
+            }
+        </fieldset>
+        @if (rule is not null) { <p class="sm mut">Saving sorts again what this rule sorted by itself. Anything someone changed stays as it is.</p> }
+        <Notice Problem="@Problem" Done="@Done" />
+        <div class="act">
+            <button type="submit" class="pri" disabled="@IsSaving">Save</button>
+            @if (rule is not null)
+            {
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="TurnAsync">@(rule.IsOff ? "Turn on" : "Turn off")</button>
+                <DeleteButton Disabled="@IsSaving" OnDelete="DeleteAsync" />
+            }
+        </div>
+    </form>
+
+    @if (matched.Count > 0)
+    {
+        <section class="card">
+            <div class="ch"><h2>What it matched</h2></div>
+            <ul class="rows">
+                @foreach (var bank in matched)
+                {
+                    <li class="cr"><span><b>@(bank.Transaction?.RecurringItem?.Name ?? bank.Transaction?.Payee?.Name ?? rule!.Name)</b><br /><span class="sm mut">@bank.Description, @Show.FullDay(bank.Date)</span></span><span class="am">@Show.Money(Math.Abs(bank.Amount))</span></li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private bool loaded;
+    private Rule? rule;
+    private List<RecurringItem> items = [];
+    private List<Account> accounts = [];
+    private List<Category> categories = [];
+    private List<Payee> payees = [];
+    private List<BankTransaction> matched = [];
+    private RulePreview? preview;
+
+    private string? name, contains, payee;
+    private MoneyType type;
+    private decimal? smallest, largest;
+    private int? itemId, limitId, otherId, categoryId;
+
+    private ItemKind Kind => type switch { MoneyType.Income => ItemKind.Income, MoneyType.Transfer => ItemKind.Transfer, _ => ItemKind.Bill };
+    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, limitId, otherId);
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        (items, accounts, categories, payees) = (await Store.ItemsAsync(), await Store.AccountsAsync(), await Store.CategoriesAsync(), await Store.PayeesAsync());
+        (rule, matched) = await Store.ReadAsync(async db => (
+            await db.Rules.Include(r => r.Payee).SingleOrDefaultAsync(r => r.Id == Id),
+            await db.BankTransactions.Where(b => b.RuleId != null && b.RuleId == Id).Include(b => b.Transaction!.Payee).Include(b => b.Transaction!.RecurringItem)
+                .OrderByDescending(b => b.Date).Take(50).ToListAsync()));
+        if (rule is not null)
+        {
+            (name, contains, type, smallest, largest, payee) = (rule.Name, rule.Contains, rule.Type, rule.SmallestAmount, rule.LargestAmount, rule.Payee?.Name);
+            (itemId, limitId, otherId, categoryId) = (rule.RecurringItemId, rule.SpendingLimitId, rule.OtherAccountId, rule.CategoryId);
+            await PreviewAsync();
+        }
+        loaded = true;
+    }
+
+    private async Task PreviewAsync() => preview = RuleText.Clean(contains).Length < 3 ? null : await RuleBook.PreviewAsync(Id, Form);
+
+    private Task ChangeTypeAsync()
+    {
+        (itemId, limitId, otherId, categoryId) = (null, null, null, null);
+        return PreviewAsync();
+    }
+
+    private Task ChangeItemAsync()
+    {
+        if (items.Find(i => i.Id == itemId) is { } item) (limitId, otherId, categoryId, payee) = (null, null, item.CategoryId, item.Payee?.Name ?? payee);
+        return PreviewAsync();
+    }
+
+    private void ChangeLimit() => categoryId = items.Find(i => i.Id == limitId)?.CategoryId ?? categoryId;
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(() => RuleBook.SaveAsync(Id, Form), "Saved.")) return;
+        if (Id is null) Navigation.NavigateTo("setup/rules");
+        else await LoadAsync();
+    }
+
+    private async Task TurnAsync()
+    {
+        if (await TryAsync(() => RuleBook.TurnAsync(rule!.Id, !rule.IsOff), rule!.IsOff ? "It's on." : "It's off. What it already sorted stays.")) await LoadAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (await TryAsync(() => RuleBook.DeleteAsync(rule!.Id))) Navigation.NavigateTo("setup/rules");
+    }
+}

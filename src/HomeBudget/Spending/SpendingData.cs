@@ -1,0 +1,124 @@
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using HomeBudget.Rules;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomeBudget.Spending;
+
+/// <summary>Everything about the household's money, loaded together so that all of it refers to each other.</summary>
+public class SpendingData
+{
+    /// <summary>After this many days, something the bank never sent needs a look.</summary>
+    public const int DaysToWait = 10;
+
+    public List<Account> Accounts { get; init; } = [];
+    public List<RecurringItem> Items { get; init; } = [];
+    public List<Transaction> Transactions { get; init; } = [];
+    public List<BankTransaction> Bank { get; init; } = [];
+    public List<Rule> Rules { get; init; } = [];
+    public List<Category> Categories { get; init; } = [];
+    public List<Payee> Payees { get; init; } = [];
+    public BankConnection? Connection { get; init; }
+
+    private BudgetBook? book;
+
+    /// <summary>A bank transaction nobody has explained still counts, because the money moved.</summary>
+    public BudgetBook Book => book ??= new BudgetBook(Accounts, Items,
+        [.. Transactions, .. Bank.Where(b => b.TransactionId is null && b.Transaction is null && b.BankAccount.AccountId is not null && RecordedAs(b) is null)
+            .Select(b => b.AsTransaction())]);
+
+    /// <summary>Loads through one context, which connects every row to the ones it points to.</summary>
+    public static async Task<SpendingData> LoadAsync(BudgetDb db)
+    {
+        await db.Set<BudgetDates>().LoadAsync();
+        await db.BankAccounts.LoadAsync();
+        return new SpendingData
+        {
+            Accounts = await db.Accounts.OrderBy(a => a.Name).ToListAsync(),
+            Payees = await db.Payees.OrderBy(p => p.Name).ToListAsync(),
+            Categories = await db.Categories.OrderBy(c => c.Name).ToListAsync(),
+            Items = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().OrderBy(i => i.Name).ToListAsync(),
+            Rules = await db.Rules.OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(),
+            Transactions = await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync(),
+            Bank = await db.BankTransactions.OrderBy(b => b.Date).ThenBy(b => b.Id).ToListAsync(),
+            Connection = await db.BankConnections.SingleOrDefaultAsync(),
+        };
+    }
+
+    /// <summary>Whether someone has to say what a bank transaction was. History from before the first budget doesn't count.</summary>
+    public static bool IsForReview(BankTransaction bank) =>
+        bank is { IsPending: false, TransactionId: null, Transaction: null, BankAccount.Account: { IsRetired: false } account }
+        && bank.Date >= account.FirstBudgetStart;
+
+    /// <summary>Whether the bank should have sent something by now. Waits from the day it was recorded, if that was later.</summary>
+    public static bool IsOverdue(Transaction transaction, Account account)
+    {
+        if (!account.IsConnected || transaction.IsKeptWithoutBank || transaction.InBank(account.Id) is not null) return false;
+        var since = transaction.RecordedOn is { } day && day > transaction.Date ? day : transaction.Date;
+        return since >= account.FirstBudgetStart && since.AddDays(DaysToWait) <= account.BalanceDate;
+    }
+
+    public int ToReview(Account account) => account.Use != AccountUse.Budgeted || account.IsRetired ? 0
+        : Bank.Count(b => b.BankAccount.AccountId == account.Id && IsForReview(b))
+          + Transactions.Count(t => t.EffectOn(account.Id) != 0 && IsOverdue(t, account));
+
+    /// <summary>A pending transaction that is almost certainly something already recorded, so it isn't counted twice.</summary>
+    public Transaction? RecordedAs(BankTransaction pending) => !pending.IsPending ? null
+        : Waiting(pending).FirstOrDefault(t => t.Amount == Math.Abs(pending.Amount));
+
+    /// <summary>What was recorded on the same account and in the same direction, and is still waiting for the bank. Nearest day first.</summary>
+    public IEnumerable<Transaction> Waiting(BankTransaction bank, int days = DaysToWait)
+    {
+        if (bank.BankAccount.AccountId is not { } account) return [];
+        return Transactions
+            .Where(t => Math.Sign(t.EffectOn(account)) == Math.Sign(bank.Amount) && t.InBank(account) is null && Apart(t.Date, bank.Date) <= days)
+            .OrderBy(t => Apart(t.Date, bank.Date));
+    }
+
+    /// <summary>
+    /// What someone may have recorded already: the same amount, or a name the bank's text also has.
+    /// Only ever offered, never linked without a person.
+    /// </summary>
+    public Transaction? LooksLike(BankTransaction bank)
+    {
+        var text = RuleText.Clean(bank.Description + " " + bank.Payee);
+        var waiting = Waiting(bank).ToList();
+        return waiting.Find(t => t.Amount == Math.Abs(bank.Amount))
+            ?? waiting.Find(t => new[] { t.Payee?.Name, t.RecurringItem?.Name }.OfType<string>()
+                .Any(name => RuleText.Clean(name) is { Length: >= 4 } clean && text.Contains(clean)));
+    }
+
+    public static int Apart(DateOnly one, DateOnly other) => Math.Abs(one.DayNumber - other.DayNumber);
+
+    public bool IsSettled(RecurringItem item, DateOnly scheduled) =>
+        Transactions.Exists(t => t.RecurringItemId == item.Id && t.Scheduled == scheduled);
+
+    /// <summary>The times an item is due around a day that nobody has recorded.</summary>
+    public IEnumerable<Occurrence> Open(RecurringItem item, DateOnly around, int days) =>
+        Occurrences.Of(item, Book.CalendarFor(item), around.AddDays(-days), around.AddDays(days))
+            .Where(occurrence => occurrence.Amount > 0 && !IsSettled(item, occurrence.Scheduled));
+
+    /// <summary>The time a payment on a day was for: the nearest one still open, close enough that it can't be another one.</summary>
+    public Occurrence? OpenNear(RecurringItem item, DateOnly day)
+    {
+        var repeats = item.TermsOn(day).Schedule.Repeats;
+        if (repeats == Repeats.EveryBudget)
+        {
+            // Any day of the budget is as good as another, so the nearest date says nothing.
+            if (Book.CalendarFor(item)?.Containing(day) is not { } budget) return null;
+            return Occurrences.Of(item, Book.CalendarFor(item), budget.Start, budget.End)
+                .FirstOrDefault(occurrence => occurrence.Amount > 0 && !IsSettled(item, occurrence.Scheduled));
+        }
+
+        var days = repeats switch
+        {
+            Repeats.Weekly => 3,
+            Repeats.EveryTwoWeeks => 6,
+            Repeats.EveryFourWeeks => 13,
+            Repeats.TwiceAMonth => 7,
+            Repeats.Monthly => 14,
+            _ => 31,
+        };
+        return Open(item, day, days).MinBy(occurrence => Apart(occurrence.Date, day));
+    }
+}

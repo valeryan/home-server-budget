@@ -1,0 +1,53 @@
+@* What the bank sent that no rule matched, and what it never sent. *@
+<section class="card nbc" aria-labelledby="review">
+    <div class="nbh">
+        <Icon Name="landmark" />
+        <h2 id="review" class="grow">@(lines.Count == 1 ? "1 needs review" : $"{lines.Count} need review")</h2>
+        <button type="button" class="sec" aria-expanded="@(IsOpen ? "true" : "false")" @onclick="() => IsOpenChanged.InvokeAsync(!IsOpen)">@(IsOpen ? "Close" : "Review")</button>
+    </div>
+    @if (IsOpen)
+    {
+        <p class="sm mut">Save one as a rule and the next one is sorted for you.</p>
+        @foreach (var line in lines)
+        {
+            <article class="nb" @key="line">
+                <div class="nbt"><b>@line.Name</b><span class="sm mut">@Show.Day(line.Date)</span><span class="grow"></span><span class="am @(line.Effect > 0 ? "pos" : "")">@(line.Effect > 0 ? "+" : "")@Show.Money(Math.Abs(line.Effect!.Value))</span></div>
+                @if (line.Bank is not { } bank)
+                {
+                    <p class="sm">You recorded this, but the bank hasn't sent it after @SpendingData.DaysToWait days.</p>
+                    <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)">Look at it</button></div>
+                }
+                else if (Data.LooksLike(bank) is { } same)
+                {
+                    <p class="hint">You may have recorded this already: <b>@(same.RecurringItem?.Name ?? same.Payee?.Name ?? "a transfer")</b>, @Show.Money(same.Amount) on @Show.Day(same.Date).@(same.Amount != Math.Abs(bank.Amount) ? " The bank's amount would replace yours." : "")</p>
+                    <div class="act">
+                        <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSame.InvokeAsync((bank, same))">It's the same one</button>
+                        <button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)">No, fill it in</button>
+                    </div>
+                }
+                else
+                {
+                    @if (Data.Rules.Find(rule => !rule.IsOff && Matcher.Fits(rule, bank)) is { } rule && !bank.IsLeftToPeople)
+                    {
+                        <p class="hint">Your rule <b>@rule.Name</b> fits, but @(rule.RecurringItem?.Name ?? "it") isn't due around then or is already paid.</p>
+                    }
+                    <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Fill it in</button></div>
+                }
+            </article>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public EventCallback<LedgerLine> OnOpen { get; set; }
+    [Parameter] public EventCallback<(BankTransaction, Transaction)> OnSame { get; set; }
+
+    private List<LedgerLine> lines = [];
+
+    protected override void OnParametersSet() => lines = [.. View.Lines.Where(line => line.State == LineState.NeedsReview)];
+}
