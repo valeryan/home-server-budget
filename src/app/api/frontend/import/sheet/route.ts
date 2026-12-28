@@ -1,4 +1,4 @@
-import { parseBudgetSheet } from '@/domain/import/parseBudgetSheet'
+import { parseWorkbook } from '@/domain/import/parseWorkbook'
 import { getPayloadClient } from '@/payload/client'
 import { NextRequest, NextResponse } from 'next/server'
 import readExcelFile from 'read-excel-file/node'
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const sheets = tabs.flatMap((tab) => parseBudgetSheet(tab.sheet, tab.data) ?? [])
+  const sheets = parseWorkbook(tabs.map((tab) => ({ name: tab.sheet, rows: tab.data })))
   if (sheets.length === 0) {
     return NextResponse.json(
       { error: 'No tab in that file has the INCOME and EXPENSES lists from the budget template.' },

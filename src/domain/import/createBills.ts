@@ -1,5 +1,5 @@
 import { billKey, validateBill } from '@/domain/import/billRules'
-import type { ImportBill } from '@/domain/import/types'
+import type { ImportBill, ImportCategory } from '@/domain/import/types'
 import type { RecurringItem } from '@/payload-types'
 import type { Payload } from 'payload'
 
@@ -31,28 +31,26 @@ export function scheduleFields(
   }
 }
 
-/** Keys of the recurring items an account already has, so an import never adds one twice. */
-export async function existingBillKeys(payload: Payload, accountId: string): Promise<Set<string>> {
-  const { docs } = await payload.find({
-    collection: 'recurring-items',
-    where: { account: { equals: accountId } },
-    depth: 0,
-    pagination: false,
-  })
-  return new Set(docs.map(billKey))
-}
-
 export async function createBills(
   payload: Payload,
-  accountId: string,
   bills: ImportBill[],
+  extraCategories: ImportCategory[] = [],
 ): Promise<{ created: number; skipped: string[] }> {
   const problem = bills.map(validateBill).find(Boolean)
   if (problem) throw new Error(problem)
+  if (!extraCategories.every(isCategory)) throw new Error('Every category needs a name.')
 
-  await payload.findByID({ collection: 'accounts', id: accountId, depth: 0 })
+  // Fails before anything is saved when an account doesn't exist
+  for (const id of new Set(bills.map((bill) => bill.accountId))) {
+    await payload.findByID({ collection: 'accounts', id, depth: 0 })
+  }
 
-  const seen = await existingBillKeys(payload, accountId)
+  const existing = await payload.find({
+    collection: 'recurring-items',
+    depth: 0,
+    pagination: false,
+  })
+  const seen = new Set(existing.docs.map((item) => billKey(String(item.account), item)))
   const skipped: string[] = []
   let created = 0
 
@@ -62,7 +60,7 @@ export async function createBills(
   }
 
   for (const bill of bills) {
-    const key = billKey(bill)
+    const key = billKey(bill.accountId, bill)
     if (seen.has(key)) {
       skipped.push(bill.name.trim())
       continue
@@ -76,7 +74,7 @@ export async function createBills(
         itemType: bill.itemType,
         name: bill.name.trim(),
         amount: bill.amount,
-        account: accountId,
+        account: bill.accountId,
         isActive: true,
         ...(bill.itemType === 'income'
           ? { incomeCategory: category }
@@ -87,7 +85,19 @@ export async function createBills(
     created++
   }
 
+  for (const { itemType, name } of extraCategories) {
+    await categories[itemType](name)
+  }
+
   return { created, skipped }
+}
+
+function isCategory(category: ImportCategory): boolean {
+  return (
+    (category?.itemType === 'income' || category?.itemType === 'expense') &&
+    typeof category.name === 'string' &&
+    category.name.trim() !== ''
+  )
 }
 
 async function loadCategories(

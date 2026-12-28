@@ -71,7 +71,13 @@ Each recurring item can include:
 
 If you already budget in a copy of the Vertex42 weekly budget template, open **Import Bills** from the dashboard and upload the `.xlsx` file. Add the account first, because imported items belong to it.
 
-The import reads the income and expense lists on one tab: names, budgeted amounts, and the due day in the column after Difference. Check its guesses before saving. Items the account already has are skipped.
+The import reads the income and expense lists: names, budgeted amounts, and due dates from the column after Difference or from names like `HOA, 1,4,7,10`. Each line becomes a recurring item and a category of the same name. Transactions and account balances are not imported.
+
+- If the workbook has `1st` and `2nd` tabs, they are combined with `Template` into one list of usual bills. Otherwise pick a tab.
+- Tabs named for a pay date, such as `12-17-2026`, set the paycheck schedule. Their actual totals are only used to point out bills that look wrong.
+- Choose another account for any bill the main account doesn't pay.
+
+Check the guesses before saving. Items an account already has are skipped.
 
 ## 5. Create Budgets
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { billKey, validateBill } from '@/domain/import/billRules'
-import type { ImportFrequency, ParsedBill, ParsedSheet } from '@/domain/import/types'
+import type { ImportBill, ImportFrequency, ParsedBill, ParsedSheet } from '@/domain/import/types'
 import { formatCurrency } from '@/shared/formatting'
 import Link from 'next/link'
 import { useState } from 'react'
@@ -13,7 +13,7 @@ interface ImportBillsProps {
   defaultAccountId: string
   incomeCategories: string[]
   expenseCategories: string[]
-  /** "accountId/billKey" of every recurring item already in the app */
+  /** billKey of every recurring item already in the app */
   existing: string[]
 }
 
@@ -23,14 +23,6 @@ const FREQUENCIES: [ImportFrequency, string][] = [
   ['quarterly', 'Every 3 months'],
   ['annually', 'Yearly'],
 ]
-
-/** The newest pay period is the best picture of today's bills. */
-function newestSheet(sheets: ParsedSheet[]): number {
-  return sheets.reduce(
-    (best, sheet, i) => ((sheet.periodStart ?? '') > (sheets[best].periodStart ?? '') ? i : best),
-    0,
-  )
-}
 
 async function readError(response: Response): Promise<string> {
   const body = await response.json().catch(() => null)
@@ -45,17 +37,32 @@ export function ImportBills({
   existing,
 }: ImportBillsProps) {
   const [accountId, setAccountId] = useState(defaultAccountId)
+  /** Bills on the open tab paid from another account, by row */
+  const [accountOverrides, setAccountOverrides] = useState<Record<number, string>>({})
   const [sheets, setSheets] = useState<ParsedSheet[]>([])
   const [sheetIndex, setSheetIndex] = useState(0)
+  const [addCategories, setAddCategories] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<{ created: number; skipped: string[] } | null>(null)
 
   const existingKeys = new Set(existing)
-  const alreadyAdded = (bill: ParsedBill) => existingKeys.has(`${accountId}/${billKey(bill)}`)
+  const accountFor = (index: number) => accountOverrides[index] ?? accountId
+  const alreadyAdded = (bill: ParsedBill, index: number) =>
+    existingKeys.has(billKey(accountFor(index), bill))
 
   const sheet = sheets[sheetIndex]
-  const selected = sheet?.bills.filter((bill) => bill.include && !alreadyAdded(bill)) ?? []
+  const selected: ImportBill[] = (sheet?.bills ?? []).flatMap((bill, index) =>
+    bill.include && !alreadyAdded(bill, index) ? { ...bill, accountId: accountFor(index) } : [],
+  )
+
+  // Lines like Dining often have no planned amount but still have transactions filed under them
+  const unpriced = (sheet?.bills ?? []).filter((bill) => !bill.include && !bill.amount)
+
+  const openSheet = (index: number) => {
+    setSheetIndex(index)
+    setAccountOverrides({})
+  }
 
   const upload = async (file: File) => {
     setBusy(true)
@@ -68,7 +75,7 @@ export function ImportBills({
       if (!response.ok) throw new Error(await readError(response))
       const parsed = ((await response.json()) as { sheets: ParsedSheet[] }).sheets
       setSheets(parsed)
-      setSheetIndex(newestSheet(parsed))
+      openSheet(0)
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'The upload failed.')
     } finally {
@@ -88,7 +95,12 @@ export function ImportBills({
       const response = await fetch('/api/frontend/import/bills', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accountId, bills: selected }),
+        body: JSON.stringify({
+          bills: selected,
+          categories: addCategories
+            ? unpriced.map(({ itemType, name }) => ({ itemType, name }))
+            : [],
+        }),
       })
       if (!response.ok) throw new Error(await readError(response))
       setResult(await response.json())
@@ -150,13 +162,14 @@ export function ImportBills({
                 <th>Amount</th>
                 {itemType === 'expense' && <th>Kind</th>}
                 <th>Category</th>
+                <th>Account</th>
                 <th>How often</th>
                 <th>A date it happens</th>
               </tr>
             </thead>
             <tbody>
               {rows.map(({ bill, index }) => {
-                const added = alreadyAdded(bill)
+                const added = alreadyAdded(bill, index)
                 const note = added ? 'Already in the app' : bill.note
                 return (
                   <tr key={index} className={bill.include && !added ? undefined : styles.off}>
@@ -214,6 +227,21 @@ export function ImportBills({
                     </td>
                     <td>
                       <select
+                        aria-label={`Account for ${bill.name}`}
+                        value={accountFor(index)}
+                        onChange={(e) =>
+                          setAccountOverrides({ ...accountOverrides, [index]: e.target.value })
+                        }
+                      >
+                        {accounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
                         aria-label={`How often for ${bill.name}`}
                         value={bill.frequency}
                         onChange={(e) =>
@@ -262,7 +290,7 @@ export function ImportBills({
           />
         </label>
         <label className={controls.field}>
-          <span className={controls.label}>Account these are paid from</span>
+          <span className={controls.label}>Main account</span>
           <select
             className={controls.select}
             value={accountId}
@@ -277,11 +305,11 @@ export function ImportBills({
         </label>
         {sheets.length > 1 && (
           <label className={controls.field}>
-            <span className={controls.label}>Tab</span>
+            <span className={controls.label}>Read from</span>
             <select
               className={controls.select}
               value={sheetIndex}
-              onChange={(e) => setSheetIndex(Number(e.target.value))}
+              onChange={(e) => openSheet(Number(e.target.value))}
             >
               {sheets.map((item, index) => (
                 <option key={item.name} value={index}>
@@ -307,6 +335,17 @@ export function ImportBills({
           </datalist>
           {renderGroup('income', 'Income')}
           {renderGroup('expense', 'Bills and spending')}
+          {unpriced.length > 0 && (
+            <label className={styles.option}>
+              <input
+                type="checkbox"
+                checked={addCategories}
+                onChange={(e) => setAddCategories(e.target.checked)}
+              />
+              Also add the {unpriced.length} lines without an amount as categories, so transactions
+              can be filed under them
+            </label>
+          )}
           <p className={controls.meta}>
             Use a spending pot for things like groceries, where several purchases come out of one
             amount. Everything in its category counts toward it.

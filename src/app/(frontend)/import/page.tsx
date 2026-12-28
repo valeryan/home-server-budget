@@ -41,7 +41,7 @@ export default async function ImportPage() {
           defaultAccountId={(accounts.docs.find((a) => a.isDefault) ?? accounts.docs[0]).id}
           incomeCategories={incomeCategories.docs.map((c) => c.name)}
           expenseCategories={expenseCategories.docs.map((c) => c.name)}
-          existing={recurringItems.docs.map((item) => `${item.account}/${billKey(item)}`)}
+          existing={recurringItems.docs.map((item) => billKey(String(item.account), item))}
         />
       )}
     </div>
