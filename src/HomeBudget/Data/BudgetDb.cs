@@ -17,7 +17,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
     public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
     public DbSet<Rule> Rules => Set<Rule>();
     public DbSet<Label> Labels => Set<Label>();
-    public DbSet<NotRecurring> NotRecurring => Set<NotRecurring>();
+    public DbSet<PatternAnswer> PatternAnswers => Set<PatternAnswer>();
     public DbSet<SplitLine> SplitLines => Set<SplitLine>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
@@ -29,6 +29,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         configuration.Properties<BudgetLength>().HaveConversion<string>();
         configuration.Properties<MoneyType>().HaveConversion<string>();
         configuration.Properties<ItemKind>().HaveConversion<string>();
+        configuration.Properties<PatternKind>().HaveConversion<string>();
         configuration.Properties<Budgeting.Repeats>().HaveConversion<string>();
     }
 
@@ -63,6 +64,11 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             terms.HasIndex(t => new { t.RecurringItemId, t.From }).IsUnique();
             terms.ComplexProperty(t => t.Schedule);
         });
+        builder.Entity<FundCategory>(more =>
+        {
+            more.HasKey(m => new { m.RecurringItemId, m.CategoryId });
+            more.HasOne<RecurringItem>().WithMany(item => item.MoreCategories).HasForeignKey(m => m.RecurringItemId);
+        });
         builder.Entity<OneTimeChange>().HasIndex(change => new { change.RecurringItemId, change.Scheduled }).IsUnique();
         builder.Entity<Transaction>().HasIndex(transaction => transaction.Date);
 
@@ -79,7 +85,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         });
 
         builder.Entity<Label>().HasIndex(label => label.Text).IsUnique();
-        builder.Entity<NotRecurring>().HasIndex(answer => answer.Key).IsUnique();
+        builder.Entity<PatternAnswer>().HasIndex(answer => answer.Key).IsUnique();
 
         // Deleting something never takes history with it. Only the parts of a record go with the record.
         foreach (var key in builder.Model.GetEntityTypes().SelectMany(type => type.GetForeignKeys()))
@@ -88,6 +94,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
                 || key.DeclaringEntityType.ClrType == typeof(KnownBalance)
                 || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
+                || (key.DeclaringEntityType.ClrType == typeof(FundCategory) && key.PrincipalEntityType.ClrType == typeof(RecurringItem))
                 || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));
             var isLogin = key.PrincipalEntityType.ClrType == typeof(IdentityUser);
             // A label is only the AI's guess. It can lose its category, and then it's asked again.

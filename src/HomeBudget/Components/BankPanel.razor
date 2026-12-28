@@ -6,13 +6,13 @@
 @if (loaded)
 {
     <section class="card">
-        <div class="ch"><h2>@(connection is null ? "Connect the bank" : "Connection")</h2></div>
+        <div class="ch"><h2>@(connection is null ? "Connect the bank" : connection.Banks.Count == 0 ? "Your bank" : string.Join(", ", connection.Banks))</h2></div>
         @if (connection is not null)
         {
             <p>@(connection.LastChecked is { } at ? $"Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}." : "Not checked yet.")</p>
             @if (connection.Problem is not null) { <p class="amb">@connection.Problem</p> }
             <div class="act gap">
-                <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Check now")</button>
+                <button type="button" class="@(IsGuide ? "sec" : "pri")" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Check now")</button>
                 <button type="button" class="sec" @onclick="() => reconnect = !reconnect">Use a new setup token</button>
                 <button type="button" class="sec" disabled="@IsSaving" @onclick="() => asking = !asking">Disconnect</button>
             </div>
@@ -42,7 +42,7 @@
     @if (found.Count > 0)
     {
         <section class="card">
-            <div class="ch"><h2>Choose what to use</h2></div>
+            <div class="ch"><h2>@(IsGuide ? "Choose what to use" : "Its accounts")</h2>@if (!IsGuide) { <p class="mut">@found.Count(a => a.IsUsed) in use, @found.Count(a => a is { IsUsed: false, IsMissing: false }) not used</p> }</div>
             <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
             <ul class="uses">
                 @foreach (var bank in found.Where(a => !a.IsMissing || a.IsUsed))
@@ -90,7 +90,7 @@
             @if (isChoosing) { <div class="gap"><Notice Problem="@Problem" /></div> }
         </section>
     }
-    @if (IsGuide || ByHand.Any())
+    @if (IsGuide || accounts.Exists(a => !a.IsConnected))
     {
         <section class="card">
             <div class="ch"><h2>Not at this bank</h2></div>
@@ -101,12 +101,16 @@
                     {
                         <li @key="hand.Id">
                             <span class="tick" aria-hidden="true"><Icon Name="check" /></span>
-                            <span class="who"><span><b>@hand.Name</b><button type="button" class="ed1" aria-label="Edit @hand.Name" @onclick="() => editing = hand"><Icon Name="pencil" /></button></span><span class="sm mut">@Show.Label(hand.Type)</span>@if (NeedsDates(hand)) { @DatesFor(hand) }</span>
+                            <span class="who"><span><b>@hand.Name</b><a class="ed1" aria-label="Edit @hand.Name" href="@($"setup/accounts/{hand.Id}{(IsGuide ? "?guide=2" : "")}")"><Icon Name="pencil" /></a></span><span class="sm mut">@Show.Label(hand.Type)</span>@if (NeedsDates(hand)) { @DatesFor(hand) }</span>
                             <span class="am">@Show.Money(hand.Balance)</span>
                             <UseChoice Name="@hand.Name" Type="hand.Type" Value="hand.Use" CanBeUnused="false" Disabled="IsSaving" OnChoose="use => SetUseAsync(hand, use!.Value)" />
                         </li>
                     }
                 </ul>
+            }
+            @if (!IsGuide && accounts.Where(a => a is { IsConnected: false, IsRetired: true }).ToList() is { Count: > 0 } retired)
+            {
+                <p class="gap sm mut">Not used any more: @foreach (var (old, i) in retired.Select((old, i) => (old, i))) { <text>@(i == 0 ? "" : ", ")</text><a href="setup/accounts/@old.Id">@old.Name</a> }</p>
             }
             <p class="@(ByHand.Any() ? "gap" : "")">You can <a href="setup/accounts/new@(IsGuide ? "?guide=2" : "")">add an account by hand</a>, and keep its balance up to date yourself.</p>
         </section>
@@ -145,7 +149,7 @@
     private static bool NeedsDates(Account? account) => account is { Use: AccountUse.Budgeted, FirstBudgetStart: null };
 
     private RenderFragment DatesFor(Account account) =>
-        @<text>@if (IsGuide) { <span class="sm mut">You set its dates in the next step</span> } else { <button type="button" class="lnk sm" @onclick="() => dating = account">Choose when its budgets start</button> }</text>;
+        @<text>@if (!IsGuide) { <button type="button" class="lnk sm" @onclick="() => dating = account">Choose when its budgets start</button> }</text>;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 

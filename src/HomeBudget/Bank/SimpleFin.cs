@@ -96,7 +96,9 @@ public sealed class SimpleFin : IBankConnector, IDisposable
             .Where(name => feed.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array)
             .SelectMany(name => feed.GetProperty(name).EnumerateArray())
             .Select(error => error.ValueKind == JsonValueKind.String ? error.GetString() : Text(error, "msg", 200) ?? Text(error, "message", 200))
-            .OfType<string>().Select(text => text.Length > 200 ? text[..200] : text).Distinct()]);
+            .OfType<string>().Select(text => text.Length > 200 ? text[..200] : text).Distinct()],
+        [.. (feed.TryGetProperty("connections", out var connections) && connections.ValueKind == JsonValueKind.Array ? connections.EnumerateArray() : default)
+            .Select(connection => Text(connection, "org_name", 100) ?? Text(connection, "name", 100)).OfType<string>().Distinct()]);
 
     private BankFeedTransaction ReadTransaction(JsonElement transaction)
     {

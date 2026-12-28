@@ -93,10 +93,10 @@
             @if (Due is null)
             {
                 <div class="fd">
-                    <label for="link">@(IsTransfer ? "Counts toward (optional)" : type == MoneyType.Income ? "Recurring item (optional)" : "Recurring item or limit")</label>
+                    <label for="link">@(IsTransfer ? "Counts toward (optional)" : type == MoneyType.Income ? "Recurring item (optional)" : "Recurring item or fund")</label>
                     <select id="link" class="in" value="@link" @onchange="change => ChangeLink((string?)change.Value ?? string.Empty)">
                         <option value="">@(IsTransfer ? "Nothing, just moving money" : "None")</option>
-                        @if (limits.Count > 0) { <optgroup label="@(type == MoneyType.Income ? "Give back to a spending limit" : "Spending limits")">@foreach (var limit in limits) { <option value="l@(limit.Id)">@limit.Name</option> }</optgroup> }
+                        @if (funds.Count > 0) { <optgroup label="@(type == MoneyType.Income ? "Give back to a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
                         @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)</option> }</optgroup> }
                     </select>
                 </div>
@@ -132,7 +132,7 @@
                         <MoneyInput Label="Amount before tax" @bind-Value="line.Price" />
                         <select class="in" aria-label="Counts toward" @bind="line.Toward">
                             <option value="">Counts toward</option>
-                            <optgroup label="Spending limits">@foreach (var limit in limits) { <option value="l@(limit.Id)">@limit.Name</option> }</optgroup>
+                            <optgroup label="Spending funds">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup>
                             <optgroup label="Not in the budget">@foreach (var category in Data.Categories.Where(c => !c.IsIncome && !c.IsRetired)) { <option value="c@(category.Id)">@category.Name</option> }</optgroup>
                         </select>
                         <button type="button" class="ib" aria-label="Remove this line" @onclick="() => Remove(line)"><Icon Name="x" /></button>
@@ -258,7 +258,7 @@
     private bool useNext;
     private List<DraftLine>? lines;
 
-    private List<RecurringItem> limits = [];
+    private List<RecurringItem> funds = [];
     private List<Occurrence> due = [];
     private List<Transaction> waiting = [];
     private List<BankTransaction> unmatched = [];
@@ -291,14 +291,14 @@
             isOverdue = SpendingData.IsOverdue(t, View.Account);
             categoryId = t.Lines.FirstOrDefault()?.CategoryId;
             if (t is { RecurringItem: { } item, Scheduled: { } scheduled }) settled = Occurrences.At(item, Data.Book.CalendarFor(item), scheduled);
-            link = settled is not null ? Key(settled) : t.Lines is [{ SpendingLimitId: { } limit }] ? $"l{limit}" : "";
+            link = settled is not null ? Key(settled) : t.Lines is [{ SpendingFundId: { } fund }] ? $"l{fund}" : "";
             if (t.Lines.Count > 1)
             {
                 tax = t.Lines.Sum(line => line.Tax ?? 0);
                 lines = [.. t.Lines.Select(line => new DraftLine
                 {
                     Name = line.Name, Price = line.Amount - (line.Tax ?? 0), IsTaxed = line.Tax is not null,
-                    Toward = line.SpendingLimitId is { } id ? $"l{id}" : $"c{line.CategoryId}",
+                    Toward = line.SpendingFundId is { } id ? $"l{id}" : $"c{line.CategoryId}",
                 })];
             }
             unmatched = [.. Data.Bank.Where(b => b.BankAccount.AccountId == View.Account.Id && SpendingData.IsForReview(b)
@@ -315,7 +315,7 @@
             if (Suggestion is { By: not SuggestedBy.Nobody } filled)
             {
                 (type, payee, categoryId) = (filled.Type, filled.Payee ?? payee, filled.Category?.Id);
-                link = filled.Due is { } settles ? Key(settles) : filled.Limit is { } limit ? $"l{limit.Id}" : "";
+                link = filled.Due is { } settles ? Key(settles) : filled.Fund is { } fund ? $"l{fund.Id}" : "";
                 if (type == MoneyType.Transfer) (fromId, toId) = bank.IsMoneyIn ? (filled.Other?.Id, (int?)View.Account.Id) : (View.Account.Id, filled.Other?.Id);
             }
             waiting = [.. Data.Waiting(bank, 30)];
@@ -356,12 +356,12 @@
     {
         var account = type == MoneyType.Income ? toId : fromId ?? toId;
         var day = date ?? View.Today;
-        var used = Transaction?.Lines.Select(line => line.SpendingLimitId).ToHashSet() ?? [];
-        limits = [.. Data.Items.Where(i => i.Kind == ItemKind.SpendingLimit && i.FromAccountId == account && (i.EndsOn is null || i.EndsOn >= day || used.Contains(i.Id)))];
-        due = [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingLimit && i.FromAccountId == (type == MoneyType.Income ? null : fromId) && i.ToAccountId == (type == MoneyType.Expense ? null : toId))
+        var used = Transaction?.Lines.Select(line => line.SpendingFundId).ToHashSet() ?? [];
+        funds = [.. Data.Items.Where(i => i.Kind == ItemKind.SpendingFund && i.FromAccountId == account && (i.EndsOn is null || i.EndsOn >= day || used.Contains(i.Id)))];
+        due = [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.FromAccountId == (type == MoneyType.Income ? null : fromId) && i.ToAccountId == (type == MoneyType.Expense ? null : toId))
             .SelectMany(i => Data.Open(i, day, 35)).OrderBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
         if (settled is not null && !due.Exists(one => Key(one) == Key(settled)) && settled.Item.FromAccountId == fromId && settled.Item.ToAccountId == toId) due.Insert(0, settled);
-        if (link.Length > 0 && Due is null && !limits.Exists(limit => $"l{limit.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
+        if (link.Length > 0 && Due is null && !funds.Exists(fund => $"l{fund.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
     }
 
     private Task ChangeType(MoneyType next)
@@ -386,10 +386,10 @@
     private Task ChangeLink(string next)
     {
         link = next;
-        var item = chosen?.Item ?? limits.Find(limit => $"l{limit.Id}" == link);
+        var item = chosen?.Item ?? funds.Find(fund => $"l{fund.Id}" == link);
         if (item is not null)
         {
-            categoryId = item.CategoryId ?? categoryId;
+            if (item.Kind != ItemKind.SpendingFund || !item.Covers(categoryId)) categoryId = item.CategoryId ?? categoryId;
             if (Bank is null && string.IsNullOrWhiteSpace(payee)) payee = item.Payee?.Name;
             if (Bank is not null && item.Payee is not null) payee = item.Payee.Name;
         }
@@ -399,9 +399,9 @@
     private void ChangeCategory(int? id)
     {
         categoryId = id;
-        // A bill keeps its place. Otherwise the category's own limit is nearly always the right one.
+        // A bill keeps its place. Otherwise the category's own fund is nearly always the right one.
         if (Due is not null || link.StartsWith('o') || type == MoneyType.Income) return;
-        link = limits.Where(limit => limit.CategoryId == id).ToList() is [var only] ? $"l{only.Id}" : "";
+        link = funds.Where(fund => fund.Covers(id)).ToList() is [var only] ? $"l{only.Id}" : "";
     }
 
     private void Split() => lines = [new() { Price = amount, Toward = link.StartsWith('l') ? link : categoryId is null ? "" : $"c{categoryId}" }, new()];

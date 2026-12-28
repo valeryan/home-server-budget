@@ -41,9 +41,9 @@ internal static class Make
         return transaction;
     }
 
-    public static Transaction Split(this Transaction transaction, params (decimal Amount, RecurringItem? Limit)[] lines)
+    public static Transaction Split(this Transaction transaction, params (decimal Amount, RecurringItem? Fund)[] lines)
     {
-        transaction.Lines = [.. lines.Select(line => new SplitLine { Amount = line.Amount, SpendingLimitId = line.Limit?.Id })];
+        transaction.Lines = [.. lines.Select(line => new SplitLine { Amount = line.Amount, SpendingFundId = line.Fund?.Id })];
         return transaction;
     }
 }

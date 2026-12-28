@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeBudget.Spending;
 
 /// <param name="Price">Before tax.</param>
-public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? CategoryId, int? LimitId);
+public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? CategoryId, int? FundId);
 
 /// <param name="BankId">The bank transaction it explains, when it comes from reviewing one.</param>
 /// <param name="FromAccountId">For a transfer, null means an account that isn't tracked, which makes it income.</param>
@@ -18,7 +18,7 @@ public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? Category
 /// <param name="Rule">Also save this as a rule.</param>
 public record TransactionForm(
     int? Id, int? BankId, MoneyType Type, DateOnly? Date, decimal? Amount, int? FromAccountId, int? ToAccountId, string? Payee = null,
-    int? CategoryId = null, int? LimitId = null, int? ItemId = null, DateOnly? Scheduled = null, string? Notes = null,
+    int? CategoryId = null, int? FundId = null, int? ItemId = null, DateOnly? Scheduled = null, string? Notes = null,
     IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NextAmount = null, RuleForm? Rule = null);
 
 /// <summary>Records and changes spending. Everything it does can be undone with what it returns.</summary>
@@ -95,7 +95,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         }
 
         var item = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().SingleOrDefaultAsync(i => i.Id == itemId) ?? throw Gone();
-        if (item.Kind == ItemKind.SpendingLimit || form.Scheduled is not { } scheduled) throw new SetupProblem("Choose which time it was for.");
+        if (item.Kind == ItemKind.SpendingFund || form.Scheduled is not { } scheduled) throw new SetupProblem("Choose which time it was for.");
         if (item.FromAccountId != transaction.FromAccountId || item.ToAccountId != transaction.ToAccountId)
             throw new SetupProblem($"{item.Name} is on another account. Choose something on this one, or change the accounts.");
         if (await db.Transactions.AnyAsync(t => t.Id != transaction.Id && t.RecurringItemId == itemId && t.Scheduled == scheduled))
@@ -106,7 +106,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
 
     private static async Task SetLinesAsync(BudgetDb db, Transaction transaction, TransactionForm form)
     {
-        var limits = await db.RecurringItems.Where(i => i.Kind == ItemKind.SpendingLimit).ToDictionaryAsync(i => i.Id);
+        var funds = await db.RecurringItems.Where(i => i.Kind == ItemKind.SpendingFund).ToDictionaryAsync(i => i.Id);
         List<SplitLine> lines;
         if (form.Lines is { Count: > 0 } split)
         {
@@ -117,7 +117,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
             lines = [.. split.Select((line, i) => new SplitLine
             {
                 Name = string.IsNullOrWhiteSpace(line.Name) ? null : line.Name.Trim(), Amount = line.Price!.Value + shares[i],
-                Tax = line.IsTaxed ? shares[i] : null, CategoryId = line.CategoryId, SpendingLimitId = line.LimitId,
+                Tax = line.IsTaxed ? shares[i] : null, CategoryId = line.CategoryId, SpendingFundId = line.FundId,
             })];
             var apart = transaction.Amount - lines.Sum(line => line.Amount);
             if (apart != 0) throw new SetupProblem($"The split is {Show.Money(Math.Abs(apart))} {(apart > 0 ? "short" : "too much")}.");
@@ -125,19 +125,19 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         else
         {
             var item = form.ItemId is { } id ? await db.RecurringItems.FindAsync(id) : null;
-            var category = transaction.IsTransfer && form.LimitId is null ? null : form.CategoryId ?? item?.CategoryId;
-            lines = transaction.IsTransfer && form.LimitId is null ? []
-                : [new SplitLine { Amount = transaction.Amount, CategoryId = category, SpendingLimitId = form.LimitId }];
+            var category = transaction.IsTransfer && form.FundId is null ? null : form.CategoryId ?? item?.CategoryId;
+            lines = transaction.IsTransfer && form.FundId is null ? []
+                : [new SplitLine { Amount = transaction.Amount, CategoryId = category, SpendingFundId = form.FundId }];
         }
 
         foreach (var line in lines)
         {
-            if (line.SpendingLimitId is { } limit) line.CategoryId ??= limits.GetValueOrDefault(limit)?.CategoryId;
+            if (line.SpendingFundId is { } fund) line.CategoryId ??= funds.GetValueOrDefault(fund)?.CategoryId;
             if (line.CategoryId is null) throw new SetupProblem(lines.Count > 1 ? "Choose what each line counts toward." : "Choose a category.");
         }
 
         // Left alone when nothing about them changed, so an edited note doesn't replace every line.
-        static object Parts(SplitLine line) => (line.Name, line.Amount, line.Tax, line.CategoryId, line.SpendingLimitId);
+        static object Parts(SplitLine line) => (line.Name, line.Amount, line.Tax, line.CategoryId, line.SpendingFundId);
         if (transaction.Lines.Select(Parts).SequenceEqual(lines.Select(Parts))) return;
         db.SplitLines.RemoveRange(transaction.Lines);
         transaction.Lines.Clear();
@@ -210,18 +210,18 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
             await undo.SaveAsync(db);
         });
 
-    /// <summary>Changes a spending limit for one budget, or from that budget on. A weekly limit is shared across its weeks.</summary>
-    public Task<Undo> SetLimitAsync(int itemId, BudgetPeriod period, decimal? limit, bool fromNowOn) => ChangeAsync(async (db, undo) =>
+    /// <summary>Changes a spending fund for one budget, or from that budget on. A weekly fund is shared across its weeks.</summary>
+    public Task<Undo> SetFundAsync(int itemId, BudgetPeriod period, decimal? amount, bool fromNowOn) => ChangeAsync(async (db, undo) =>
     {
-        if (limit is not >= 0) throw new SetupProblem("Enter an amount of zero or more.");
+        if (amount is not >= 0) throw new SetupProblem("Enter an amount of zero or more.");
         var item = await ItemAsync(db, itemId);
         var dates = item.FromAccountId is { } from ? await db.Set<BudgetDates>().Where(d => d.AccountId == from).ToListAsync() : [];
         var times = Occurrences.Of(item, new BudgetCalendar(dates), period.Start, period.End).ToList();
         if (times.Count == 0) throw Gone();
-        var parts = Cents.Share(limit.Value, [.. times.Select(_ => 1m)]);
+        var parts = Cents.Share(amount.Value, [.. times.Select(_ => 1m)]);
         if (fromNowOn)
         {
-            if (limit == 0) throw new SetupProblem("To stop using this limit, give it a last day under Setup, Recurring items.");
+            if (amount == 0) throw new SetupProblem("To stop using this fund, give it a last day under Setup, Income and expenses.");
             item.ChangeAmount(times[0].Scheduled, parts[0]);
         }
         foreach (var (time, part) in times.Zip(parts))

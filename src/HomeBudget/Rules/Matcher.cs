@@ -99,12 +99,12 @@ public class Matcher(SpendingData data)
             PayeeId = isTransfer ? null : rule.PayeeId,
             Payee = isTransfer ? null : rule.Payee,
         };
-        if (rule.CategoryId is not null || rule.SpendingLimitId is not null)
+        if (rule.CategoryId is not null || rule.SpendingFundId is not null)
         {
             made.Lines.Add(new SplitLine
             {
                 Amount = made.Amount, CategoryId = rule.CategoryId, Category = rule.Category,
-                SpendingLimitId = rule.SpendingLimitId, SpendingLimit = rule.SpendingLimit,
+                SpendingFundId = rule.SpendingFundId, SpendingFund = rule.SpendingFund,
             });
         }
         return made;

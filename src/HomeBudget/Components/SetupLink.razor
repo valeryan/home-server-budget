@@ -1,7 +1,7 @@
 <a class="lr" href="@Href">
     <span class="ico"><Icon Name="@Icon" /></span>
     <span class="grow"><b>@Title</b><span class="sm mut">@ChildContent</span></span>
-    <span class="am mut">@Count</span>
+    @if (Count is not null) { <span class="am mut">@Count</span> }
     <Icon Name="chevron-right" />
 </a>
 
@@ -9,6 +9,6 @@
     [Parameter, EditorRequired] public string Href { get; set; } = "";
     [Parameter, EditorRequired] public string Icon { get; set; } = "";
     [Parameter, EditorRequired] public string Title { get; set; } = "";
-    [Parameter] public int Count { get; set; }
+    [Parameter] public int? Count { get; set; }
     [Parameter] public RenderFragment? ChildContent { get; set; }
 }

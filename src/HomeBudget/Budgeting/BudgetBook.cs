@@ -3,7 +3,7 @@ using HomeBudget.Data;
 namespace HomeBudget.Budgeting;
 
 /// <summary>Something planned in a budget, and what came of it.</summary>
-/// <param name="Date">When it's expected. For a spending limit, the first day it applies.</param>
+/// <param name="Date">When it's expected. For a spending fund, the first day it applies.</param>
 /// <param name="Actual">What was paid, received or spent so far. Null for a bill, income or transfer that hasn't happened.</param>
 /// <param name="Remaining">What is still expected to move.</param>
 public record BudgetLine(RecurringItem Item, DateOnly Scheduled, DateOnly Date, decimal Planned, decimal? Actual, decimal Remaining, string? Note);
@@ -66,7 +66,7 @@ public class BudgetBook(
 
         // Later budgets already carry on from one that counts everything as paid. The one the balance is in doesn't.
         List<BudgetLine> late = !isOver && period.Start <= account.BalanceDate && calendar.Before(period) is { } before
-            ? [.. AllLines(account.Id, before, []).Where(line => line.Item.Kind != ItemKind.SpendingLimit && line.Remaining > 0)]
+            ? [.. AllLines(account.Id, before, []).Where(line => line.Item.Kind != ItemKind.SpendingFund && line.Remaining > 0)]
             : [];
 
         List<BudgetLine> expected = isOver ? [] : [.. lines, .. late];
@@ -99,15 +99,15 @@ public class BudgetBook(
         var expected = Occurrences.Of(item, CalendarFor(item), period.Start, period.End).ToList();
         if (expected.Count == 0) return [];
 
-        if (item.Kind == ItemKind.SpendingLimit)
+        if (item.Kind == ItemKind.SpendingFund)
         {
-            // A weekly limit in a two-week budget is one limit of twice the size.
-            var limit = expected.Sum(occurrence => occurrence.Amount);
-            // Money coming back, such as a refund, frees up the limit again.
+            // A weekly fund in a two-week budget is one fund of twice the size.
+            var setAside = expected.Sum(occurrence => occurrence.Amount);
+            // Money coming back, such as a refund, frees up the fund again.
             var spent = moved.Sum(t => -Math.Sign(t.EffectOn(accountId))
-                * t.Lines.Where(line => line.SpendingLimitId == item.Id).Sum(line => line.Amount));
+                * t.Lines.Where(line => line.SpendingFundId == item.Id).Sum(line => line.Amount));
             var note = string.Join(" ", expected.Select(occurrence => occurrence.Note).OfType<string>());
-            return [new(item, expected[0].Scheduled, expected[0].Date, limit, spent, Math.Max(0, limit - spent), note == "" ? null : note)];
+            return [new(item, expected[0].Scheduled, expected[0].Date, setAside, spent, Math.Max(0, setAside - spent), note == "" ? null : note)];
         }
 
         return expected.Select(occurrence =>

@@ -9,7 +9,7 @@ namespace HomeBudget.Rules;
 /// <param name="Payee">A name. A new one is added to the list.</param>
 public record RuleForm(
     string? Name, string? Contains, MoneyType Type, decimal? SmallestAmount = null, decimal? LargestAmount = null, string? Payee = null,
-    int? CategoryId = null, int? RecurringItemId = null, int? SpendingLimitId = null, int? OtherAccountId = null);
+    int? CategoryId = null, int? RecurringItemId = null, int? SpendingFundId = null, int? OtherAccountId = null);
 
 /// <param name="Waiting">Need review now, so the rule would sort them.</param>
 /// <param name="Sorted">Already sorted, or from before the first budget. Saving leaves them alone.</param>
@@ -76,13 +76,13 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
             ItemKind.Bill => MoneyType.Expense,
             ItemKind.Income => MoneyType.Income,
             ItemKind.Transfer => MoneyType.Transfer,
-            ItemKind.SpendingLimit => throw new SetupProblem("A spending limit isn't something to settle. Choose it under the limit instead."),
+            ItemKind.SpendingFund => throw new SetupProblem("A spending fund isn't one payment. Choose it under \"Count it toward\" instead."),
             _ => form.Type,
         };
         if (item is null && type == MoneyType.Transfer && form.OtherAccountId is null) throw new SetupProblem("Choose the account on the other side of the transfer.");
-        var category = type == MoneyType.Transfer && form.SpendingLimitId is null ? null : form.CategoryId ?? item?.CategoryId;
-        if (form.SpendingLimitId is { } limitId)
-            category ??= (await db.RecurringItems.FindAsync(limitId) ?? throw Gone()).CategoryId;
+        var category = type == MoneyType.Transfer && form.SpendingFundId is null ? null : form.CategoryId ?? item?.CategoryId;
+        if (form.SpendingFundId is { } fundId)
+            category ??= (await db.RecurringItems.FindAsync(fundId) ?? throw Gone()).CategoryId;
         if (type != MoneyType.Transfer && category is null) throw new SetupProblem("Choose a category for the rule.");
 
         var rule = id is null
@@ -95,7 +95,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
         if (rule.Payee is null) rule.PayeeId = type == MoneyType.Transfer ? null : item?.PayeeId;
         rule.CategoryId = category;
         rule.RecurringItemId = item?.Id;
-        rule.SpendingLimitId = item is null ? form.SpendingLimitId : null;
+        rule.SpendingFundId = item is null ? form.SpendingFundId : null;
         rule.OtherAccountId = type == MoneyType.Transfer && item is null ? form.OtherAccountId : null;
 
         if (id is null)

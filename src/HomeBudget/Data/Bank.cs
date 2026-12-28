@@ -12,6 +12,12 @@ public class BankConnection
     [MaxLength(4000)]
     public required string ProtectedSecret { get; set; }
 
+    /// <summary>The banks it reaches, one on each line. Null if the service hasn't said.</summary>
+    [MaxLength(500)]
+    public string? BankNames { get; set; }
+
+    public IReadOnlyList<string> Banks => BankNames?.Split('\n') ?? [];
+
     /// <summary>The last time everything came through.</summary>
     public DateTimeOffset? LastChecked { get; set; }
 

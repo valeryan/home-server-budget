@@ -20,8 +20,8 @@ public class SpendingData
     public List<Payee> Payees { get; init; } = [];
     public List<Label> Labels { get; init; } = [];
 
-    /// <summary>Patterns someone said aren't recurring items.</summary>
-    public HashSet<string> NotRecurring { get; init; } = [];
+    /// <summary>What someone said about patterns in the history, by their key.</summary>
+    public Dictionary<string, PatternKind> Answers { get; init; } = [];
     public BankConnection? Connection { get; init; }
 
     /// <summary>The accounts with a budget. Cash first, then debt.</summary>
@@ -45,12 +45,12 @@ public class SpendingData
             Accounts = await db.Accounts.OrderBy(a => a.Name).ToListAsync(),
             Payees = await db.Payees.OrderBy(p => p.Name).ToListAsync(),
             Categories = await db.Categories.OrderBy(c => c.Name).ToListAsync(),
-            Items = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().OrderBy(i => i.Name).ToListAsync(),
+            Items = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).Include(i => i.MoreCategories).AsSplitQuery().OrderBy(i => i.Name).ToListAsync(),
             Rules = await db.Rules.OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(),
             Transactions = await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync(),
             Bank = await db.BankTransactions.OrderBy(b => b.Date).ThenBy(b => b.Id).ToListAsync(),
             Labels = await db.Labels.ToListAsync(),
-            NotRecurring = [.. await db.NotRecurring.Select(answer => answer.Key).ToListAsync()],
+            Answers = await db.PatternAnswers.ToDictionaryAsync(answer => answer.Key, answer => answer.Kind),
             Connection = await db.BankConnections.SingleOrDefaultAsync(),
         };
     }
@@ -114,7 +114,12 @@ public class SpendingData
     /// <summary>The times an item is due around a day that nobody has recorded.</summary>
     public IEnumerable<Occurrence> Open(RecurringItem item, DateOnly around, int days) =>
         Occurrences.Of(item, Book.CalendarFor(item), around.AddDays(-days), around.AddDays(days))
-            .Where(occurrence => occurrence.Amount > 0 && !IsSettled(item, occurrence.Scheduled));
+            // Before the first budget nothing was recorded, so it isn't open. It's history.
+            .Where(occurrence => occurrence.Amount > 0 && !(occurrence.Date < Accounts.Find(a => a.Id == (item.FromAccountId ?? item.ToAccountId))?.FirstBudgetStart) && !IsSettled(item, occurrence.Scheduled));
+
+    /// <summary>The next day an item is due, today included. Null if it has no schedule of its own, or has ended.</summary>
+    public DateOnly? NextDue(RecurringItem item, DateOnly today) =>
+        Occurrences.Of(item, Book.CalendarFor(item), today, today.AddMonths(13)).Where(due => due.Amount > 0 && !IsSettled(item, due.Scheduled)).Select(due => (DateOnly?)due.Date).FirstOrDefault();
 
     /// <summary>The time a payment on a day was for: the nearest one still open, close enough that it can't be another one.</summary>
     public Occurrence? OpenNear(RecurringItem item, DateOnly day)

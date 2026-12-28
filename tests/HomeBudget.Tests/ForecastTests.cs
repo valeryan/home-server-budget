@@ -106,7 +106,7 @@ public class ForecastTests
         var coming = ComingBudgets.Of(data, data.Accounts[0], Today, 4);
         Assert.Equal([300, 400, -40, 60], coming.Select(one => one.Left));
         Assert.Equal([null, null, tax, null], coming.Select(one => one.Special?.Item));
-        Assert.Equal(D("2027-02-03"), Assert.Single(ComingBudgets.Yearly(data, Today)).Date);
+        Assert.Equal(D("2027-02-03"), Assert.Single(ComingBudgets.Rare(data, Today)).Date);
         // Before the first budget starts, it begins with that one.
         Assert.Equal(D("2027-01-01"), ComingBudgets.Of(data, data.Accounts[0], D("2026-12-20"), 1)[0].Budget.Period.Start);
     }

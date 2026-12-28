@@ -49,7 +49,7 @@ podman start home-budget
 
 ## Bank sync
 
-Setup, Bank connects to [SimpleFIN](https://www.simplefin.org) with a setup token. The app trades the token
+Setup, Bank and accounts connects to [SimpleFIN](https://www.simplefin.org) with a setup token. The app trades the token
 for a link, which it keeps only in the database, encrypted, and never shows. The key to it is in `/data/keys` and
 isn't part of a backup, so after a restore without that folder the app asks for a new token.
 
@@ -69,6 +69,8 @@ in review. Nothing is saved until a person agrees, and what was set up by hand i
 - **Code finds the patterns.** `src/HomeBudget/Suggestions/Patterns.cs` groups what the bank wrote and works out
   schedules, usual amounts and transfers. It gives the same answer every time.
 - **AI names them.** It is asked once for each payee, for a name, a category from your list, and whether it's a bill.
+- **Spending funds are made of places.** Buying somewhere counts toward the fund it was put in. A store that sells
+  everything is never put in one without a person choosing it, and a place in no fund waits for review.
 - **It runs on this server.** The `ai` container runs [Ollama](https://ollama.com) with `Ai:Model`, reachable only by
   the app, and the bank's text never leaves the machine. It downloads the model (about 6 GB) the first time.
 - **The app works without it.** Clear `Ai:Address` to turn it off. To use another AI, write another `ILabeler`.
@@ -82,7 +84,7 @@ The compose file gives it `/dev/dri`, the built-in graphics chip. On a server wi
 - **Budgets aren't stored.** `BudgetCalendar` works them out from an account's start date and length.
 - **Changes apply from a date forward.** Amounts, schedules and budget dates each keep their history.
 - **`BudgetBook` adds it all up.** A budget starts with the known balance, or with what the one before it
-  should leave. What was paid replaces what was planned, and overspending a limit counts in full.
+  should leave. What was paid replaces what was planned, and overspending a fund counts in full.
 - **Balances are kept each time they're updated.** The bank doesn't send old ones, and interest on a loan doesn't
   always show up as a transaction, so the payoff chart on Accounts needs them.
 - **Debts are negative** in the database and shown as the amount owed.

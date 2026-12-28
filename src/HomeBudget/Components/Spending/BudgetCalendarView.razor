@@ -6,7 +6,7 @@
             var date = day;
             <div class="day @(date == View.Today ? "t" : date < View.Today ? "past" : "")">
                 <span class="dn"><b>@date.Day</b> <span class="mut sm">@date.ToString("ddd")</span></span>
-                @foreach (var line in View.Budget.Lines.Where(line => line.Item.Kind != ItemKind.SpendingLimit && line.Date == date && (line.Planned > 0 || line.Actual is not null)))
+                @foreach (var line in View.Budget.Lines.Where(line => line.Item.Kind != ItemKind.SpendingFund && line.Date == date && (line.Planned > 0 || line.Actual is not null)))
                 {
                     var (look, words) = line.Actual is not null ? ("paid", "recorded") : date < View.Today ? ("late", "past due") : ("", "still to come");
                     <button type="button" class="ev @look" aria-label="@line.Item.Name, @Show.Money(line.Actual ?? line.Planned), @words" title="@line.Item.Name, @words" @onclick="() => OnOpen.InvokeAsync(line)">

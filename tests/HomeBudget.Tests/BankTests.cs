@@ -442,17 +442,17 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task Agreeing_with_a_suggestion_saves_it_and_its_rule_sorts_the_rest()
     {
         await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2", "Corner Market"));
-        var limit = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingLimit, 300, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
+        var fund = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingFund, 300, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
         await setup.SavePayeeAsync(null, "Corner Market");
         ai.Knows["Corner Market"] = new("CORNER MARKET", "Groceries", false);
         await Labeling().RunAsync(default);
 
         var suggestion = await SuggestedAsync("1");
-        Assert.Equal(("Corner Market", limit), (suggestion.Payee, suggestion.Limit!.Id));
+        Assert.Equal(("Corner Market", fund), (suggestion.Payee, suggestion.Fund!.Id));
         var undo = await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Kat");
         var view = await ViewAsync();
         Assert.All(view.Lines, line => Assert.Equal(LineState.Matched, line.State));
-        Assert.Equal(50, view.Limits.Single().Actual);
+        Assert.Equal(50, view.Funds.Single().Actual);
         await spending.UndoAsync(undo);
         Assert.Empty((await spending.LoadAsync()).Rules);
     }
@@ -515,11 +515,13 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal(["CITY POWER", "FAST FIBER"], found.Recurring.Select(f => f.Pattern.Text));
         Assert.Equal(["CORNER MARKET"], found.Everyday.Select(f => f.Pattern.Text));
         // The history covers the 64 days from October 20 to December 22.
-        Assert.Equal(180m / 64 * 14, found.Average(groceries, BudgetLength.TwoWeeks, _ => groceries), 2);
+        Assert.Equal(180m / 64 * 14, found.PerBudget(180, BudgetLength.TwoWeeks), 2);
 
-        await Wizard().SetNotRecurringAsync(found.Recurring.Single(f => f.Pattern.Text == "FAST FIBER").Key, true);
+        await Wizard().AnswerAsync([found.Recurring.Single(f => f.Pattern.Text == "FAST FIBER").Key], PatternKind.NotRecurring);
         Assert.Equal(["CORNER MARKET", "FAST FIBER"], (await FoundAsync()).Everyday.Select(f => f.Pattern.Text).Order());
-        await Wizard().SetNotRecurringAsync("1|out|FAST FIBER|", false);
+        // And the other way, for something that comes too seldom for the history to show it.
+        await Wizard().AnswerAsync([found.Everyday.Single().Key], PatternKind.Recurring);
+        Assert.Equal(["CITY POWER", "CORNER MARKET"], (await FoundAsync()).Recurring.Select(f => f.Pattern.Text).Order());
     }
 
     [Fact]
@@ -558,15 +560,119 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
-    public async Task Everyday_rules_count_toward_a_limit_added_with_them_and_exact_amounts_go_first()
+    public async Task Everyday_rules_count_toward_a_fund_added_with_them_and_exact_amounts_go_first()
     {
         await ConnectWithHistoryAsync();
-        var everyday = new Draft((await FoundAsync()).Everyday.Single()) { Payee = "Corner Market", CategoryId = groceries };
-        await Wizard().AcceptAsync([everyday.AgreeEveryday()], [new NewLimit(checking, groceries, "Groceries", 200, D("2026-12-18"))]);
-        Assert.Equal((60m, 140m), (await ViewAsync()).Limits.Select(line => (line.Actual!.Value, line.Remaining)).Single());
+        var fund = new NewFund(checking, [groceries], "Groceries", 200, D("2026-12-18"));
+        await Wizard().AcceptAsync([new(new("Corner Market", "CORNER MARKET", MoneyType.Expense, Payee: "Corner Market", CategoryId: groceries), Fund: fund)], [fund]);
+        Assert.Equal((60m, 140m), (await ViewAsync()).Funds.Select(line => (line.Actual!.Value, line.Remaining)).Single());
 
         await Wizard().AcceptAsync([new(new("Exactly 50", "CORNER MARKET", MoneyType.Expense, 45, 55, "Corner Market", utilities))]);
         Assert.Equal(["Exactly 50", "Corner Market"], (await spending.LoadAsync()).Rules.Select(rule => rule.Name));
+    }
+
+    private static async Task<FundBoard> BoardAsync(Func<Task<SpendingData>> load, Func<Task<Findings>> find, List<Draft> drafts, FundBoard? had = null)
+    {
+        var (data, found, board) = (await load(), await find(), had ?? new FundBoard());
+        board.Refresh(drafts, [.. data.Items.Where(item => item.Kind == ItemKind.SpendingFund)], data.Categories, D("2026-12-28"),
+            (_, total) => found.PerBudget(total, BudgetLength.TwoWeeks), found.SortedInto);
+        return board;
+    }
+
+    [Fact]
+    public async Task Funds_are_made_of_places_which_can_move_and_be_put_together()
+    {
+        await ConnectAsync(
+            [.. Every("a", -40, "FRESH FOODS", "2026-12-01", "2026-12-09", "2026-12-20").Select((one, i) => one with { Amount = -40 - i }),
+            .. Every("b", -30, "CORNER MARKET", "2026-12-02", "2026-12-07", "2026-12-21").Select((one, i) => one with { Amount = -30 - i }),
+            .. Every("w", -90, "WALMART", "2026-12-03", "2026-12-11", "2026-12-22").Select((one, i) => one with { Amount = -90 - i }), Sent("p", "2026-12-04", -15, "PAPER SHOP")]);
+        var found = await FoundAsync();
+        Draft Of(string text, int? category) => new(found.Everyday.Single(f => f.Pattern.Text == text)) { Payee = text, CategoryId = category };
+        List<Draft> drafts = [Of("FRESH FOODS", groceries), Of("CORNER MARKET", utilities), Of("WALMART", groceries), Of("PAPER SHOP", null)];
+        var board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts);
+
+        // One for each category with enough bought. A store that sells everything is never tied to one without a person.
+        Assert.Equal(["FRESH FOODS", "CORNER MARKET"], board.Kept.SelectMany(fund => fund.Places).Select(place => place.Name));
+        Assert.Equal(["WALMART", "PAPER SHOP"], board.Asked.Select(place => place.Name));
+
+        var (food, other) = (board.Funds.Find(fund => fund.Categories[0] == groceries)!, board.Funds.Find(fund => fund.Categories[0] == utilities)!);
+        (food.Name, food.Amount, food.IsTouched, food.IsAmountSet) = ("Food", 200, true, true);
+        var both = food.Amount + other.Amount;
+        board.Combine(other, food);
+        Assert.Equal([groceries, utilities], food.Categories);
+        Assert.Equal(both, food.Amount);
+        board.Move(board.Asked.First(), food);
+        board.Move(board.Places.Single(place => place.Name == "FRESH FOODS"), null);
+        board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts, board);
+        Assert.Equal(["CORNER MARKET", "WALMART"], board.Kept.Single().Places.Select(place => place.Name).Order());
+
+        var funds = board.NewFunds(_ => D("2026-12-18"));
+        await Wizard().AcceptAsync(board.Sorted(), funds, board.ToAsk());
+        var data = await spending.LoadAsync();
+        var saved = data.Items.Single();
+        Assert.True(saved.Covers(groceries) && saved.Covers(utilities));
+        // Each keeps its own category, because the fund covers both.
+        Assert.Equal([("CORNER MARKET", utilities), ("WALMART", groceries)], data.Rules.OrderBy(rule => rule.Name).Select(rule => (rule.Name, rule.CategoryId!.Value)));
+        Assert.All(data.Rules, rule => Assert.Equal(saved.Id, rule.SpendingFundId));
+
+        // Coming back later finds it as it was left, and doesn't suggest again what someone took out.
+        found = await FoundAsync();
+        board = await BoardAsync(spending.LoadAsync, FoundAsync, [Of("FRESH FOODS", groceries), Of("PAPER SHOP", null)]);
+        Assert.Equal(saved.Id, board.Kept.Single().Item!.Id);
+        Assert.Empty(board.Kept.Single().Places);
+        Assert.Equal(["FRESH FOODS", "PAPER SHOP"], board.Asked.Select(place => place.Name));
+    }
+
+    [Fact]
+    public async Task Merging_categories_keeps_a_fund_from_covering_one_twice()
+    {
+        await ConnectAsync();
+        var third = await setup.SaveCategoryAsync(null, "Household", isIncome: false);
+        var one = await setup.SaveItemAsync(null, new("One", ItemKind.SpendingFund, 100, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null, [utilities, third]));
+        var two = await setup.SaveItemAsync(null, new("Two", ItemKind.SpendingFund, 100, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, utilities, null, [third]));
+        Assert.Contains(third, await setup.UsedCategoriesAsync());
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.DeleteCategoryAsync(third));
+
+        await setup.MergeCategoryAsync(third, utilities);
+        var items = (await setup.ItemsAsync()).ToDictionary(item => item.Id);
+        Assert.Equal([utilities], items[one].MoreCategories.Select(more => more.CategoryId));
+        Assert.Equal((utilities, 0), (items[two].CategoryId, items[two].MoreCategories.Count));
+    }
+
+    [Fact]
+    public async Task Budget_dates_can_come_last_and_never_change_a_fund_by_themselves()
+    {
+        groceries = await setup.SaveCategoryAsync(null, "Groceries", false);
+        utilities = await setup.SaveCategoryAsync(null, "Utilities", false);
+        var account = await setup.SaveAccountAsync(null, new("Bills", AccountType.Checking, AccountUse.Budgeted, 100, D("2026-12-28"), null, null, default, HasDatesLater: true));
+        await setup.SetFundLengthAsync([account], BudgetLength.TwoWeeks);
+        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingFund, 200, On(Repeats.EveryBudget, "2026-09-28"), null, null, account, null, groceries, null));
+        await setup.SaveItemAsync(null, new("Rent", ItemKind.Bill, 900, On(Repeats.Monthly, "2026-10-01"), null, null, account, null, utilities, null));
+
+        await setup.SetBudgetDatesAsync([(account, D("2026-12-18"), BudgetLength.OneMonth)]);
+        async Task<AccountView> SeeAsync()
+        {
+            var data = await spending.LoadAsync();
+            // Rent from before the first budget is history, not something that is still open.
+            Assert.Equal([D("2027-01-01")], data.Open(data.Items.Single(item => item.Name == "Rent"), D("2026-12-20"), 31).Select(due => due.Date));
+            return AccountView.On(data, data.Accounts.Single(a => a.Id == account), D("2026-12-28"), D("2026-12-28"))!;
+        }
+        Assert.Equal(200, (await SeeAsync()).Funds.Single().Planned);
+        await setup.SetBudgetDatesAsync([(account, D("2026-12-18"), BudgetLength.OneMonth)], new Dictionary<int, decimal> { [food] = 430 });
+        Assert.Equal(430, (await SeeAsync()).Funds.Single().Planned);
+    }
+
+    [Fact]
+    public async Task Income_without_a_schedule_is_sorted_but_never_expected()
+    {
+        var paycheck = await setup.SaveCategoryAsync(null, "Side work", isIncome: true);
+        await ConnectAsync(Sent("1", "2026-11-02", 80, "ODD JOBS"), Sent("2", "2026-12-20", 140, "ODD JOBS"));
+        var draft = new Draft((await FoundAsync()).MoreIncome.Single()) { Name = "Odd jobs", CategoryId = paycheck };
+        await Wizard().AcceptAsync([draft.Agree(D("2026-09-28"))]);
+        var view = await ViewAsync();
+        Assert.Equal((0m, 140m), (view.PlannedIncome, view.Income));
+        Assert.Equal((LineState.Matched, "Side work"), view.Lines.Select(line => (line.State, line.Category)).Single());
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(null, new("Rent", ItemKind.Bill, 900, On(Repeats.NoSchedule, "2026-10-01"), null, null, checking, null, utilities, null)));
     }
 
     // Rules
@@ -684,13 +790,13 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
-    public async Task A_rule_can_count_a_transfer_toward_a_limit()
+    public async Task A_rule_can_count_a_transfer_toward_a_fund()
     {
         await ConnectAsync(Sent("c1", "2026-12-21", -80, "XFER TO SAVINGS"));
-        var allowance = await setup.SaveItemAsync(null, new("Allowance", ItemKind.SpendingLimit, 100, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
-        await rules.SaveAsync(null, new("Allowance", "XFER TO SAVINGS", MoneyType.Transfer, OtherAccountId: savings, SpendingLimitId: allowance));
+        var allowance = await setup.SaveItemAsync(null, new("Allowance", ItemKind.SpendingFund, 100, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
+        await rules.SaveAsync(null, new("Allowance", "XFER TO SAVINGS", MoneyType.Transfer, OtherAccountId: savings, SpendingFundId: allowance));
         var view = await ViewAsync();
-        Assert.Equal((80m, 20m), view.Limits.Select(line => (line.Actual!.Value, line.Remaining)).Single());
+        Assert.Equal((80m, 20m), view.Funds.Select(line => (line.Actual!.Value, line.Remaining)).Single());
         // The bank already took the 80, so only the 20 that is left still comes off.
         Assert.Equal(980, view.Budget.ExpectedLeft);
     }
@@ -811,24 +917,24 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
-    public async Task A_limit_can_change_for_one_budget_or_from_now_on()
+    public async Task A_fund_can_change_for_one_budget_or_from_now_on()
     {
         await ConnectAsync();
-        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingLimit, 100, On(Repeats.Weekly, "2026-12-18"), null, null, checking, null, groceries, null));
+        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingFund, 100, On(Repeats.Weekly, "2026-12-18"), null, null, checking, null, groceries, null));
         var period = (await ViewAsync()).Period;
-        await spending.SetLimitAsync(food, period, 250.01m, fromNowOn: false);
-        Assert.Equal([250.01m, 200m], [(await ViewAsync()).Limits.Single().Planned, (await ViewAsync("2027-01-05")).Limits.Single().Planned]);
-        await spending.SetLimitAsync(food, period, 300, fromNowOn: true);
-        Assert.Equal([300m, 300m], [(await ViewAsync()).Limits.Single().Planned, (await ViewAsync("2027-01-05")).Limits.Single().Planned]);
+        await spending.SetFundAsync(food, period, 250.01m, fromNowOn: false);
+        Assert.Equal([250.01m, 200m], [(await ViewAsync()).Funds.Single().Planned, (await ViewAsync("2027-01-05")).Funds.Single().Planned]);
+        await spending.SetFundAsync(food, period, 300, fromNowOn: true);
+        Assert.Equal([300m, 300m], [(await ViewAsync()).Funds.Single().Planned, (await ViewAsync("2027-01-05")).Funds.Single().Planned]);
     }
 
     [Fact]
-    public async Task A_limit_added_partway_through_a_budget_can_change_from_now_on()
+    public async Task A_fund_added_partway_through_a_budget_can_change_from_now_on()
     {
         await ConnectAsync();
-        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingLimit, 100, On(Repeats.EveryBudget, "2026-12-28"), null, null, checking, null, groceries, null));
-        await spending.SetLimitAsync(food, (await ViewAsync()).Period, 300, fromNowOn: true);
-        Assert.Equal([300m, 300m], [(await ViewAsync()).Limits.Single().Planned, (await ViewAsync("2027-01-05")).Limits.Single().Planned]);
+        var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingFund, 100, On(Repeats.EveryBudget, "2026-12-28"), null, null, checking, null, groceries, null));
+        await spending.SetFundAsync(food, (await ViewAsync()).Period, 300, fromNowOn: true);
+        Assert.Equal([300m, 300m], [(await ViewAsync()).Funds.Single().Planned, (await ViewAsync("2027-01-05")).Funds.Single().Planned]);
     }
 
     [Fact]

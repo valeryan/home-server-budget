@@ -52,7 +52,7 @@ else if (entry is not null)
 
     public void Open(BudgetLine line)
     {
-        if (line.Item.Kind == ItemKind.SpendingLimit || line.Planned == 0 && line.Actual is null) Show(new(Plan: line));
+        if (line.Item.Kind == ItemKind.SpendingFund || line.Planned == 0 && line.Actual is null) Show(new(Plan: line));
         else if (Data.Transactions.Find(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled) is { } paid) Show(new(Transaction: paid));
         else Show(new(Due: new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, line.Note)));
     }

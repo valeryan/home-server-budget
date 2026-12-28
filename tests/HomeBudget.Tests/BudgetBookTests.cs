@@ -9,7 +9,7 @@ public class BudgetBookTests
 {
     private readonly RecurringItem pay = Item(ItemKind.Income, 2000, On(Repeats.EveryTwoWeeks, "2027-01-01"), to: Checking);
     private readonly RecurringItem power = Item(ItemKind.Bill, 150, On(Repeats.Monthly, "2027-01-10"), from: Checking);
-    private readonly RecurringItem food = Item(ItemKind.SpendingLimit, 400, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
+    private readonly RecurringItem food = Item(ItemKind.SpendingFund, 400, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
 
     private static Budget Work(decimal balance, string asOf, string day, RecurringItem[] items, params Transaction[] transactions) =>
         new BudgetBook([Account(Checking, balance, asOf, "2027-01-01")], items, transactions).On(Checking, D(day))!;
@@ -31,14 +31,14 @@ public class BudgetBookTests
     }
 
     [Fact]
-    public void Spending_uses_up_a_limit_without_changing_what_is_left_at_the_end()
+    public void Spending_uses_up_a_fund_without_changing_what_is_left_at_the_end()
     {
         var spending = Move("2027-01-03", 120.10m, from: Checking).Split((120.10m, food));
         Assert.Equal(1950, Work(500, "2026-12-31", "2027-01-05", [pay, power, food], spending).ExpectedLeft);
     }
 
     [Fact]
-    public void Going_over_a_limit_counts_in_full()
+    public void Going_over_a_fund_counts_in_full()
     {
         var spending = Move("2027-01-03", 430.25m, from: Checking).Split((430.25m, food));
         var budget = Work(500, "2026-12-31", "2027-01-05", [pay, power, food], spending);
@@ -47,7 +47,7 @@ public class BudgetBookTests
     }
 
     [Fact]
-    public void Only_the_part_of_a_receipt_for_a_limit_uses_it_up()
+    public void Only_the_part_of_a_receipt_for_a_fund_uses_it_up()
     {
         var receipt = Move("2027-01-03", 100, from: Checking).Split((60.01m, food), (39.99m, null));
         var budget = Work(500, "2026-12-31", "2027-01-05", [food], receipt);
@@ -56,7 +56,7 @@ public class BudgetBookTests
     }
 
     [Fact]
-    public void A_refund_frees_up_its_limit()
+    public void A_refund_frees_up_its_fund()
     {
         var budget = Work(500, "2026-12-31", "2027-01-05", [food],
             Move("2027-01-03", 450, from: Checking).Split((450, food)),
@@ -66,7 +66,7 @@ public class BudgetBookTests
     }
 
     [Fact]
-    public void A_transfer_can_use_up_a_limit()
+    public void A_transfer_can_use_up_a_fund()
     {
         var allowance = Move("2027-01-03", 400, from: Checking, to: Savings).Split((400, food));
         var budget = Work(500, "2026-12-31", "2027-01-05", [food], allowance);
@@ -74,9 +74,9 @@ public class BudgetBookTests
     }
 
     [Fact]
-    public void Several_of_the_same_limit_in_one_budget_add_up()
+    public void Several_of_the_same_fund_in_one_budget_add_up()
     {
-        var weekly = Item(ItemKind.SpendingLimit, 100, On(Repeats.Weekly, "2027-01-01"), from: Checking);
+        var weekly = Item(ItemKind.SpendingFund, 100, On(Repeats.Weekly, "2027-01-01"), from: Checking);
         var line = Work(500, "2026-12-31", "2027-01-05", [weekly], Move("2027-01-02", 150, from: Checking).Split((150, weekly))).Lines.Single();
         Assert.Equal((200m, 50m), (line.Planned, line.Remaining));
     }

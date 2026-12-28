@@ -30,7 +30,7 @@ public record LedgerLine(
 {
     public bool Has(string text) => new[] { Name, Detail, Category, Note, Bank?.Description, Bank?.Payee, Transaction?.Payee?.Name }
         .Concat(Transaction?.BankTransactions.Select(bank => bank.Description) ?? [])
-        .Concat(Transaction?.Lines.SelectMany(line => new[] { line.Name, line.Category?.Name, line.SpendingLimit?.Name }) ?? [])
+        .Concat(Transaction?.Lines.SelectMany(line => new[] { line.Name, line.Category?.Name, line.SpendingFund?.Name }) ?? [])
         .Any(part => part?.Contains(text, StringComparison.CurrentCultureIgnoreCase) == true);
 }
 
@@ -81,14 +81,14 @@ public class AccountView
         var occurrence = t is { RecurringItem: { } settled, Scheduled: { } scheduled }
             ? Occurrences.At(settled, data.Book.CalendarFor(settled), scheduled) : null;
         var line = t.RecurringItemId is null ? null : LineFor(t.RecurringItemId.Value, t.Scheduled);
-        var limits = t.Lines.Select(l => l.SpendingLimit?.Name).OfType<string>().Distinct().ToList();
+        var funds = t.Lines.Select(l => l.SpendingFund?.Name).OfType<string>().Distinct().ToList();
         var other = Account.Id == t.FromAccountId ? t.ToAccount : t.FromAccount;
         var isOverdue = SpendingData.IsOverdue(t, Account);
 
         var detail = isOverdue ? "The bank hasn't sent this"
             : t.RecurringItem is { } item ? t.IsTransfer ? Direction(t.FromAccountId, other) : t.Payee?.Name ?? Show.Schedule(item.TermsOn(t.Scheduled ?? t.Date).Schedule)
-            : t.Lines.Count > 1 ? $"Split: {string.Join(", ", t.Lines.Select(l => l.SpendingLimit?.Name ?? l.Category?.Name).OfType<string>().Distinct())}"
-            : limits.Count > 0 ? $"Counts toward {limits[0]}"
+            : t.Lines.Count > 1 ? $"Split: {string.Join(", ", t.Lines.Select(l => l.SpendingFund?.Name ?? l.Category?.Name).OfType<string>().Distinct())}"
+            : funds.Count > 0 ? $"Counts toward {funds[0]}"
             : t.IsTransfer ? "Between your accounts"
             : t.FromAccountId is null ? "" : "Not in the budget";
         var name = t.RecurringItem?.Name
@@ -105,7 +105,7 @@ public class AccountView
         bank.IsPending ? "The bank hasn't finished this one" : "New from the bank", null, null, bank.Amount, Bank: bank);
 
     private IEnumerable<BudgetLine> ToRecord() =>
-        Budget.Lines.Concat(Budget.Late).Where(line => line.Item.Kind != ItemKind.SpendingLimit && line.Actual is null && line.Planned > 0);
+        Budget.Lines.Concat(Budget.Late).Where(line => line.Item.Kind != ItemKind.SpendingFund && line.Actual is null && line.Planned > 0);
 
     private LedgerLine ForDue(BudgetLine line)
     {
@@ -127,7 +127,7 @@ public class AccountView
     /// <summary>What the account has at the end of a day. For a day still to come, what it should have if everything due happens.</summary>
     public decimal BalanceAfter(DateOnly day)
     {
-        // Spending limits have no day of their own, so what is left of them comes off at the end.
+        // Spending funds have no day of their own, so what is left of them comes off at the end.
         if (day >= Period.End) return Budget.ExpectedLeft;
         var balance = Moved(day);
         if (Budget.IsOver || day <= Today) return balance;
@@ -153,19 +153,19 @@ public class AccountView
     public decimal Income => Effects(t => t.EffectOn(Account.Id) > 0 && !IsRefund(t)) + unsorted.Where(b => b.IsMoneyIn).Sum(b => b.Amount);
     public decimal Expenses => -Effects(t => t.EffectOn(Account.Id) < 0 || IsRefund(t)) - unsorted.Where(b => !b.IsMoneyIn).Sum(b => b.Amount);
 
-    /// <summary>What was bought or paid for. Moving money between accounts isn't spending, unless it counts toward a limit.</summary>
+    /// <summary>What was bought or paid for. Moving money between accounts isn't spending, unless it counts toward a fund.</summary>
     private IEnumerable<Transaction> Spending => moved.Where(t => t.EffectOn(Account.Id) < 0 ? !t.IsTransfer || t.Lines.Count > 0 : IsRefund(t));
 
     private decimal SpentBy(DateOnly day) => -Spending.Where(t => t.Date <= day).Sum(t => t.EffectOn(Account.Id))
         - unsorted.Where(b => !b.IsMoneyIn && b.Date <= day).Sum(b => b.Amount);
 
     public decimal Spent => SpentBy(Period.End);
-    public decimal PlannedSpending => Budget.Lines.Where(line => line.Item.Kind is ItemKind.Bill or ItemKind.SpendingLimit).Sum(line => line.Planned);
+    public decimal PlannedSpending => Budget.Lines.Where(line => line.Item.Kind is ItemKind.Bill or ItemKind.SpendingFund).Sum(line => line.Planned);
 
     /// <summary>Bills and transfers that still have to leave this account.</summary>
     public decimal StillToPay => Lines.Where(line => line.State == LineState.ToRecord && line.Line!.Item.FromAccountId == Account.Id).Sum(line => line.Line!.Remaining);
 
-    public decimal LeftToSpend => Budget.IsOver ? 0 : Limits.Sum(line => line.Remaining);
+    public decimal LeftToSpend => Budget.IsOver ? 0 : Funds.Sum(line => line.Remaining);
 
     /// <summary>What <see cref="Spent"/> went to, biggest first. The category is null for what nobody has sorted yet, which comes last.</summary>
     public IReadOnlyList<(string? Category, decimal Amount)> WhereItWent
@@ -174,7 +174,7 @@ public class AccountView
         {
             var sorted = Spending.SelectMany(t => t.Lines.Count == 0
                     ? [(Name: "No category", Amount: -t.EffectOn(Account.Id))]
-                    : t.Lines.Select(line => (Name: line.Category?.Name ?? line.SpendingLimit?.Category?.Name ?? "No category", Amount: -Math.Sign(t.EffectOn(Account.Id)) * line.Amount)))
+                    : t.Lines.Select(line => (Name: line.Category?.Name ?? line.SpendingFund?.Category?.Name ?? "No category", Amount: -Math.Sign(t.EffectOn(Account.Id)) * line.Amount)))
                 .GroupBy(part => part.Name).Select(group => ((string?)group.Key, group.Sum(part => part.Amount)))
                 .Where(total => total.Item2 != 0).OrderByDescending(total => total.Item2);
             var rest = -unsorted.Where(b => !b.IsMoneyIn).Sum(b => b.Amount);
@@ -186,23 +186,28 @@ public class AccountView
     public decimal PlannedExpenses => Budget.Lines.Where(line => line.Item.FromAccountId == Account.Id).Sum(line => line.Planned);
     public int LeftToRecord => Lines.Count(line => line.State == LineState.ToRecord);
 
-    public IEnumerable<BudgetLine> Limits => Budget.Lines.Where(line => line.Item.Kind == ItemKind.SpendingLimit);
+    public IEnumerable<BudgetLine> Funds => Budget.Lines.Where(line => line.Item.Kind == ItemKind.SpendingFund);
 
-    public IReadOnlyList<Transaction> CountedToward(int limitId) =>
-        [.. moved.Where(t => t.Lines.Exists(line => line.SpendingLimitId == limitId)).OrderByDescending(t => t.Date)];
+    public IReadOnlyList<Transaction> CountedToward(int fundId) =>
+        [.. moved.Where(t => t.Lines.Exists(line => line.SpendingFundId == fundId)).OrderByDescending(t => t.Date)];
 
-    /// <summary>Planned and spent for each category, biggest plan first.</summary>
+    /// <summary>
+    /// Planned and spent for each category, biggest plan first. A fund for several categories has one plan for all of
+    /// them, so it's listed under its own name.
+    /// </summary>
     public IReadOnlyList<CategoryTotal> Categories
     {
         get
         {
-            var planned = Budget.Lines.Where(line => line.Item is { Kind: ItemKind.Bill or ItemKind.SpendingLimit, Category: not null })
-                .GroupBy(line => line.Item.Category!.Name).ToDictionary(group => group.Key, group => group.Sum(line => line.Planned));
+            var planned = Budget.Lines.Where(line => line.Item is { Kind: ItemKind.Bill or ItemKind.SpendingFund, Category: not null })
+                .GroupBy(line => Heading(line.Item, line.Item.Category!)).ToDictionary(group => group.Key, group => group.Sum(line => line.Planned));
             var spent = moved.SelectMany(t => t.Lines.Where(line => line.Category is { IsIncome: false })
-                    .Select(line => (line.Category!.Name, Amount: -Math.Sign(t.EffectOn(Account.Id)) * line.Amount)))
+                    .Select(line => (Name: Heading(line.SpendingFund, line.Category!), Amount: -Math.Sign(t.EffectOn(Account.Id)) * line.Amount)))
                 .GroupBy(line => line.Name).ToDictionary(group => group.Key, group => group.Sum(line => line.Amount));
             return [.. planned.Keys.Union(spent.Keys).Select(name => new CategoryTotal(name, planned.GetValueOrDefault(name), spent.GetValueOrDefault(name)))
                 .OrderByDescending(total => total.Planned).ThenByDescending(total => total.Spent)];
+
+            static string Heading(RecurringItem? item, Category category) => item is { MoreCategories.Count: > 0 } ? item.Name : category.Name;
         }
     }
 
@@ -215,14 +220,14 @@ public class AccountView
         {
             var days = Period.End.DayNumber - Period.Start.DayNumber + 1;
             var bills = Budget.Lines.Where(line => line.Item.Kind == ItemKind.Bill).ToList();
-            var limits = Limits.Sum(line => line.Planned);
+            var funds = Funds.Sum(line => line.Planned);
             var spent = new List<decimal> { 0 };
             var planned = new List<decimal> { 0 };
             for (var i = 0; i < days; i++)
             {
                 var day = Period.Start.AddDays(i);
                 if (day <= Today) spent.Add(SpentBy(day));
-                planned.Add(bills.Where(line => line.Date <= day).Sum(line => line.Planned) + limits * (i + 1) / days);
+                planned.Add(bills.Where(line => line.Date <= day).Sum(line => line.Planned) + funds * (i + 1) / days);
             }
             return (spent, planned);
         }
@@ -233,7 +238,7 @@ public class AccountView
 
     /// <summary>
     /// The balance at the end of each day, starting with what the budget began with: as it was, as it should go from
-    /// here, and as planned. What is left of the spending limits is spread over the days left.
+    /// here, and as planned. What is left of the spending funds is spread over the days left.
     /// </summary>
     public (IReadOnlyList<decimal> Was, IReadOnlyList<decimal> Ahead, IReadOnlyList<decimal> Planned) Balances
     {
@@ -242,8 +247,8 @@ public class AccountView
             var days = Period.End.DayNumber - Period.Start.DayNumber + 1;
             // The last day isn't over while something can still happen on it.
             var known = IsPast ? days : Math.Clamp(Today.DayNumber - Period.Start.DayNumber + 1, 0, days - 1);
-            var plans = Budget.Lines.Where(line => line.Item.Kind != ItemKind.SpendingLimit).ToList();
-            var limits = Limits.Sum(line => line.Planned);
+            var plans = Budget.Lines.Where(line => line.Item.Kind != ItemKind.SpendingFund).ToList();
+            var funds = Funds.Sum(line => line.Planned);
             var was = new List<decimal> { Budget.StartingBalance };
             var ahead = new List<decimal>();
             var planned = new List<decimal> { Budget.StartingBalance };
@@ -252,7 +257,7 @@ public class AccountView
                 var day = Period.Start.AddDays(i - 1);
                 if (i <= known) was.Add(BalanceAfter(day));
                 else ahead.Add(BalanceAfter(day) - (i < days ? LeftToSpend * (i - known) / (days - known) : 0));
-                planned.Add(Budget.StartingBalance - limits * i / days
+                planned.Add(Budget.StartingBalance - funds * i / days
                     + plans.Where(line => line.Date <= day).Sum(line => line.Item.ToAccountId == Account.Id ? line.Planned : -line.Planned));
             }
             return (was, ahead, planned);

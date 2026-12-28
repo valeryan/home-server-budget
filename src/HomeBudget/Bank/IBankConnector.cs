@@ -1,6 +1,6 @@
 namespace HomeBudget.Bank;
 
-public record BankFeed(IReadOnlyList<BankFeedAccount> Accounts, IReadOnlyList<string> Problems);
+public record BankFeed(IReadOnlyList<BankFeedAccount> Accounts, IReadOnlyList<string> Problems, IReadOnlyList<string>? Banks = null);
 
 /// <param name="BalanceDate">The day the balance is from. Money owed is negative.</param>
 public record BankFeedAccount(string Id, string Name, decimal Balance, DateOnly BalanceDate, IReadOnlyList<BankFeedTransaction> Transactions);

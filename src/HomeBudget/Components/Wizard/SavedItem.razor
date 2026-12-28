@@ -1,0 +1,25 @@
+@* Something that is already saved, with a way to change it. *@
+<button type="button" class="lr svd" @onclick="OnEdit">
+    <span class="tick" aria-hidden="true"><Icon Name="check" /></span>
+    <span class="grow"><b>@Item.Name</b><span class="sm mut">@Words</span></span>
+    <span class="am">@(terms.Amount == 0 ? "Varies" : Show.Money(terms.Amount))</span>
+    <Icon Name="pencil" />
+</button>
+
+@code {
+    [Parameter, EditorRequired] public RecurringItem Item { get; set; } = null!;
+    [Parameter, EditorRequired] public DateOnly? Next { get; set; }
+
+    /// <summary>Which account it's on, when there are several.</summary>
+    [Parameter] public string? Account { get; set; }
+    [Parameter] public DateOnly Today { get; set; }
+    [Parameter] public EventCallback OnEdit { get; set; }
+
+    private RecurringTerms terms => Item.TermsOn(Today);
+
+    private string Words => string.Join(". ", new[]
+    {
+        $"{Show.Label(terms.Schedule.Repeats)}{(Next is { } day ? $", next on {(day.Year == Today.Year || day < Today.AddMonths(6) ? Show.Day(day) : Show.FullDay(day))}" : "")}",
+        Item.Kind == ItemKind.Transfer ? $"Transfer to {Item.ToAccount?.Name}" : Item.Category?.Name, Account,
+    }.OfType<string>()) + ".";
+}

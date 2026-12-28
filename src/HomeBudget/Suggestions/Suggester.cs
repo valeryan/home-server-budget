@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Rules;
@@ -22,19 +23,25 @@ public enum SuggestedBy
 /// <summary>What something from the bank probably was, and the rule that would say so next time. Nothing happens until a person agrees.</summary>
 /// <param name="Due">The bill, income or transfer it seems to settle.</param>
 /// <param name="Other">For a transfer, the other account.</param>
-public record Suggestion(
+public partial record Suggestion(
     Pattern Pattern, SuggestedBy By, MoneyType Type, string Reason, string? Payee = null, Category? Category = null,
-    RecurringItem? Limit = null, Occurrence? Due = null, Account? Other = null)
+    RecurringItem? Fund = null, Occurrence? Due = null, Account? Other = null)
 {
     /// <summary>Whether there is enough to save as it is.</summary>
     public bool IsComplete => Type == MoneyType.Transfer ? Other is not null : Category is not null;
 
+    /// <summary>One receipt there can be for several funds, so it takes a person to say that it's all one thing.</summary>
+    public bool SellsManyThings => Type == MoneyType.Expense && ManyThings().IsMatch(RuleText.Clean($"{Payee} {Pattern.Text}"));
+
+    [GeneratedRegex(@"\b(WAL-?MART|WM SUPERCENTER|TARGET|COSTCO|SAM'?S CLUB|SAM S CLUB|AMAZON|AMZN|MEIJER|FRED MEYER|BJ'?S WHOLESALE|DOLLAR (GENERAL|TREE)|FAMILY DOLLAR|FIVE BELOW|BIG LOTS|KMART|EBAY)\b")]
+    private static partial Regex ManyThings();
+
     public RuleForm Rule => new(Due?.Item.Name ?? Payee, Pattern.Text.Length > 200 ? Pattern.Text[..200] : Pattern.Text, Type, Pattern.Smallest, Pattern.Largest,
-        Payee, Category?.Id, Due?.Item.Id, Limit?.Id, Due is null ? Other?.Id : null);
+        Payee, Category?.Id, Due?.Item.Id, Fund?.Id, Due is null ? Other?.Id : null);
 
     public TransactionForm For(BankTransaction bank, bool asRule) => new(null, bank.Id, Type, bank.Date, null,
         bank.IsMoneyIn ? Other?.Id : bank.BankAccount.AccountId, bank.IsMoneyIn ? bank.BankAccount.AccountId : Other?.Id,
-        Payee, Category?.Id, Limit?.Id, Due?.Item.Id, Due?.Scheduled, Rule: asRule ? Rule : null);
+        Payee, Category?.Id, Fund?.Id, Due?.Item.Id, Due?.Scheduled, Rule: asRule ? Rule : null);
 }
 
 /// <summary>Puts together what the history shows, what people said before and what the AI thinks.</summary>
@@ -74,7 +81,7 @@ public class Suggester
         if (LastTime(pattern) is { } before)
         {
             return new(pattern, SuggestedBy.LastTime, type, $"You sorted one like it this way on {Show.Day(before.Date)}. {pattern.Reason}",
-                before.Payee?.Name, before.Lines[0].Category, before.Lines[0].SpendingLimit is { } limit && IsOpen(limit, pattern) ? limit : null);
+                before.Payee?.Name, before.Lines[0].Category, before.Lines[0].SpendingFund is { } fund && IsOpen(fund, pattern) ? fund : null);
         }
 
         var label = LabelFor(pattern);
@@ -82,15 +89,15 @@ public class Suggester
         var payee = name is null ? null : data.Payees.Find(p => !p.IsRetired && IsSame(p.Name, name))?.Name ?? name;
         var category = pattern.IsMoneyIn ? IncomeCategory(pattern) : label?.Category is { IsRetired: false } known ? known : null;
         var by = label is { Failed: false } ? SuggestedBy.Ai : category is not null ? SuggestedBy.Pattern : SuggestedBy.Nobody;
-        return new(pattern, by, type, pattern.Reason, payee, category, LimitFor(pattern, category));
+        return new(pattern, by, type, pattern.Reason, payee, category, FundFor(pattern, category));
     }
 
-    /// <summary>The spending limit for a category, if it's clear which one.</summary>
-    public RecurringItem? LimitFor(Pattern pattern, Category? category) => category is null || pattern.IsMoneyIn ? null
-        : data.Items.Where(item => item.Kind == ItemKind.SpendingLimit && item.CategoryId == category.Id && IsOpen(item, pattern)).ToList() is [var only] ? only : null;
+    /// <summary>The spending fund for a category, if it's clear which one.</summary>
+    public RecurringItem? FundFor(Pattern pattern, Category? category) => category is null || pattern.IsMoneyIn ? null
+        : data.Items.Where(item => item.Kind == ItemKind.SpendingFund && item.Covers(category.Id) && IsOpen(item, pattern)).ToList() is [var only] ? only : null;
 
-    private static bool IsOpen(RecurringItem limit, Pattern pattern) =>
-        limit.FromAccountId == pattern.Account.Id && (limit.EndsOn is null || limit.EndsOn >= pattern.Last.Date);
+    private static bool IsOpen(RecurringItem fund, Pattern pattern) =>
+        fund.FromAccountId == pattern.Account.Id && (fund.EndsOn is null || fund.EndsOn >= pattern.Last.Date);
 
     private Transaction? LastTime(Pattern pattern) => data.Bank
         .Where(b => b.Transaction is { IsByHand: true, IsTransfer: false, RecurringItemId: null, Lines: [{ Category.IsRetired: false }] }
@@ -112,7 +119,7 @@ public class Suggester
 
     private static Suggestion Settling(Suggestion suggestion, Occurrence due) => suggestion with
     {
-        By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Limit = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
+        By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Fund = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
         Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}. {suggestion.Pattern.Reason}",
     };
 

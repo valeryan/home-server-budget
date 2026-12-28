@@ -1,20 +1,20 @@
-@* Changes what's planned: one time a bill is due, or a spending limit. *@
+@* Changes what's planned: one time a bill is due, or a spending fund. *@
 @inject SpendingStore Spending
 
-<Drawer Title="@Line.Item.Name" Subtitle="@(IsLimit ? $"Spending limit, {Show.Period(View.Period)}" : $"Due {Show.Day(Line.Date)}. {Show.Schedule(Line.Item.TermsOn(Line.Scheduled).Schedule)}.")" OnClose="OnClose">
+<Drawer Title="@Line.Item.Name" Subtitle="@(IsFund ? $"Spending fund, {Show.Period(View.Period)}" : $"Due {Show.Day(Line.Date)}. {Show.Schedule(Line.Item.TermsOn(Line.Scheduled).Schedule)}.")" OnClose="OnClose">
     <div class="vs">
-        <div class="fd"><label for="planned">@(IsLimit ? "Limit" : "Budget")</label><MoneyInput Id="planned" @bind-Value="amount" /></div>
-        @if (IsLimit)
+        <div class="fd"><label for="planned">@(IsFund ? "Set aside" : "Budget")</label><MoneyInput Id="planned" @bind-Value="amount" /></div>
+        @if (IsFund)
         {
             <div><span class="lb">Spent so far</span><div class="num">@Show.Money(Line.Actual ?? 0)</div></div>
-            @if (amount is { } limit) { <p class="@(Line.Actual > limit ? "neg" : "pos")">@Show.Money(Math.Abs(limit - (Line.Actual ?? 0))) @(Line.Actual > limit ? "over the limit" : "left to spend")</p> }
+            @if (amount is { } set) { <p class="@(Line.Actual > set ? "neg" : "pos")">@Show.Money(Math.Abs(set - (Line.Actual ?? 0))) @(Line.Actual > set ? "over" : "left to spend")</p> }
         }
     </div>
     @if (amount != Line.Planned)
     {
-        <div class="fd"><span class="lb">Use this amount</span><Choice Label="Use this amount" T="bool" @bind-Value="fromNowOn" Options="@([(false, IsLimit ? "Just this budget" : "Just this time"), (true, "From now on")])" /></div>
+        <div class="fd"><span class="lb">Use this amount</span><Choice Label="Use this amount" T="bool" @bind-Value="fromNowOn" Options="@([(false, IsFund ? "Just this budget" : "Just this time"), (true, "From now on")])" /></div>
     }
-    @if (!IsLimit)
+    @if (!IsFund)
     {
         <div class="fd"><label for="due">Due on</label><input id="due" class="in" type="date" @bind="date" /><span class="sm mut">Only for this time. The schedule is under <a href="setup/recurring/@Line.Item.Id">Setup</a>.</span></div>
         <div class="fd"><label for="note">Note</label><textarea id="note" class="in" maxlength="1000" @bind="note"></textarea></div>
@@ -22,19 +22,19 @@
     @if (problem is not null) { <p class="notice bad" role="alert">@problem</p> }
     <div class="act">
         <button type="button" class="pri" disabled="@isBusy" @onclick="SaveAsync">Save</button>
-        @if (!IsLimit)
+        @if (!IsFund)
         {
             <button type="button" class="sec" disabled="@isBusy" @onclick="SkipAsync">Skip this time</button>
         }
     </div>
 
-    @if (IsLimit && View.CountedToward(Line.Item.Id) is { Count: > 0 } counted)
+    @if (IsFund && View.CountedToward(Line.Item.Id) is { Count: > 0 } counted)
     {
         <div>
             <span class="lb">What counted toward it</span>
             @foreach (var t in counted)
             {
-                var part = t.Lines.Where(line => line.SpendingLimitId == Line.Item.Id).Sum(line => line.Amount);
+                var part = t.Lines.Where(line => line.SpendingFundId == Line.Item.Id).Sum(line => line.Amount);
                 <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(t)">
                     <span class="grow"><b>@(t.Payee?.Name ?? (t.IsTransfer ? $"Transfer to {t.ToAccount?.Name}" : "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(part != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
                     <span class="am @(t.EffectOn(View.Account.Id) > 0 ? "pos" : "")">@(t.EffectOn(View.Account.Id) > 0 ? "+" : "")@Show.Money(part)</span>
@@ -56,12 +56,12 @@
     private string? note, problem;
     private bool fromNowOn, isBusy;
 
-    private bool IsLimit => Line.Item.Kind == ItemKind.SpendingLimit;
+    private bool IsFund => Line.Item.Kind == ItemKind.SpendingFund;
 
     protected override void OnInitialized() => (amount, date, note) = (Line.Planned, Line.Date, Line.Note);
 
-    private Task SaveAsync() => RunAsync(() => IsLimit
-        ? Spending.SetLimitAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Line.Planned)
+    private Task SaveAsync() => RunAsync(() => IsFund
+        ? Spending.SetFundAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Line.Planned)
         : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), date, note, fromNowOn && amount != Line.Planned),
         $"{Line.Item.Name} is changed.");
 

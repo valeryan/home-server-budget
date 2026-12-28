@@ -54,10 +54,10 @@ else if (loaded)
             @if (itemId is null)
             {
                 <div class="fd">
-                    <label for="limit">Count it toward (optional)</label>
-                    <select id="limit" class="in" @bind="limitId" @bind:after="ChangeLimit">
-                        <option value="">No spending limit</option>
-                        @foreach (var limit in items.Where(i => i.Kind == ItemKind.SpendingLimit)) { <option value="@limit.Id">@limit.Name</option> }
+                    <label for="fund">Count it toward (optional)</label>
+                    <select id="fund" class="in" @bind="fundId" @bind:after="ChangeFund">
+                        <option value="">No spending fund</option>
+                        @foreach (var fund in items.Where(i => i.Kind == ItemKind.SpendingFund)) { <option value="@fund.Id">@fund.Name</option> }
                     </select>
                 </div>
             }
@@ -115,10 +115,10 @@ else if (loaded)
     private string? name, contains, payee;
     private MoneyType type;
     private decimal? smallest, largest;
-    private int? itemId, limitId, otherId, categoryId;
+    private int? itemId, fundId, otherId, categoryId;
 
     private ItemKind Kind => type switch { MoneyType.Income => ItemKind.Income, MoneyType.Transfer => ItemKind.Transfer, _ => ItemKind.Bill };
-    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, limitId, otherId);
+    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId);
 
     protected override Task OnParametersSetAsync() => LoadAsync();
 
@@ -132,7 +132,7 @@ else if (loaded)
         if (rule is not null)
         {
             (name, contains, type, smallest, largest, payee) = (rule.Name, rule.Contains, rule.Type, rule.SmallestAmount, rule.LargestAmount, rule.Payee?.Name);
-            (itemId, limitId, otherId, categoryId) = (rule.RecurringItemId, rule.SpendingLimitId, rule.OtherAccountId, rule.CategoryId);
+            (itemId, fundId, otherId, categoryId) = (rule.RecurringItemId, rule.SpendingFundId, rule.OtherAccountId, rule.CategoryId);
             await PreviewAsync();
         }
         loaded = true;
@@ -142,17 +142,20 @@ else if (loaded)
 
     private Task ChangeTypeAsync()
     {
-        (itemId, limitId, otherId, categoryId) = (null, null, null, null);
+        (itemId, fundId, otherId, categoryId) = (null, null, null, null);
         return PreviewAsync();
     }
 
     private Task ChangeItemAsync()
     {
-        if (items.Find(i => i.Id == itemId) is { } item) (limitId, otherId, categoryId, payee) = (null, null, item.CategoryId, item.Payee?.Name ?? payee);
+        if (items.Find(i => i.Id == itemId) is { } item) (fundId, otherId, categoryId, payee) = (null, null, item.CategoryId, item.Payee?.Name ?? payee);
         return PreviewAsync();
     }
 
-    private void ChangeLimit() => categoryId = items.Find(i => i.Id == limitId)?.CategoryId ?? categoryId;
+    private void ChangeFund()
+    {
+        if (items.Find(i => i.Id == fundId) is { } fund && !fund.Covers(categoryId)) categoryId = fund.CategoryId;
+    }
 
     private async Task SaveAsync()
     {

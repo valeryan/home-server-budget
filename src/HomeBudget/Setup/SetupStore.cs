@@ -1,5 +1,6 @@
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
+using HomeBudget.Rules;
 using HomeBudget.Spending;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,12 +8,13 @@ namespace HomeBudget.Setup;
 
 public record AccountForm(
     string Name, AccountType Type, AccountUse Use, decimal? Balance, DateOnly BalanceDate, decimal? InterestRate,
-    DateOnly? BudgetStart, BudgetLength BudgetLength);
+    DateOnly? BudgetStart, BudgetLength BudgetLength, bool HasDatesLater = false);
 
+/// <param name="MoreCategories">What else counts toward a spending fund. Null to leave them as they are.</param>
 /// <param name="From">When the amount and schedule start to apply. Null to use them from the item's first day.</param>
 public record ItemForm(
     string Name, ItemKind Kind, decimal? Amount, Schedule Schedule, DateOnly? From, DateOnly? EndsOn,
-    int? FromAccountId, int? ToAccountId, int? CategoryId, int? PayeeId);
+    int? FromAccountId, int? ToAccountId, int? CategoryId, int? PayeeId, IReadOnlyList<int>? MoreCategories = null);
 
 /// <summary>Reads and saves everything on the setup pages.</summary>
 public class SetupStore(IDbContextFactory<BudgetDb> databases)
@@ -55,7 +57,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await KnownBalance.KeepAsync(db, account);
         account.InterestRate = form.InterestRate;
 
-        if (form.Use == AccountUse.Budgeted)
+        if (form is { Use: AccountUse.Budgeted, HasDatesLater: false })
         {
             if (form.BudgetStart is not { } start) throw new SetupProblem("Choose the day a budget starts.");
             var latest = account.BudgetDates.MaxBy(dates => dates.Start);
@@ -65,6 +67,39 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
         await db.SaveChangesAsync();
         return account.Id;
+    }
+
+    /// <summary>
+    /// Sets when the budgets of some accounts start, all of them or none. What the bank sent can be sorted from then
+    /// on, so the rules run too.
+    /// </summary>
+    /// <param name="funds">New amounts for spending funds, for a budget of another length.</param>
+    public async Task SetBudgetDatesAsync(IReadOnlyList<(int AccountId, DateOnly Start, BudgetLength Length)> dates, IReadOnlyDictionary<int, decimal>? funds = null)
+    {
+        if (funds?.Values.Any(amount => amount <= 0) == true) throw new SetupProblem("Enter an amount above zero for each fund.");
+        await using var db = await databases.CreateDbContextAsync();
+        await using var all = await db.Database.BeginTransactionAsync();
+        foreach (var (id, start, length) in dates)
+        {
+            var account = await db.Accounts.Include(a => a.BudgetDates).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
+            account.Use = AccountUse.Budgeted;
+            var hadDates = account.BudgetDates.Count > 0;
+            var latest = account.BudgetDates.MaxBy(one => one.Start);
+            if (latest is null || latest.Start != start || latest.Length != length) account.ChangeBudgetDates(start, length);
+            foreach (var fund in await db.RecurringItems.Include(i => i.Terms).Where(i => i.Kind == ItemKind.SpendingFund && i.FromAccountId == id).ToListAsync())
+                if (funds?.TryGetValue(fund.Id, out var amount) == true) fund.ChangeAmount(hadDates ? start : fund.Terms.Min(terms => terms.From), amount);
+        }
+        await db.SaveChangesAsync();
+        await RuleStore.RunAsync(db);
+        await all.CommitAsync();
+    }
+
+    /// <summary>Remembers how long a budget the funds are for, until the budget dates are chosen.</summary>
+    public async Task SetFundLengthAsync(IReadOnlyList<int> accounts, BudgetLength length)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        foreach (var account in await db.Accounts.Where(a => accounts.Contains(a.Id)).ToListAsync()) account.FundLength = length;
+        await db.SaveChangesAsync();
     }
 
     /// <summary>Changes only what an account is used for. Budget dates can come later, and any it had stay for next time.</summary>
@@ -121,14 +156,14 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
             || await db.Rules.AnyAsync(r => r.OtherAccountId == id))
             throw new SetupProblem("This account has been used, so it can be retired but not deleted.");
         if (await db.BankAccounts.AnyAsync(a => a.AccountId == id))
-            throw new SetupProblem("This account is connected to the bank. Stop using it under Setup, Bank first.");
+            throw new SetupProblem("This account is connected to the bank. Stop using it under Setup, Bank and accounts first.");
         await db.Accounts.Where(a => a.Id == id).ExecuteDeleteAsync();
     }
 
     // Recurring items
 
     public Task<List<RecurringItem>> ItemsAsync() => ReadAsync(db => db.RecurringItems
-        .Include(i => i.Terms).Include(i => i.Changes)
+        .Include(i => i.Terms).Include(i => i.Changes).Include(i => i.MoreCategories).ThenInclude(more => more.Category)
         .Include(i => i.FromAccount).Include(i => i.ToAccount).Include(i => i.Category).Include(i => i.Payee)
         .OrderBy(i => i.Name).AsSplitQuery().ToListAsync());
 
@@ -144,7 +179,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     public static async Task<RecurringItem> PutItemAsync(BudgetDb db, int? id, ItemForm form)
     {
         var name = Clean(form.Name);
-        if (form.Amount is not > 0) throw new SetupProblem("Enter an amount above zero, such as 85 or 1250.50.");
+        if (form.Amount is not > 0 && form is not { Kind: ItemKind.Income, Schedule.Repeats: Repeats.NoSchedule, Amount: null }) throw new SetupProblem("Enter an amount above zero, such as 85 or 1250.50.");
         CheckSchedule(form.Schedule);
         if (form.EndsOn is { } last && last < form.Schedule.First)
             throw new SetupProblem("The last day is before the first one.");
@@ -160,31 +195,38 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         if (from is not null && from == to) throw new SetupProblem("A transfer needs two different accounts.");
         if (form.Kind != ItemKind.Transfer && form.CategoryId is null) throw new SetupProblem("Choose a category.");
 
+        if (form.Schedule.Repeats == Repeats.NoSchedule && form.Kind != ItemKind.Income) throw new SetupProblem("Choose how often it comes.");
         if (form.Schedule.Repeats == Repeats.EveryBudget &&
-            !await db.Accounts.AnyAsync(a => (a.Id == from || a.Id == to) && a.Use == AccountUse.Budgeted && a.BudgetDates.Count > 0))
+            !await db.Accounts.AnyAsync(a => (a.Id == from || a.Id == to) && a.Use == AccountUse.Budgeted))
             throw new SetupProblem("\"Every budget\" needs an account with a budget. Choose another schedule, or budget the account first.");
 
         var item = id is null
             ? db.RecurringItems.Add(new RecurringItem { Name = name, Kind = form.Kind }).Entity
-            : await db.RecurringItems.Include(i => i.Terms).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
+            : await db.RecurringItems.Include(i => i.Terms).Include(i => i.MoreCategories).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
         if (item.Kind != form.Kind) throw new SetupProblem("An item can't change type. End this one and add another.");
 
         item.Name = name;
         item.FromAccountId = from;
         item.ToAccountId = to;
         item.CategoryId = form.Kind == ItemKind.Transfer ? null : form.CategoryId;
+        if (form.MoreCategories is { } more)
+        {
+            var wanted = form.Kind == ItemKind.SpendingFund ? more.Where(category => category != form.CategoryId).ToHashSet() : [];
+            item.MoreCategories.RemoveAll(had => !wanted.Contains(had.CategoryId));
+            item.MoreCategories.AddRange(wanted.Where(category => !item.MoreCategories.Exists(had => had.CategoryId == category)).Select(category => new FundCategory { CategoryId = category }));
+        }
         item.PayeeId = form.Kind is ItemKind.Bill or ItemKind.Income ? form.PayeeId : null;
         item.EndsOn = form.EndsOn;
-        item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount.Value, form.Schedule);
+        item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount ?? 0, form.Schedule);
         return item;
     }
 
     public async Task DeleteItemAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        if (await db.Transactions.AnyAsync(t => t.RecurringItemId == id) || await db.SplitLines.AnyAsync(l => l.SpendingLimitId == id))
+        if (await db.Transactions.AnyAsync(t => t.RecurringItemId == id) || await db.SplitLines.AnyAsync(l => l.SpendingFundId == id))
             throw new SetupProblem("This has transactions, so it can be ended but not deleted.");
-        if (await db.Rules.Where(r => r.RecurringItemId == id || r.SpendingLimitId == id).Select(r => r.Name).FirstOrDefaultAsync() is { } rule)
+        if (await db.Rules.Where(r => r.RecurringItemId == id || r.SpendingFundId == id).Select(r => r.Name).FirstOrDefaultAsync() is { } rule)
             throw new SetupProblem($"The rule {rule} uses this. Change or delete the rule first.");
         await db.RecurringItems.Where(i => i.Id == id).ExecuteDeleteAsync();
     }
@@ -206,7 +248,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
     /// <summary>The ids that something points to. Anything else can be deleted outright.</summary>
     public Task<HashSet<int>> UsedCategoriesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.CategoryId)
-        .Union(db.SplitLines.Select(l => l.CategoryId)).Union(db.Rules.Select(r => r.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
+        .Union(db.SplitLines.Select(l => l.CategoryId)).Union(db.Rules.Select(r => r.CategoryId)).Union(db.Set<FundCategory>().Select(more => (int?)more.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
 
     public Task<HashSet<int>> UsedPayeesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.PayeeId)
         .Union(db.Transactions.Select(t => t.PayeeId)).Union(db.Rules.Select(r => r.PayeeId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
@@ -248,7 +290,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     {
         await using var db = await databases.CreateDbContextAsync();
         if (await db.RecurringItems.AnyAsync(i => i.CategoryId == id) || await db.SplitLines.AnyAsync(l => l.CategoryId == id)
-            || await db.Rules.AnyAsync(r => r.CategoryId == id))
+            || await db.Rules.AnyAsync(r => r.CategoryId == id) || await db.Set<FundCategory>().AnyAsync(more => more.CategoryId == id))
             throw new SetupProblem("This category is in use, so it can be retired but not deleted.");
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
     }
@@ -271,6 +313,11 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         var target = await db.Categories.FindAsync(into) ?? throw Gone();
         if (id == into || from.IsIncome != target.IsIncome) throw new SetupProblem("Choose a different category of the same type.");
         await db.RecurringItems.Where(i => i.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(i => i.CategoryId, into));
+        // A fund that already covers the other one doesn't need it twice.
+        var more = db.Set<FundCategory>();
+        await more.Where(m => m.CategoryId == id && more.Any(other => other.RecurringItemId == m.RecurringItemId && other.CategoryId == into)).ExecuteDeleteAsync();
+        await more.Where(m => m.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(m => m.CategoryId, into));
+        await more.Where(m => m.CategoryId == into && db.RecurringItems.Any(i => i.Id == m.RecurringItemId && i.CategoryId == into)).ExecuteDeleteAsync();
         await db.SplitLines.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
         await db.Rules.Where(r => r.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.CategoryId, into));
         await db.Labels.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));

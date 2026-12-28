@@ -15,22 +15,22 @@ public class OverviewTests
 
     private static AccountView View(SpendingData data, string today, string? on = null) => AccountView.On(data, data.Accounts[0], D(on ?? today), D(today))!;
 
-    private static Transaction For(Transaction transaction, Category category, RecurringItem? limit = null)
+    private static Transaction For(Transaction transaction, Category category, RecurringItem? fund = null)
     {
-        transaction.Lines = [new SplitLine { Amount = transaction.Amount, Category = category, CategoryId = category.Id, SpendingLimitId = limit?.Id, SpendingLimit = limit }];
+        transaction.Lines = [new SplitLine { Amount = transaction.Amount, Category = category, CategoryId = category.Id, SpendingFundId = fund?.Id, SpendingFund = fund }];
         return transaction;
     }
 
     /// <summary>1,000 to begin with, 2,000 in on the 1st, a 300 bill on the 10th and 280 for food.</summary>
-    private static (SpendingData Data, RecurringItem Bill, RecurringItem Limit) Budget()
+    private static (SpendingData Data, RecurringItem Bill, RecurringItem Fund) Budget()
     {
         var pay = Item(ItemKind.Income, 2000, On(Repeats.EveryTwoWeeks, "2027-01-01"), to: Checking);
         var bill = Item(ItemKind.Bill, 300, On(Repeats.Monthly, "2027-01-10"), from: Checking);
-        var limit = Item(ItemKind.SpendingLimit, 280, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
-        (bill.Category, limit.Category) = (Power, Food);
-        var data = Data([Account(Checking, 1000, "2026-12-31", "2027-01-01")], [pay, bill, limit],
-            Move("2027-01-01", 2000, to: Checking).Settling(pay, "2027-01-01"), For(Move("2027-01-04", 140, Checking), Food, limit));
-        return (data, bill, limit);
+        var fund = Item(ItemKind.SpendingFund, 280, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
+        (bill.Category, fund.Category) = (Power, Food);
+        var data = Data([Account(Checking, 1000, "2026-12-31", "2027-01-01")], [pay, bill, fund],
+            Move("2027-01-01", 2000, to: Checking).Settling(pay, "2027-01-01"), For(Move("2027-01-04", 140, Checking), Food, fund));
+        return (data, bill, fund);
     }
 
     [Fact]

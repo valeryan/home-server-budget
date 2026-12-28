@@ -30,8 +30,8 @@ public class Rule
     public int? RecurringItemId { get; set; }
     public RecurringItem? RecurringItem { get; set; }
 
-    public int? SpendingLimitId { get; set; }
-    public RecurringItem? SpendingLimit { get; set; }
+    public int? SpendingFundId { get; set; }
+    public RecurringItem? SpendingFund { get; set; }
 
     /// <summary>For a transfer, the account on the other side.</summary>
     public int? OtherAccountId { get; set; }

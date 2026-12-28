@@ -1,0 +1,30 @@
+@* The categories something covers, with a way to add and remove them. *@
+<div class="fd">
+    <span class="lb">@Label</span>
+    <div class="chips">
+        @foreach (var id in Categories.ToList())
+        {
+            var name = From.FirstOrDefault(category => category.Id == id)?.Name ?? "Another category";
+            <span class="chip"><span>@name</span><button type="button" aria-label="Remove @name" @onclick="() => OnRemove.InvokeAsync(id)"><Icon Name="x" /></button></span>
+        }
+        <select class="in addto" aria-label="Add a category" @key="Categories.Count" @onchange="Pick">
+            <option value="">@(Categories.Count == 0 ? "Choose a category" : "Add another")</option>
+            @foreach (var category in From.Where(category => !Categories.Contains(category.Id))) { <option value="@category.Id">@category.Name</option> }
+        </select>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<int> Categories { get; set; } = [];
+
+    /// <summary>What there is to choose from.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<Category> From { get; set; } = [];
+    [Parameter] public EventCallback<int> OnAdd { get; set; }
+    [Parameter] public EventCallback<int> OnRemove { get; set; }
+
+    private async Task Pick(ChangeEventArgs change)
+    {
+        if (int.TryParse(change.Value as string, out var id)) await OnAdd.InvokeAsync(id);
+    }
+}

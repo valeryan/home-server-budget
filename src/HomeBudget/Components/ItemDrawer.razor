@@ -1,0 +1,14 @@
+@* Adds or changes a recurring item without leaving the page. *@
+<Drawer Title="@Title" Subtitle="@Subtitle" OnClose="OnClose">
+    <ItemEditor Id="Id" Kinds="Kinds" Average="Average" InDrawer="true" OnDone="OnDone" />
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public int? Id { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<ItemKind> Kinds { get; set; } = [];
+    [Parameter] public Func<int, IReadOnlyList<int>, decimal>? Average { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnDone { get; set; }
+}

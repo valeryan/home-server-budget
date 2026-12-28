@@ -36,11 +36,19 @@ else if (data is not null && view is not null)
         <SpentCard View="view" />
     </div>
 
+    @if (view.Funds.Any())
+    {
+        <section class="card" aria-labelledby="funds">
+            <div class="ch row"><h2 id="funds" class="grow">Spending funds</h2><span class="mut">@Show.Money(view.Funds.Sum(line => line.Remaining)) @(view.IsPast ? "wasn't spent" : "left to spend")</span></div>
+            <div class="cc3"><FundList Funds="view.Funds" OnOpen="line => panel!.Open(line)" /></div>
+        </section>
+    }
+
     <div class="g21">
         <section class="card" aria-labelledby="against">
             <div class="ch row"><h2 id="against" class="grow">Budget against actual</h2><a class="lnk" href="@Spending">Open spending</a></div>
             @if (view.Categories is { Count: > 0 } totals) { <div class="cc2"><CategoryTotals Totals="totals" /></div> }
-            else { <p class="mut">Nothing is planned or spent in this budget. <a href="setup/recurring/new">Add a bill or spending limit</a></p> }
+            else { <p class="mut">Nothing is planned or spent in this budget. <a href="setup/recurring/new">Add an expense or a spending fund</a></p> }
         </section>
         <section class="card up" aria-labelledby="next">
             <div class="ch"><h2 id="next">@(view.IsPast ? "Still open" : "Coming up")</h2></div>

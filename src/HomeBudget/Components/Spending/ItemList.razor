@@ -1,7 +1,7 @@
 @* The budget by recurring item, planned against real. *@
 @foreach (var (title, kind) in Groups)
 {
-    var lines = View.Budget.Lines.Where(line => line.Item.Kind == kind).ToList();
+    var lines = View.Budget.Lines.Where(line => line.Item.Kind == kind || kind == ItemKind.Bill && !View.Account.IsDebt && line.Item.Kind == ItemKind.Transfer).ToList();
     if (lines.Count == 0) continue;
     lines = byName ? [.. lines.OrderBy(line => line.Item.Name)] : lines;
     <section class="card">
@@ -11,17 +11,17 @@
             <tbody>
                 @foreach (var line in lines)
                 {
-                    var isLimit = kind == ItemKind.SpendingLimit;
+                    var isFund = kind == ItemKind.SpendingFund;
                     <tr>
                         <td>
                             <button type="button" class="de" @onclick="() => OnOpen.InvokeAsync(line)">
                                 <b>@line.Item.Name</b>
                                 <span class="sm @(IsLate(line) ? "amb" : "mut")">@Status(line)</span>
-                                @if (isLimit) { <Bar Class="mini" Value="line.Actual ?? 0" Of="line.Planned" Color="@(line.Actual > line.Planned ? "over" : "")" /> }
+                                @if (isFund) { <Bar Class="mini" Value="line.Actual ?? 0" Of="line.Planned" Color="@(line.Actual > line.Planned ? "over" : "")" /> }
                                 @if (line.Note is not null) { <span class="note"><Icon Name="note" /><span>@line.Note</span></span> }
                             </button>
                         </td>
-                        <td class="hp">@(isLimit ? "" : Show.Day(line.Date))</td>
+                        <td class="hp">@(isFund ? "" : Show.Day(line.Date))</td>
                         <td>@Show.Money(line.Planned)</td>
                         <td>
                             @if (line.Actual is { } actual) { <b>@Show.Money(actual)</b> }
@@ -36,7 +36,7 @@
 }
 @if (View.Budget.Lines.Count == 0)
 {
-    <section class="card"><p>Nothing recurring falls in this budget. <a href="setup/recurring/new">Add a bill, income or spending limit</a></p></section>
+    <section class="card"><p>Nothing recurring falls in this budget. <a href="setup/recurring/new">Add income, an expense or a spending fund</a></p></section>
 }
 
 @code {
@@ -47,21 +47,21 @@
     private bool byName => ByName;
 
     private (string, ItemKind)[] Groups => View.Account.IsDebt
-        ? [("Bills and charges", ItemKind.Bill), ("Spending limits", ItemKind.SpendingLimit), ("Payments", ItemKind.Transfer), ("Income", ItemKind.Income)]
-        : [("Income", ItemKind.Income), ("Bills", ItemKind.Bill), ("Spending limits", ItemKind.SpendingLimit), ("Transfers", ItemKind.Transfer)];
+        ? [("Bills and charges", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund), ("Payments", ItemKind.Transfer), ("Income", ItemKind.Income)]
+        : [("Income", ItemKind.Income), ("Recurring", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund)];
 
     private static string Summary(ItemKind kind, List<BudgetLine> lines)
     {
-        if (kind == ItemKind.SpendingLimit) return $"{Show.Money(lines.Sum(line => line.Actual ?? 0))} of {Show.Money(lines.Sum(line => line.Planned))}";
+        if (kind == ItemKind.SpendingFund) return $"{Show.Money(lines.Sum(line => line.Actual ?? 0))} of {Show.Money(lines.Sum(line => line.Planned))}";
         var left = lines.Count(line => line.Actual is null && line.Planned > 0);
         return left == 0 ? "All done" : $"{left} of {lines.Count} still to {kind switch { ItemKind.Income => "come in", ItemKind.Transfer => "move", _ => "pay" }}";
     }
 
-    private bool IsLate(BudgetLine line) => line.Item.Kind != ItemKind.SpendingLimit && line.Actual is null && line.Planned > 0 && line.Date <= View.Today;
+    private bool IsLate(BudgetLine line) => line.Item.Kind != ItemKind.SpendingFund && line.Actual is null && line.Planned > 0 && line.Date <= View.Today;
 
     private string Status(BudgetLine line)
     {
-        if (line.Item.Kind == ItemKind.SpendingLimit) return $"{(line.Actual > line.Planned ? $"{Show.Money(line.Actual.Value - line.Planned)} over" : $"{Show.Money(line.Remaining)} left")}";
+        if (line.Item.Kind == ItemKind.SpendingFund) return $"{(line.Actual > line.Planned ? $"{Show.Money(line.Actual.Value - line.Planned)} over" : $"{Show.Money(line.Remaining)} left")}";
         if (line.Actual is not null) return line.Item.Kind switch { ItemKind.Income => "Received", ItemKind.Transfer => "Moved", _ => "Paid" };
         if (line.Planned == 0) return "Skipped this time";
         return line.Date == View.Today ? "Due today" : line.Date < View.Today ? $"Was due {Show.Day(line.Date)}" : $"Due {Show.Day(line.Date)}";
@@ -71,7 +71,7 @@
     {
         if (line.Actual is not { } actual) return;
         var apart = actual - line.Planned;
-        if (line.Item.Kind == ItemKind.SpendingLimit) { <span class="@(apart > 0 ? "neg" : "pos")">@Show.Money(Math.Abs(apart)) @(apart > 0 ? "over" : "left")</span> }
+        if (line.Item.Kind == ItemKind.SpendingFund) { <span class="@(apart > 0 ? "neg" : "pos")">@Show.Money(Math.Abs(apart)) @(apart > 0 ? "over" : "left")</span> }
         else if (apart == 0) { <span class="mut">On budget</span> }
         else { <span class="@((apart > 0) == (line.Item.Kind == ItemKind.Income) ? "pos" : "neg")">@Show.Money(Math.Abs(apart)) @(apart > 0 ? "more" : "less")</span> }
     };

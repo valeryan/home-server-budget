@@ -9,13 +9,12 @@
 {
     <section class="card row">
         <span class="ico"><Icon Name="list-checks" /></span>
-        <span class="grow"><b>Setup guide</b><span class="sm mut">Finds your paycheck, bills and usual spending in the bank's history. It keeps everything you already added.</span></span>
+        <span class="grow"><b>Setup guide</b><span class="sm mut">Finds your income, your bills and what you usually spend in the bank's history. It keeps everything you already added.</span></span>
         <a class="pri" href="setup/guide">Open the guide</a>
     </section>
     <section class="card links">
-        <SetupLink Href="setup/accounts" Icon="landmark" Title="Accounts" Count="accounts">Choose which accounts to budget, and when each budget starts</SetupLink>
-        <SetupLink Href="setup/bank" Icon="refresh" Title="Bank" Count="connected">Connect the bank and choose which accounts to bring in</SetupLink>
-        <SetupLink Href="setup/recurring" Icon="repeat" Title="Recurring items" Count="items">Bills, income, transfers and spending limits</SetupLink>
+        <SetupLink Href="setup/bank" Icon="landmark" Title="Bank and accounts">@BanksAndAccounts</SetupLink>
+        <SetupLink Href="setup/recurring" Icon="repeat" Title="Income and expenses" Count="items">What comes in, what you pay on a schedule, and spending funds</SetupLink>
         <SetupLink Href="setup/rules" Icon="zap" Title="Rules" Count="rules">Sort bank transactions on their own</SetupLink>
         <SetupLink Href="setup/categories" Icon="tag" Title="Categories" Count="categories">What money is spent on, and where it comes from</SetupLink>
         <SetupLink Href="setup/payees" Icon="store" Title="Payees" Count="payees">Who gets paid, and who pays you</SetupLink>
@@ -37,20 +36,32 @@
 
 @code {
     private bool loaded;
-    private int accounts, connected, items, rules, categories, payees, users;
+    private BankConnection? connection;
+
+    private string BanksAndAccounts => connection is null && accounts == 0 ? "Connect your bank, or add accounts by hand"
+        : $"{Banks}. {(accounts == 1 ? "1 account" : $"{accounts} accounts")} in use{(unused > 0 ? $", {unused} not used" : "")}.";
+
+    private string Banks => connection is null ? "No bank connected yet" : connection.Banks.Count switch
+    {
+        0 or 1 => $"1 bank connected{(connection.Banks.Count == 1 ? $", {connection.Banks[0]}" : "")}",
+        var several => $"{several} banks connected",
+    };
+
+    private int accounts, unused, items, rules, categories, payees, users;
     private DateTimeOffset? latest;
     private bool isOld;
 
     protected override async Task OnInitializedAsync()
     {
-        (accounts, connected, items, rules, categories, payees, users) = await Store.ReadAsync(async db => (
+        (accounts, unused, items, rules, categories, payees, users) = await Store.ReadAsync(async db => (
             await db.Accounts.CountAsync(a => !a.IsRetired),
-            await db.BankAccounts.CountAsync(a => a.AccountId != null),
+            await db.BankAccounts.CountAsync(a => !a.IsMissing && (a.Account == null || a.Account.IsRetired)),
             await db.RecurringItems.CountAsync(i => i.EndsOn == null || i.EndsOn >= Clock.Today),
             await db.Rules.CountAsync(r => !r.IsOff),
             await db.Categories.CountAsync(c => !c.IsRetired),
             await db.Payees.CountAsync(p => !p.IsRetired),
             await db.Users.CountAsync()));
+        connection = await Store.ReadAsync(db => db.BankConnections.SingleOrDefaultAsync());
         ReadLatest();
         loaded = true;
     }

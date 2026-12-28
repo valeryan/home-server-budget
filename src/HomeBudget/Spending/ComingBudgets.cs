@@ -12,6 +12,7 @@ public record ComingBudget(Budget Budget, BudgetLine? Special)
 /// <summary>Where an account's coming budgets end up if everything goes as planned.</summary>
 public static class ComingBudgets
 {
+    /// <summary>Comes less often than every month, so most budgets don't have it. Only the schedule decides, never the kind of item.</summary>
     private static bool IsRare(Repeats repeats) => repeats is Repeats.EveryThreeMonths or Repeats.EverySixMonths or Repeats.Yearly;
 
     /// <summary>The budget a day is in, or the first one, and those after it.</summary>
@@ -28,9 +29,9 @@ public static class ComingBudgets
         return budgets;
     }
 
-    /// <summary>The next time each bill or transfer that comes once or twice a year is due, soonest first.</summary>
-    public static IReadOnlyList<Occurrence> Yearly(SpendingData data, DateOnly today) =>
-        [.. data.Items.Where(item => item.Kind is ItemKind.Bill or ItemKind.Transfer && item.TermsOn(today).Schedule.Repeats is Repeats.Yearly or Repeats.EverySixMonths)
+    /// <summary>The next time each bill or transfer that comes less often than every month is due, soonest first.</summary>
+    public static IReadOnlyList<Occurrence> Rare(SpendingData data, DateOnly today) =>
+        [.. data.Items.Where(item => item.Kind is ItemKind.Bill or ItemKind.Transfer && IsRare(item.TermsOn(today).Schedule.Repeats))
             .Select(item => Occurrences.Of(item, null, today, today.AddYears(1)).FirstOrDefault(due => due.Amount > 0 && !data.IsSettled(item, due.Scheduled)))
             .OfType<Occurrence>().OrderBy(due => due.Date)];
 }

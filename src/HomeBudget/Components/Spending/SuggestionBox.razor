@@ -31,8 +31,8 @@
             }
             <div>
                 <dt>Recurring item</dt>
-                <dd>@(Suggestion.Due?.Item.Name ?? Suggestion.Limit?.Name ?? "None")
-                    @if (Suggestion.Due is { } due) { <span>Due @Show.Day(due.Date)</span> } else if (Suggestion.Limit is not null) { <span>Spending limit</span> }</dd>
+                <dd>@(Suggestion.Due?.Item.Name ?? Suggestion.Fund?.Name ?? "None")
+                    @if (Suggestion.Due is { } due) { <span>Due @Show.Day(due.Date)</span> } else if (Suggestion.Fund is not null) { <span>Spending fund</span> }</dd>
             </div>
         </dl>
     }

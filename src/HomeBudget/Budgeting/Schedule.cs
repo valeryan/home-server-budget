@@ -12,6 +12,9 @@ public enum Repeats
     EveryThreeMonths,
     EverySixMonths,
     Yearly,
+
+    /// <summary>It comes now and then, so nothing is ever expected. Only for income.</summary>
+    NoSchedule,
 }
 
 /// <summary>When something happens. Works in whole calendar days, so time zones never move a due date.</summary>
@@ -45,6 +48,7 @@ public record Schedule
             Repeats.EveryThreeMonths => ByMonths(3, start, end, FirstDay),
             Repeats.EverySixMonths => ByMonths(6, start, end, FirstDay),
             Repeats.Yearly => ByMonths(12, start, end, FirstDay),
+            Repeats.NoSchedule => [],
             _ => throw new InvalidOperationException($"Unknown schedule {Repeats}."),
         };
     }

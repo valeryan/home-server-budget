@@ -48,8 +48,5 @@ public abstract class GuidedPage : SetupPage
     /// <summary>The step of the setup guide someone came from, so they end up back there and not somewhere new.</summary>
     [SupplyParameterFromQuery] protected int? Guide { get; set; }
 
-    /// <summary>Which account the guide was on.</summary>
-    [SupplyParameterFromQuery(Name = "account")] protected int? GuideAccount { get; set; }
-
-    protected string BackTo(string page) => Guide is >= 1 and <= 7 ? $"setup/guide/{Guide}{(GuideAccount is { } id ? $"?account={id}" : "")}" : page;
+    protected string BackTo(string page) => Guide is >= 1 and <= 6 ? $"setup/guide/{Guide}" : page;
 }

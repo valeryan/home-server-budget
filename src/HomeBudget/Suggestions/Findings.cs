@@ -7,7 +7,7 @@ namespace HomeBudget.Suggestions;
 
 /// <summary>Something in an account's history that no rule covers, with what it probably is.</summary>
 /// <param name="Existing">A recurring item someone already added that seems to be the same thing.</param>
-public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Existing, bool IsBill)
+public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Existing, bool IsBill, bool IsRecurring = true, bool AsksEachTime = false)
 {
     public string Key => Pattern.Key;
 
@@ -29,11 +29,13 @@ public class Findings
         foreach (var pattern in suggester.All.Where(pattern => pattern.Account == account && !rules.Exists(rule => Matcher.Fits(rule, pattern.Last))))
         {
             var suggestion = suggester.For(pattern);
-            var isRecurring = !data.NotRecurring.Contains(pattern.Key) && IsRecurring(pattern);
-            var finding = new Finding(pattern, suggestion, isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null, suggester.LabelFor(pattern)?.IsBill == true);
+            var answer = data.Answers.TryGetValue(pattern.Key, out var said) ? said : (PatternKind?)null;
+            var isRecurring = answer is null ? IsRecurring(pattern) : answer == PatternKind.Recurring;
+            var finding = new Finding(pattern, suggestion, isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime);
             if (pattern.IsMoneyIn && pattern.Other is null)
             {
                 if (isRecurring) Income.Add(finding);
+                else if (answer is null && pattern.Seen.Count > 1 && suggestion.Category is null) MoreIncome.Add(finding);
             }
             // The side that sends the money is enough. The other one is matched to it.
             else if (isRecurring && !(pattern.IsMoneyIn && pattern.Other!.IsConnected)) Recurring.Add(finding);
@@ -45,9 +47,13 @@ public class Findings
     /// <summary>Deposits that come on a schedule, the largest first.</summary>
     public List<Finding> Income { get; } = [];
 
+    /// <summary>Other deposits that came more than once.</summary>
+    public List<Finding> MoreIncome { get; } = [];
+
     /// <summary>Bills, and regular transfers.</summary>
     public List<Finding> Recurring { get; } = [];
 
+    /// <summary>Everything else that was paid for, which is what spending funds are made from.</summary>
     public List<Finding> Everyday { get; } = [];
 
     private bool IsRecurring(Pattern pattern)
@@ -58,18 +64,21 @@ public class Findings
             : pattern is { Rhythm: not null, Seen.Count: > 2 };
     }
 
-    /// <summary>What a category of everyday spending comes to in each budget, going by the whole history.</summary>
-    /// <param name="chosen">The category picked on the page for something that isn't saved yet.</param>
-    public decimal Average(int categoryId, BudgetLength length, Func<Finding, int?> chosen)
+    /// <summary>What an amount spent over the whole history comes to in each budget.</summary>
+    public decimal PerBudget(decimal total, BudgetLength length)
     {
         var bank = data.Bank.Where(b => b.BankAccount.AccountId == account.Id && !b.IsPending).ToList();
         if (bank.Count == 0) return 0;
         var days = bank.Max(b => b.Date).DayNumber - bank.Min(b => b.Date).DayNumber + 1;
-        var open = Everyday.Where(finding => chosen(finding) == categoryId).SelectMany(finding => finding.Pattern.Seen).ToHashSet();
-        var rules = data.Rules.Where(rule => !rule.IsOff).ToList();
-        var total = bank.Where(b => !b.IsMoneyIn && (open.Contains(b)
-            || rules.Find(rule => Matcher.Fits(rule, b)) is { Type: MoneyType.Expense, RecurringItemId: null } rule && rule.CategoryId == categoryId)).Sum(b => -b.Amount);
         var budget = length switch { BudgetLength.OneWeek => 7m, BudgetLength.TwoWeeks => 14, BudgetLength.FourWeeks => 28, BudgetLength.TwiceAMonth => 15.2m, _ => 30.4m };
         return total / Math.Max(days, budget) * budget;
+    }
+
+    /// <summary>What the history has for a fund, going by the rules that count toward it.</summary>
+    public decimal SortedInto(RecurringItem fund)
+    {
+        var rules = data.Rules.Where(rule => !rule.IsOff).ToList();
+        return data.Bank.Where(b => b.BankAccount.AccountId == account.Id && b is { IsPending: false, IsMoneyIn: false }
+            && rules.Find(rule => Matcher.Fits(rule, b))?.SpendingFundId == fund.Id).Sum(b => -b.Amount);
     }
 }

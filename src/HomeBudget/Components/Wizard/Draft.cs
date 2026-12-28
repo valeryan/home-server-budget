@@ -25,6 +25,9 @@ public class Draft
     public Repeats Repeats { get; set; }
     public DateOnly? Next { get; set; }
 
+    /// <summary>Shown with everything that can be changed.</summary>
+    public bool IsOpen { get; set; }
+
     /// <summary>The recurring item that is there already and this belongs to.</summary>
     public int? ItemId { get; set; }
 
@@ -37,16 +40,16 @@ public class Draft
     {
         Finding = finding;
         var (pattern, suggestion) = (finding.Pattern, finding.Suggestion);
-        Payee = suggestion.Payee;
+        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Payee : null);
         Name = suggestion.Type switch
         {
             MoneyType.Transfer => pattern.IsMoneyIn ? $"From {suggestion.Other!.Name}" : $"Transfer to {suggestion.Other!.Name}",
             MoneyType.Income when suggestion.Category is { } category => category.Name,
-            _ => suggestion.Payee,
+            _ => Payee,
         };
         CategoryId = suggestion.Category?.Id;
         Amount = pattern.Usual;
-        Repeats = pattern.Rhythm?.Repeats ?? Repeats.Monthly;
+        Repeats = pattern.Rhythm?.Repeats ?? (suggestion.Type == MoneyType.Income ? Repeats.NoSchedule : Repeats.Monthly);
         Next = pattern.Rhythm?.Next ?? pattern.Last.Date.AddMonths(1);
         ItemId = finding.Existing?.Id;
     }
@@ -64,26 +67,20 @@ public class Draft
         })];
     }
 
-    /// <summary>What to save. A new item starts counting from the first budget, so nothing older shows up as overdue.</summary>
+    /// <summary>What to save. A new item starts counting from a day, such as the first budget.</summary>
     public Agreed Agree(DateOnly since)
     {
         var (pattern, suggestion) = (Finding.Pattern, Finding.Suggestion);
-        var rule = suggestion.Rule with { Name = Name, Payee = Payee, CategoryId = CategoryId, SpendingLimitId = null, RecurringItemId = null, OtherAccountId = suggestion.Other?.Id };
+        var rule = suggestion.Rule with { Name = Name, Payee = Payee, CategoryId = CategoryId, SpendingFundId = null, RecurringItemId = null, OtherAccountId = suggestion.Other?.Id };
         if (ItemId is not null) return new(rule, ItemId: ItemId);
+        if (Repeats == Repeats.NoSchedule) return new(rule, new(Name ?? "", ItemKind.Income, null, new Schedule { Repeats = Repeats, First = since }, null, null, null, pattern.Account.Id, CategoryId, null));
         if (Next is not { } next) throw new SetupProblem($"Enter when {Name} is due next.");
-        var rhythm = pattern.Rhythm is { } found && found.Repeats == Repeats && found.Next == next ? found : new Rhythm(Repeats, next, Repeats == Repeats.TwiceAMonth ? next.Day > 15 ? next.Day - 15 : next.Day + 15 : null);
+        var rhythm = pattern.Rhythm is { } found && found.Repeats == Repeats && found.Next == next ? found : new Rhythm(Repeats, next, OtherDay(Repeats, next));
         var kind = suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill };
         var (from, to) = pattern.IsMoneyIn ? (suggestion.Other?.Id, (int?)pattern.Account.Id) : (pattern.Account.Id, suggestion.Other?.Id);
         return new(rule, new(Name ?? "", kind, Amount, rhythm.From(since), null, null, from, to, CategoryId, null));
     }
 
-    /// <summary>What to save for everyday spending, which has no schedule.</summary>
-    public Agreed AgreeEveryday()
-    {
-        var suggestion = Finding.Suggestion;
-        return new(suggestion.Rule with { Name = Payee, Payee = Payee, CategoryId = CategoryId, RecurringItemId = null, SpendingLimitId = CategoryId == suggestion.Category?.Id ? suggestion.Limit?.Id : LimitId, OtherAccountId = suggestion.Other?.Id });
-    }
-
-    /// <summary>The spending limit for a category someone picked themselves.</summary>
-    public int? LimitId { get; set; }
+    /// <summary>The second day of something that comes twice a month, when only one is known.</summary>
+    public static int? OtherDay(Repeats repeats, DateOnly day) => repeats != Repeats.TwiceAMonth ? null : day.Day > 15 ? day.Day - 15 : day.Day + 15;
 }

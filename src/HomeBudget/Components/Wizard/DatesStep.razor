@@ -1,0 +1,173 @@
+@inherits SetupPage
+@inject BudgetChanges Changes
+
+@* When budgets start and how long they last, once for every account that has them. *@
+<section class="card col">
+    <h2>When does each budget start?</h2>
+    <p>@(paycheck is null ? "Most people start a budget on payday, so each paycheck covers one budget." : $"Starting on payday works best, so {paycheck.Name} covers one budget at a time.")</p>
+    <ul class="rows">
+        @foreach (var (key, words) in choices.Count > 1 ? choices : [])
+        {
+            <li><label class="ck"><input type="radio" name="when" checked="@(choice == key)" @onchange="() => Choose(key)" />@words</label></li>
+        }
+    </ul>
+    @if (choice != "keep")
+    {
+        <div class="two">
+            <div class="fd"><label for="start">First budget starts on</label><input id="start" class="in" type="date" value="@start.ToString("yyyy-MM-dd")" @onchange="change => ChangeStart(change.Value)" /></div>
+            <div class="fd"><label for="length">Each one lasts</label>
+                <select id="length" class="in" @bind="length" @bind:after="Ask">@foreach (var one in Enum.GetValues<BudgetLength>()) { <option value="@one">@Show.Label(one)</option> }</select></div>
+        </div>
+    }
+    <p class="sm mut">Your next budgets: @string.Join(", ", Coming().Select(Show.Period)). What the bank has from before the first one is history, and never needs sorting.</p>
+    @if (Accounts.Count > 1)
+    {
+        <div>
+            <h3>Accounts with a budget</h3>
+            <ul class="rows">
+                @foreach (var account in Accounts)
+                {
+                    <li>
+                        <div class="cr"><b>@account.Name</b>
+                            @if (account == Accounts[0]) { <span class="mut">These dates</span> }
+                            else if (own.ContainsKey(account.Id)) { <button type="button" class="lnk" @onclick="() => { own.Remove(account.Id); Ask(); }">Use the same dates</button> }
+                            else { <span><span class="mut">The same dates</span> <button type="button" class="lnk" aria-label="Change the dates of @account.Name" @onclick="() => { own[account.Id] = Chosen; }">Change</button></span> }
+                        </div>
+                        @if (own.TryGetValue(account.Id, out var dates))
+                        {
+                            <div class="two">
+                                <div class="fd"><label for="start-@account.Id">Starts on</label><input id="start-@account.Id" class="in" type="date" value="@dates.Start.ToString("yyyy-MM-dd")" @onchange="change => { if (Day(change.Value) is { } day) own[account.Id] = (day, dates.Length); }" /></div>
+                                <div class="fd"><label for="length-@account.Id">Each one lasts</label>
+                                    <select id="length-@account.Id" class="in" value="@dates.Length" @onchange="change => { own[account.Id] = (dates.Start, Enum.Parse<BudgetLength>((string)change.Value!)); Ask(); }">@foreach (var one in Enum.GetValues<BudgetLength>()) { <option value="@one">@Show.Label(one)</option> }</select></div>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+</section>
+@if (funds.Count > 0)
+{
+    <section class="card col">
+        <h2>Check your spending funds</h2>
+        <p>A budget is a different length now, so the amounts may need to change. Nothing changes unless you change it here.</p>
+        <ul class="rows">
+            @foreach (var fund in funds)
+            {
+                <li class="cr fcf"><span><b>@fund.Item.Name</b><br /><span class="sm mut">You set aside @Show.Money(fund.Was) @Show.Every(fund.From). The same pace is about @Show.Money(fund.Pace) @Show.Every(fund.To).
+                    @if (fund.Amount != fund.Pace) { <button type="button" class="lnk" @onclick="() => fund.Amount = fund.Pace">Use @Show.Money(fund.Pace)</button> }</span></span>
+                    <span class="fd"><MoneyInput Label="@($"{fund.Item.Name}, {Show.Every(fund.To)}")" @bind-Value="fund.Amount" /><span class="sm mut">@Show.Every(fund.To)</span></span></li>
+            }
+        </ul>
+    </section>
+}
+<Notice Problem="@Problem" />
+<div class="row between">
+    <a class="sec" href="@Back"><Icon Name="chevron-left" />Back</a>
+    <button type="button" class="pri" disabled="@IsSaving" @onclick="SaveAsync">@(IsSaving ? "Saving" : "Save and continue")</button>
+</div>
+
+@code {
+    private sealed class FundAmount
+    {
+        public required RecurringItem Item { get; init; }
+        public required BudgetLength From { get; init; }
+        public required BudgetLength To { get; init; }
+        public decimal Was { get; init; }
+        public decimal Pace { get; init; }
+        public decimal? Amount { get; set; }
+    }
+
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+
+    /// <summary>Everything set to Budget, the main one first.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<Account> Accounts { get; set; } = [];
+    [Parameter] public string Back { get; set; } = "";
+    [Parameter] public EventCallback OnNext { get; set; }
+
+    private readonly Dictionary<int, (DateOnly Start, BudgetLength Length)> own = [];
+    private readonly List<(string Key, string Words)> choices = [];
+    private List<FundAmount> funds = [];
+    private RecurringItem? paycheck;
+    private BudgetDates? current;
+    private string choice = "";
+    private DateOnly start;
+    private BudgetLength length;
+
+    private (DateOnly Start, BudgetLength Length) Chosen => choice == "keep" ? (current!.Start, current.Length) : (start, length);
+
+    // Only once, so nothing someone is choosing changes when the bank sends something.
+    protected override void OnInitialized()
+    {
+        paycheck = Paycheck.Of(Data, Clock.Today);
+        current = Accounts[0].BudgetDates.MaxBy(dates => dates.Start);
+        length = current?.Length ?? Accounts[0].FundLength ?? (paycheck is null ? BudgetLength.TwoWeeks : Paycheck.Length(paycheck, Clock.Today));
+        start = Clock.Today;
+        if (current is not null) choices.Add(("keep", $"Keep what you have: from {Show.FullDay(current.Start)}, {Show.AtATime(current.Length)}"));
+        if (paycheck is not null)
+        {
+            var due = paycheck.TermsOn(Clock.Today).Schedule;
+            // One added by hand begins with its next date, but it must have come before that too.
+            var before = due.First <= Clock.Today ? due : new Rhythm(due.Repeats, due.First, due.SecondDay).From(Clock.Today.AddMonths(-2));
+            if (before.Between(Clock.Today.AddMonths(-2), Clock.Today).LastOrDefault() is { DayNumber: > 0 } last) choices.Add(($"{last:yyyy-MM-dd}", $"Now, with the last paycheck on {Show.Day(last)}"));
+            if (due.Between(Clock.Today.AddDays(1), Clock.Today.AddMonths(2)).FirstOrDefault() is { DayNumber: > 0 } next) choices.Add(($"{next:yyyy-MM-dd}", $"With the next paycheck, {Show.Day(next)}"));
+        }
+        choices.Add(("other", "Another day"));
+        foreach (var account in Accounts.Skip(1))
+            if (account.BudgetDates.MaxBy(dates => dates.Start) is { } dates && current is not null && (dates.Start, dates.Length) != (current.Start, current.Length)) own[account.Id] = (dates.Start, dates.Length);
+        Choose(choices[0].Key);
+    }
+
+    private static DateOnly? Day(object? value) => DateOnly.TryParseExact(value as string, "yyyy-MM-dd", out var day) ? day : null;
+
+    private void Choose(string key)
+    {
+        choice = key;
+        if (Day(key) is { } day) start = day;
+        Ask();
+    }
+
+    private void ChangeStart(object? value)
+    {
+        if (Day(value) is { } day) (start, choice) = (day, "other");
+    }
+
+    private IEnumerable<BudgetPeriod> Coming()
+    {
+        var draft = new Account { Name = "", BudgetDates = [.. Accounts[0].BudgetDates] };
+        if (choice != "keep") draft.ChangeBudgetDates(start, length);
+        return new BudgetCalendar(draft.BudgetDates).Overlapping(Clock.Today, Clock.Today.AddYears(1)).Take(3);
+    }
+
+    private static decimal Days(BudgetLength length) => length switch { BudgetLength.OneWeek => 7, BudgetLength.TwoWeeks => 14, BudgetLength.FourWeeks => 28, BudgetLength.TwiceAMonth => 15.2m, _ => 30.4m };
+
+    /// <summary>Lists the funds whose amounts were set for a budget of another length.</summary>
+    private void Ask()
+    {
+        var had = funds;
+        funds = [.. Accounts.SelectMany(account =>
+        {
+            var to = own.TryGetValue(account.Id, out var dates) ? dates.Length : Chosen.Length;
+            if (account.LengthNow is not { } from || from == to) return [];
+            return Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && item.FromAccountId == account.Id && (item.EndsOn is null || item.EndsOn >= Clock.Today) && item.TermsOn(Clock.Today).Schedule.Repeats == Repeats.EveryBudget)
+                .Select(item => had.Find(one => one.Item == item && one.To == to) ?? new FundAmount
+                {
+                    Item = item, From = from, To = to, Was = item.TermsOn(Clock.Today).Amount, Amount = item.TermsOn(Clock.Today).Amount,
+                    Pace = Math.Round(item.TermsOn(Clock.Today).Amount / Days(from) * Days(to) / 5) * 5,
+                });
+        })];
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(async () =>
+        {
+            if (funds.Find(fund => fund.Amount is not > 0) is { } missing) throw new SetupProblem($"Enter how much to set aside for {missing.Item.Name}.");
+            await Store.SetBudgetDatesAsync([.. Accounts.Select(account => own.TryGetValue(account.Id, out var dates) ? (account.Id, dates.Start, dates.Length) : (account.Id, Chosen.Start, Chosen.Length))],
+                funds.Where(fund => fund.Amount != fund.Was).ToDictionary(fund => fund.Item.Id, fund => fund.Amount!.Value));
+        })) return;
+        Changes.Announce();
+        await OnNext.InvokeAsync();
+    }
+}

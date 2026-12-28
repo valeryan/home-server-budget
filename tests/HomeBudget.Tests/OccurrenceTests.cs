@@ -46,16 +46,16 @@ public class OccurrenceTests
     [Fact]
     public void Every_budget_happens_once_per_budget()
     {
-        var limit = Item(ItemKind.SpendingLimit, 400, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
-        Assert.Equal(["01-01", "01-15", "01-29"], Of(limit, "2027-01-01", "2027-02-11").Select(o => o.Item1));
+        var fund = Item(ItemKind.SpendingFund, 400, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
+        Assert.Equal(["01-01", "01-15", "01-29"], Of(fund, "2027-01-01", "2027-02-11").Select(o => o.Item1));
     }
 
     [Fact]
     public void Every_budget_counts_in_the_budget_it_was_added_in_but_a_change_waits_for_the_next()
     {
-        var limit = Item(ItemKind.SpendingLimit, 400, On(Repeats.EveryBudget, "2027-01-05"), from: Checking);
-        limit.ChangeTerms(D("2027-01-20"), 450, limit.Terms[0].Schedule);
-        Assert.Equal([("01-01", 400m), ("01-15", 400m), ("01-29", 450m)], Of(limit, "2027-01-01", "2027-02-11"));
+        var fund = Item(ItemKind.SpendingFund, 400, On(Repeats.EveryBudget, "2027-01-05"), from: Checking);
+        fund.ChangeTerms(D("2027-01-20"), 450, fund.Terms[0].Schedule);
+        Assert.Equal([("01-01", 400m), ("01-15", 400m), ("01-29", 450m)], Of(fund, "2027-01-01", "2027-02-11"));
     }
 
     [Fact]

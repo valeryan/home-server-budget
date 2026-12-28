@@ -18,19 +18,11 @@
         </section>
     }
 
-    @if (View.Limits.Any())
+    @if (View.Funds.Any())
     {
         <section class="card">
-            <h2>Spending limits</h2>
-            @foreach (var line in View.Limits)
-            {
-                var actual = line.Actual ?? 0;
-                <button type="button" class="cat" @onclick="() => OnOpen.InvokeAsync(line)">
-                    <span class="cr"><b>@line.Item.Name</b><span class="@(actual > line.Planned ? "neg" : "pos")">@Show.Money(Math.Abs(line.Planned - actual)) @(actual > line.Planned ? "over" : "left")</span></span>
-                    <Bar Value="actual" Of="line.Planned" Color="@(actual > line.Planned ? "over" : "")" />
-                    <span class="sm mut">@Show.Money(actual) of @Show.Money(line.Planned)</span>
-                </button>
-            }
+            <h2>Spending funds</h2>
+            <FundList Funds="View.Funds" OnOpen="OnOpen" />
         </section>
     }
 

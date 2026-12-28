@@ -8,8 +8,8 @@ public enum ItemKind
     /// <summary>Paid once each time it's due.</summary>
     Bill,
 
-    /// <summary>The most to spend across several purchases.</summary>
-    SpendingLimit,
+    /// <summary>An amount set aside for each budget, which purchases use up. Works like an envelope of cash.</summary>
+    SpendingFund,
 
     Income,
     Transfer,
@@ -35,6 +35,12 @@ public class RecurringItem
 
     public int? CategoryId { get; set; }
     public Category? Category { get; set; }
+
+    /// <summary>What else counts toward a spending fund, besides its main category.</summary>
+    public List<FundCategory> MoreCategories { get; set; } = [];
+
+    /// <summary>Whether something in a category belongs to this, going by the category alone.</summary>
+    public bool Covers(int? categoryId) => categoryId is not null && (CategoryId == categoryId || MoreCategories.Exists(more => more.CategoryId == categoryId));
 
     public int? PayeeId { get; set; }
     public Payee? Payee { get; set; }
@@ -65,7 +71,7 @@ public class RecurringItem
     {
         var current = TermsOn(from);
         if (current.Amount == amount) return;
-        // A limit covers its whole budget, so it can change from a day before its first terms begin.
+        // A fund covers its whole budget, so it can change from a day before its first terms begin.
         if (current.From >= from) (current.From, current.Amount) = (from, amount);
         else Terms.Add(new RecurringTerms { From = from, Amount = amount, Schedule = current.Schedule });
     }
@@ -77,6 +83,14 @@ public class RecurringItem
         if (change is null) Changes.Add(change = new OneTimeChange { Scheduled = scheduled });
         return change;
     }
+}
+
+/// <summary>One more category that a spending fund covers.</summary>
+public class FundCategory
+{
+    public int RecurringItemId { get; set; }
+    public int CategoryId { get; set; }
+    public Category? Category { get; set; }
 }
 
 public class RecurringTerms

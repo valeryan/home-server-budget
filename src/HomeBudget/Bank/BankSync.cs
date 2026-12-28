@@ -251,10 +251,12 @@ public class BankSync(
 
         foreach (var account in known.Values) account.IsMissing = feeds.All(feed => feed.Accounts.All(from => from.Id != account.ExternalId));
         connection.LastChecked = clock.Now;
+        var banks = string.Join('\n', feeds.SelectMany(feed => feed.Banks ?? []).Distinct());
+        if (banks.Length is > 0 and <= 500) connection.BankNames = banks;
         var problems = feeds.SelectMany(feed => feed.Problems).Distinct().ToList();
         var missing = known.Values.Where(a => a is { IsUsed: true, IsMissing: true }).Select(a => a.Account!.Name).Order().ToList();
         if (missing.Count > 0)
-            problems.Add($"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, say which one each is under Setup, Bank.");
+            problems.Add($"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, say which one each is under Setup, Bank and accounts.");
         var problem = string.Join(" ", problems);
         connection.Problem = problem.Length == 0 ? null : problem.Length > 500 ? problem[..500] : problem;
 

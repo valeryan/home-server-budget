@@ -51,7 +51,7 @@ else if (loaded)
             <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
         </div>
 
-        @if (use == AccountUse.Budgeted)
+        @if (use == AccountUse.Budgeted && !HasDatesLater)
         {
             <fieldset>
                 <legend>Budget dates</legend>
@@ -127,6 +127,9 @@ else if (loaded)
     private DateOnly? start;
     private BudgetLength length = BudgetLength.TwoWeeks;
 
+    /// <summary>The guide asks for the dates in a later step, once for every account.</summary>
+    private bool HasDatesLater => Guide is not null;
+
     private bool IsDebt => Account.IsDebtType(type);
 
     protected override Task OnParametersSetAsync() => LoadAsync();
@@ -174,7 +177,7 @@ else if (loaded)
     private async Task SaveAsync()
     {
         int id = 0;
-        var form = new AccountForm(name ?? "", type, use, IsDebt ? -balance : balance, balanceDate, rate, start, length);
+        var form = new AccountForm(name ?? "", type, use, IsDebt ? -balance : balance, balanceDate, rate, start, length, HasDatesLater);
         if (!await TryAsync(async () => id = await Store.SaveAccountAsync(Id, form), "Saved.")) return;
         if (Id is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/accounts"));
         else await LoadAsync();

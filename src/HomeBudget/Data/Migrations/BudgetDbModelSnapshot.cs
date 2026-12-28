@@ -30,6 +30,9 @@ namespace HomeBudget.Data.Migrations
                     b.Property<DateOnly>("BalanceDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("FundLength")
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("InterestRate")
                         .HasColumnType("INTEGER");
 
@@ -105,6 +108,10 @@ namespace HomeBudget.Data.Migrations
 
                     b.Property<bool>("AccountsChosen")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("BankNames")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset?>("LastChecked")
                         .HasColumnType("TEXT");
@@ -233,6 +240,21 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("Categories");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.FundCategory", b =>
+                {
+                    b.Property<int>("RecurringItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("RecurringItemId", "CategoryId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.ToTable("FundCategory");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.KnownBalance", b =>
                 {
                     b.Property<int>("AccountId")
@@ -283,25 +305,6 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("Labels");
                 });
 
-            modelBuilder.Entity("HomeBudget.Data.NotRecurring", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("Key")
-                        .IsRequired()
-                        .HasMaxLength(600)
-                        .HasColumnType("TEXT");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Key")
-                        .IsUnique();
-
-                    b.ToTable("NotRecurring");
-                });
-
             modelBuilder.Entity("HomeBudget.Data.OneTimeChange", b =>
                 {
                     b.Property<int>("Id")
@@ -330,6 +333,29 @@ namespace HomeBudget.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("OneTimeChange");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.PatternAnswer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(600)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique();
+
+                    b.ToTable("PatternAnswers");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.Payee", b =>
@@ -479,7 +505,7 @@ namespace HomeBudget.Data.Migrations
                     b.Property<long?>("SmallestAmount")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int?>("SpendingLimitId")
+                    b.Property<int?>("SpendingFundId")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Type")
@@ -496,7 +522,7 @@ namespace HomeBudget.Data.Migrations
 
                     b.HasIndex("RecurringItemId");
 
-                    b.HasIndex("SpendingLimitId");
+                    b.HasIndex("SpendingFundId");
 
                     b.ToTable("Rules");
                 });
@@ -517,7 +543,7 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
-                    b.Property<int?>("SpendingLimitId")
+                    b.Property<int?>("SpendingFundId")
                         .HasColumnType("INTEGER");
 
                     b.Property<long?>("Tax")
@@ -530,7 +556,7 @@ namespace HomeBudget.Data.Migrations
 
                     b.HasIndex("CategoryId");
 
-                    b.HasIndex("SpendingLimitId");
+                    b.HasIndex("SpendingFundId");
 
                     b.HasIndex("TransactionId");
 
@@ -771,6 +797,23 @@ namespace HomeBudget.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.FundCategory", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HomeBudget.Data.RecurringItem", null)
+                        .WithMany("MoreCategories")
+                        .HasForeignKey("RecurringItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.KnownBalance", b =>
                 {
                     b.HasOne("HomeBudget.Data.Account", "Account")
@@ -863,9 +906,9 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("RecurringItemId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("HomeBudget.Data.RecurringItem", "SpendingLimit")
+                    b.HasOne("HomeBudget.Data.RecurringItem", "SpendingFund")
                         .WithMany()
-                        .HasForeignKey("SpendingLimitId")
+                        .HasForeignKey("SpendingFundId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Category");
@@ -876,7 +919,7 @@ namespace HomeBudget.Data.Migrations
 
                     b.Navigation("RecurringItem");
 
-                    b.Navigation("SpendingLimit");
+                    b.Navigation("SpendingFund");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.SplitLine", b =>
@@ -886,9 +929,9 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("CategoryId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("HomeBudget.Data.RecurringItem", "SpendingLimit")
+                    b.HasOne("HomeBudget.Data.RecurringItem", "SpendingFund")
                         .WithMany()
-                        .HasForeignKey("SpendingLimitId")
+                        .HasForeignKey("SpendingFundId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("HomeBudget.Data.Transaction", null)
@@ -899,7 +942,7 @@ namespace HomeBudget.Data.Migrations
 
                     b.Navigation("Category");
 
-                    b.Navigation("SpendingLimit");
+                    b.Navigation("SpendingFund");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.Transaction", b =>
@@ -972,6 +1015,8 @@ namespace HomeBudget.Data.Migrations
             modelBuilder.Entity("HomeBudget.Data.RecurringItem", b =>
                 {
                     b.Navigation("Changes");
+
+                    b.Navigation("MoreCategories");
 
                     b.Navigation("Terms");
                 });

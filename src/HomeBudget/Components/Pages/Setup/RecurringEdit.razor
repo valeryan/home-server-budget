@@ -2,231 +2,23 @@
 @page "/setup/recurring/{Id:int}"
 @inherits GuidedPage
 
-<SetupHead Title="@(Id is null ? "Add recurring item" : item?.Name ?? "Recurring item")" Back="@BackTo("setup/recurring")">
-    @if (item is not null)
-    {
-        <span class="pill">@Show.Label(item.Kind)</span>
-    }
+<SetupHead Title="@(Id is null ? "Add income or an expense" : item?.Name ?? "Not here any more")" Back="@BackTo("setup/recurring")">
+    @if (item is not null) { <span class="pill">@Show.Label(item.Kind)</span> }
 </SetupHead>
-
-@if (missing)
-{
-    <p>This item isn't here any more.</p>
-}
-else if (loaded)
-{
-    <form class="card form" @onsubmit="SaveAsync">
-        @if (item is null)
-        {
-            <div class="fd">
-                <label for="kind">What is it?</label>
-                <select id="kind" class="in" @bind="kind" @bind:after="KindChanged">
-                    <option value="@ItemKind.Bill">Bill: paid once each time it's due</option>
-                    <option value="@ItemKind.SpendingLimit">Spending limit: the most to spend, such as on groceries</option>
-                    <option value="@ItemKind.Income">Income: money coming in</option>
-                    <option value="@ItemKind.Transfer">Transfer: money moved between your accounts</option>
-                </select>
-            </div>
-        }
-        <div class="two">
-            <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
-            <div class="fd"><label for="amount">Amount</label><MoneyInput Id="amount" @bind-Value="amount" /></div>
-        </div>
-
-        <div class="two">
-            @if (kind != ItemKind.Income)
-            {
-                <div class="fd"><label for="from">From account</label>@AccountPicker("from", fromId, id => fromId = id)</div>
-            }
-            @if (kind is ItemKind.Income or ItemKind.Transfer)
-            {
-                <div class="fd"><label for="to">To account</label>@AccountPicker("to", toId, id => toId = id)</div>
-            }
-            @if (kind != ItemKind.Transfer)
-            {
-                <div class="fd">
-                    <label for="category">Category</label>
-                    <select id="category" class="in" @bind="categoryId">
-                        <option value="">Choose one</option>
-                        @foreach (var category in categories.Where(c => c.IsIncome == (kind == ItemKind.Income) && (!c.IsRetired || c.Id == item?.CategoryId)))
-                        {
-                            <option value="@category.Id">@category.Name</option>
-                        }
-                    </select>
-                </div>
-            }
-            @if (kind is ItemKind.Bill or ItemKind.Income)
-            {
-                <div class="fd">
-                    <label for="payee">Payee (optional)</label>
-                    <select id="payee" class="in" @bind="payeeId">
-                        <option value="">None</option>
-                        @foreach (var payee in payees.Where(p => !p.IsRetired || p.Id == item?.PayeeId))
-                        {
-                            <option value="@payee.Id">@payee.Name</option>
-                        }
-                    </select>
-                </div>
-            }
-        </div>
-
-        <fieldset>
-            <legend>Schedule</legend>
-            <div class="two">
-                <div class="fd">
-                    <label for="repeats">How often</label>
-                    <select id="repeats" class="in" @bind="repeats">
-                        @foreach (var choice in Enum.GetValues<Repeats>())
-                        {
-                            <option value="@choice">@Show.Label(choice)</option>
-                        }
-                    </select>
-                </div>
-                <div class="fd"><label for="first">@(repeats == Repeats.EveryBudget ? "Starting" : "First date")</label><input id="first" class="in" type="date" @bind="first" /></div>
-                @if (repeats == Repeats.TwiceAMonth)
-                {
-                    <div class="fd">
-                        <label for="second">And also on the</label>
-                        <select id="second" class="in" @bind="secondDay">
-                            @for (var day = 1; day <= 31; day++)
-                            {
-                                <option value="@day">@Show.Ordinal(day)</option>
-                            }
-                        </select>
-                    </div>
-                }
-            </div>
-            @if (CanBeLastDay)
-            {
-                <label class="ck"><input type="checkbox" @bind="onLastDay" />Always the last day of the month</label>
-            }
-            @if (upcoming.Length > 0)
-            {
-                <p class="sm">Next: @string.Join(", ", upcoming)</p>
-            }
-        </fieldset>
-
-        @if (item is not null && TermsChanged)
-        {
-            <fieldset class="warn">
-                <legend>When does the new amount or schedule start?</legend>
-                <div class="fd"><label for="since">Use it from</label><input id="since" class="in" type="date" @bind="since" /></div>
-                <p class="sm">Anything before this day stays as it was. To correct a mistake from the beginning, use @Show.FullDay(item.Terms.Min(t => t.From)).</p>
-            </fieldset>
-        }
-
-        <div class="two">
-            <div class="fd"><label for="ends">Last day (optional)</label><input id="ends" class="in" type="date" @bind="endsOn" /><span class="sm mut">Leave this empty while it's still going.</span></div>
-        </div>
-
-        <Notice Problem="@Problem" Done="@Done" />
-        <div class="act">
-            <button type="submit" class="pri" disabled="@IsSaving">Save</button>
-            @if (item is not null)
-            {
-                <DeleteButton Disabled="@IsSaving" OnDelete="DeleteAsync" />
-            }
-        </div>
-    </form>
-}
+<ItemEditor Id="Id" OnDone="DoneAsync" />
 
 @code {
     [Parameter] public int? Id { get; set; }
 
-    private bool loaded, missing;
     private RecurringItem? item;
-    private RecurringTerms? saved;
-    private List<Account> accounts = [];
-    private List<Category> categories = [];
-    private List<Payee> payees = [];
-
-    private ItemKind kind;
-    private string? name;
-    private decimal? amount;
-    private int? fromId, toId, categoryId, payeeId;
-    private Repeats repeats = Repeats.Monthly;
-    private DateOnly first, since;
-    private bool onLastDay;
-    private int secondDay = 15;
-    private DateOnly? endsOn;
-
-    private bool CanBeLastDay => repeats >= Repeats.TwiceAMonth && first.Day < 31 && first.AddDays(1).Day == 1;
-
-    private Schedule Draft => new()
-    {
-        Repeats = repeats,
-        First = first,
-        OnLastDay = CanBeLastDay && onLastDay,
-        SecondDay = repeats == Repeats.TwiceAMonth ? secondDay : null,
-    };
-
-    private bool TermsChanged => saved is not null && (amount != saved.Amount || Draft != saved.Schedule);
-
-    /// <summary>The next few dates, so a schedule can be checked before it's saved.</summary>
-    private string[] upcoming => repeats == Repeats.EveryBudget || first == default ? [] :
-        Draft.Between(Clock.Today, endsOn ?? Clock.Today.AddYears(4)).Take(4).Select(day => day.Year == Clock.Today.Year ? Show.Day(day) : Show.FullDay(day)).ToArray();
 
     protected override Task OnParametersSetAsync() => LoadAsync();
 
-    private async Task LoadAsync()
-    {
-        accounts = await Store.AccountsAsync();
-        categories = await Store.CategoriesAsync();
-        payees = await Store.PayeesAsync();
-        item = Id is null ? null : (await Store.ItemsAsync()).SingleOrDefault(i => i.Id == Id);
-        missing = Id is not null && item is null;
-        since = Clock.Today;
-        if (item is not null)
-        {
-            // The latest terms, even if they haven't started, because a change replaces everything after its date.
-            saved = item.Terms.MaxBy(terms => terms.From)!;
-            if (saved.From > since) since = saved.From;
-            (kind, name, amount, endsOn) = (item.Kind, item.Name, saved.Amount, item.EndsOn);
-            (fromId, toId, categoryId, payeeId) = (item.FromAccountId, item.ToAccountId, item.CategoryId, item.PayeeId);
-            (repeats, first, onLastDay) = (saved.Schedule.Repeats, saved.Schedule.First, saved.Schedule.OnLastDay);
-            secondDay = saved.Schedule.SecondDay ?? 15;
-        }
-        else if (!loaded)
-        {
-            first = Clock.Today;
-            fromId = toId = (accounts.Find(a => a.Id == GuideAccount) ?? accounts.FirstOrDefault(a => a is { Use: AccountUse.Budgeted, IsRetired: false }))?.Id;
-            if (Guide == 3) kind = ItemKind.Income;
-            KindChanged();
-        }
-        loaded = true;
-    }
+    private async Task LoadAsync() => item = Id is null ? null : (await Store.ItemsAsync()).Find(one => one.Id == Id);
 
-    private void KindChanged()
+    private async Task DoneAsync()
     {
-        categoryId = null;
-        if (kind == ItemKind.Transfer) toId = null;
-        else if (toId is null) toId = fromId;
-        repeats = kind == ItemKind.SpendingLimit ? Repeats.EveryBudget : repeats == Repeats.EveryBudget ? Repeats.Monthly : repeats;
-    }
-
-    private RenderFragment AccountPicker(string id, int? value, Action<int?> pick) => __builder =>
-    {
-        <select id="@id" class="in" value="@value" @onchange="change => pick(int.TryParse(change.Value as string, out var chosen) ? chosen : null)">
-            <option value="">Choose one</option>
-            @foreach (var account in accounts.Where(a => !a.IsRetired || a.Id == value))
-            {
-                <option value="@account.Id">@account.Name</option>
-            }
-        </select>
-    };
-
-    private async Task SaveAsync()
-    {
-        // Moving nothing but the name or category leaves the amount and schedule exactly as they are.
-        var from = saved is null ? (DateOnly?)null : TermsChanged ? since : saved.From;
-        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, categoryId, payeeId);
-        if (!await TryAsync(() => Store.SaveItemAsync(Id, form), "Saved.")) return;
-        if (Id is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/recurring"));
-        else await LoadAsync();
-    }
-
-    private async Task DeleteAsync()
-    {
-        if (await TryAsync(() => Store.DeleteItemAsync(item!.Id))) Navigation.NavigateTo(BackTo("setup/recurring"));
+        await LoadAsync();
+        if (item is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/recurring"));
     }
 }

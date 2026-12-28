@@ -90,7 +90,7 @@ public class SplitLine
     public int? CategoryId { get; set; }
     public Category? Category { get; set; }
 
-    /// <summary>The spending limit it uses up, if any.</summary>
-    public int? SpendingLimitId { get; set; }
-    public RecurringItem? SpendingLimit { get; set; }
+    /// <summary>The spending fund it uses up, if any.</summary>
+    public int? SpendingFundId { get; set; }
+    public RecurringItem? SpendingFund { get; set; }
 }

@@ -24,11 +24,25 @@ public class Label
     public bool Failed { get; set; }
 }
 
-/// <summary>Someone said that something which looks regular isn't a recurring item, so setup stops asking.</summary>
-public class NotRecurring
+public enum PatternKind
+{
+    /// <summary>It looks regular, and isn't.</summary>
+    NotRecurring,
+
+    /// <summary>It comes on a schedule, even if the history doesn't show it.</summary>
+    Recurring,
+
+    /// <summary>It can be for different things, so each one waits for a person.</summary>
+    AskEachTime,
+}
+
+/// <summary>What someone said about something in the bank's history, so the setup guide doesn't suggest otherwise again.</summary>
+public class PatternAnswer
 {
     public int Id { get; set; }
 
     [MaxLength(600)]
     public required string Key { get; set; }
+
+    public PatternKind Kind { get; set; }
 }

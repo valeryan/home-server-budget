@@ -36,6 +36,17 @@ public static class Show
         _ => length.ToString(),
     };
 
+    /// <summary>How often something comes that is for one budget, inside a sentence.</summary>
+    public static string Every(BudgetLength length) => length switch
+    {
+        BudgetLength.OneWeek => "every week",
+        BudgetLength.TwoWeeks => "every 2 weeks",
+        BudgetLength.FourWeeks => "every 4 weeks",
+        BudgetLength.TwiceAMonth => "every half month",
+        BudgetLength.OneMonth => "every month",
+        _ => length.ToString(),
+    };
+
     public static string Icon(AccountType type) => type switch
     {
         AccountType.Savings => "piggy-bank",
@@ -67,6 +78,7 @@ public static class Show
         Repeats.EveryThreeMonths => "Every 3 months",
         Repeats.EverySixMonths => "Every 6 months",
         Repeats.Yearly => "Every year",
+        Repeats.NoSchedule => "No set schedule",
         _ => repeats.ToString(),
     };
 
@@ -82,7 +94,8 @@ public static class Show
 
     public static string Label(ItemKind kind) => kind switch
     {
-        ItemKind.SpendingLimit => "Spending limit",
+        ItemKind.Bill => "Recurring expense",
+        ItemKind.SpendingFund => "Spending fund",
         _ => kind.ToString(),
     };
 

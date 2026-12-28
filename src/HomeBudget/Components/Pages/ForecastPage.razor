@@ -54,12 +54,12 @@
                 <h2 id="order">Paying off debt</h2>
                 <p class="mut gap">Nothing is owed right now. When there's a loan, card or line of credit under <a href="accounts">Accounts</a>, this shows when it will be paid off.</p>
             }
-            <h2 class="later">Bills that come once or twice a year</h2>
-            @foreach (var due in yearly)
+            <h2 class="later">Bills that come a few times a year</h2>
+            @foreach (var due in rare)
             {
                 <a class="lr slim" href="setup/recurring/@due.Item.Id"><span class="grow">@due.Item.Name</span><span class="sm mut">@Show.Day(due.Date)</span><span class="am">@Show.Money(due.Amount)</span></a>
             }
-            @if (yearly.Count == 0)
+            @if (rare.Count == 0)
             {
                 <p class="mut gap">None yet. The bank's history only goes back 90 days, so it can miss these. <a href="setup/recurring/new">Add one</a>, such as property tax or a yearly membership, and it counts in the budgets ahead.</p>
             }
@@ -76,7 +76,7 @@
     private List<Account> cash = [];
     private Account? account;
     private IReadOnlyList<ComingBudget> budgets = [];
-    private IReadOnlyList<Occurrence> yearly = [];
+    private IReadOnlyList<Occurrence> rare = [];
     private DebtPlanner? planner;
     private decimal extra;
 
@@ -99,7 +99,7 @@
     {
         var read = await Store.LoadAsync();
         cash = [.. read.Budgeted.Where(one => !one.IsDebt)];
-        yearly = ComingBudgets.Yearly(read, Clock.Today);
+        rare = ComingBudgets.Rare(read, Clock.Today);
         planner = new DebtPlanner(read, Clock.Today);
         data = read;
         Choose(account?.Id ?? 0);

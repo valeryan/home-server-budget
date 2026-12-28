@@ -6,19 +6,19 @@
 <div class="fnd">
     <div class="fnh">
         <label class="ck"><input type="checkbox" checked="@Draft.IsOn" @onchange="Toggle" /><span class="vh">Add @(Draft.Name ?? pattern.Text)</span></label>
-        <button type="button" class="lr" aria-expanded="@(isOpen ? "true" : "false")" @onclick="() => isOpen = !isOpen">
+        <button type="button" class="lr" aria-expanded="@(Draft.IsOpen ? "true" : "false")" @onclick="() => Draft.IsOpen = !Draft.IsOpen">
             <span class="grow"><b>@(item?.Name ?? Draft.Name ?? pattern.Text)</b>
-                <span class="sm mut">@(item is not null ? "You already have this one. Only its rule is added."
-                    : $"{(Draft.IsTransfer ? "Transfer" : Data.Categories.Find(c => c.Id == Draft.CategoryId)?.Name ?? "No category yet")}. {Show.Label(Draft.Repeats)}{(Draft.Next is { } on ? $", next on {Show.Day(on)}" : "")}.")</span>
-                <span class="sm">@pattern.Reason</span></span>
-            <span class="am @(pattern.IsMoneyIn ? "pos" : "")">@Show.Money(item?.TermsOn(pattern.Last.Date).Amount ?? Draft.Amount ?? pattern.Usual)</span>
+                <span class="sm mut">@(item is not null ? "You already have this one. Check it to have its payments matched from now on."
+                    : $"{Show.Label(Draft.Repeats)}{(Draft is { Repeats: not Repeats.NoSchedule, Next: { } on } ? $", next on {Show.Day(on)}" : "")}. {(Draft.IsTransfer ? "Transfer" : Data.Categories.Find(c => c.Id == Draft.CategoryId)?.Name ?? "Needs a category")}.{(Account is null ? "" : $" {Account}.")}")</span>
+                @if (Into) { <span class="sm mut">Deposits from @pattern.Text go into @pattern.Account.Name</span> }</span>
+            <span class="am @(pattern.IsMoneyIn ? "pos" : "")">@(item is null && Draft.Repeats == Repeats.NoSchedule ? "Varies" : Show.Money(item?.TermsOn(pattern.Last.Date).Amount ?? Draft.Amount ?? pattern.Usual))</span>
             <Icon Name="chevron-down" />
         </button>
     </div>
-    @if (isOpen)
+    @if (Draft.IsOpen)
     {
         <div class="open">
-            <p class="sm mut">The bank says <b>@pattern.Last.Description</b>, @Show.Money(Math.Abs(pattern.Last.Amount)) on @Show.Day(pattern.Last.Date).</p>
+            <p class="sm mut">The bank says <b>@pattern.Last.Description</b>, @Show.Money(Math.Abs(pattern.Last.Amount)) on @Show.Day(pattern.Last.Date). @pattern.Reason</p>
             @if (same.Count > 0)
             {
                 <div class="fd"><label for="@Id("item")">Is it one you already have?</label>
@@ -31,7 +31,7 @@
             {
                 <div class="two">
                     <div class="fd"><label for="@Id("name")">Name</label><input id="@Id("name")" class="in" maxlength="100" value="@Draft.Name" @onchange="change => Change(() => Draft.Name = (string?)change.Value)" /></div>
-                    <div class="fd"><label for="@Id("amount")">Amount</label><MoneyInput Id="@Id("amount")" Value="Draft.Amount" ValueChanged="value => Change(() => Draft.Amount = value)" /></div>
+                    @if (Draft.Repeats != Repeats.NoSchedule) { <div class="fd"><label for="@Id("amount")">Amount</label><MoneyInput Id="@Id("amount")" Value="Draft.Amount" ValueChanged="value => Change(() => Draft.Amount = value)" /></div> }
                     @if (!Draft.IsTransfer)
                     {
                         <div class="fd"><label for="@Id("payee")">Payee</label><input id="@Id("payee")" class="in" maxlength="100" value="@Draft.Payee" @onchange="change => Change(() => Draft.Payee = (string?)change.Value)" /></div>
@@ -45,7 +45,7 @@
                         <select id="@Id("repeats")" class="in" value="@Draft.Repeats" @onchange="ChangeRepeats">
                             @foreach (var choice in Choices) { <option value="@choice">@Show.Label(choice)</option> }
                         </select></div>
-                    <div class="fd"><label for="@Id("next")">Next on</label><input id="@Id("next")" class="in" type="date" value="@(Draft.Next?.ToString("yyyy-MM-dd"))" @onchange="ChangeNext" /></div>
+                    @if (Draft.Repeats != Repeats.NoSchedule) { <div class="fd"><label for="@Id("next")">Next on</label><input id="@Id("next")" class="in" type="date" value="@(Draft.Next?.ToString("yyyy-MM-dd"))" @onchange="ChangeNext" /></div> }
                 </div>
             }
             <div class="act"><button type="button" class="sec" @onclick="OnNot">@Not</button></div>
@@ -61,9 +61,15 @@
     [Parameter, EditorRequired] public string Not { get; set; } = "";
     [Parameter] public EventCallback OnNot { get; set; }
 
-    private static readonly Repeats[] Choices = [.. Enum.GetValues<Repeats>().Where(repeats => repeats != Repeats.EveryBudget)];
+    /// <summary>Which account it's on, when there are several.</summary>
+    [Parameter] public string? Account { get; set; }
 
-    private bool isOpen;
+    /// <summary>It's money coming in.</summary>
+    [Parameter] public bool Into { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+
+    private IEnumerable<Repeats> Choices => Enum.GetValues<Repeats>().Where(repeats => repeats != Repeats.EveryBudget && (Into || repeats != Repeats.NoSchedule));
+
     private List<RecurringItem> same = [];
     private readonly string id = Guid.NewGuid().ToString("N")[..8];
 
@@ -88,5 +94,6 @@
     {
         Draft.IsTouched = true;
         change();
+        _ = OnChange.InvokeAsync();
     }
 }
