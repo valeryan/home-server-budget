@@ -1,7 +1,7 @@
 @* What there is now, and what is left. *@
 <section class="card col">
     <h2>@(Budgeted.Count == 0 ? "There's no budget yet" : "Your budget is ready")</h2>
-    @if (Budgeted.Count == 0) { <p>Choose Budget for an account in <a href="setup/guide/2">Bank</a>, then say when its budgets start in <a href="setup/guide/5">Budget dates</a>.</p> }
+    @if (Budgeted.Count == 0) { <p>Choose Budget for an account in <a href="setup/guide/2">Bank</a>, then say when its budgets start in <a href="setup/guide/3">Budget dates</a>.</p> }
     @foreach (var account in Budgeted)
     {
         var items = Data.Items.Where(item => item.FromAccountId == account.Id || item.ToAccountId == account.Id).ToList();

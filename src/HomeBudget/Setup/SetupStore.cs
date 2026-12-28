@@ -94,14 +94,6 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await all.CommitAsync();
     }
 
-    /// <summary>Remembers how long a budget the funds are for, until the budget dates are chosen.</summary>
-    public async Task SetFundLengthAsync(IReadOnlyList<int> accounts, BudgetLength length)
-    {
-        await using var db = await databases.CreateDbContextAsync();
-        foreach (var account in await db.Accounts.Where(a => accounts.Contains(a.Id)).ToListAsync()) account.FundLength = length;
-        await db.SaveChangesAsync();
-    }
-
     /// <summary>Changes only what an account is used for. Budget dates can come later, and any it had stay for next time.</summary>
     public async Task SetUseAsync(int id, AccountUse use)
     {

@@ -88,7 +88,7 @@ public class FundBoard
     /// <param name="saved">Every fund that is still in use.</param>
     /// <param name="perBudget">What spending on an account comes to in each budget.</param>
     /// <param name="sorted">What was already sorted into a saved fund.</param>
-    public void Refresh(IReadOnlyList<Draft> everyday, IReadOnlyList<RecurringItem> saved, List<Category> all, DateOnly today,
+    public void Refresh(IReadOnlyList<Draft> everyday, IReadOnlyList<RecurringItem> saved, List<Category> all,
         Func<int, decimal, decimal> perBudget, Func<RecurringItem, decimal> sorted)
     {
         categories = all;
@@ -101,7 +101,7 @@ public class FundBoard
         var before = Funds.Where(fund => fund.Item is null).ToList();
         Funds = [.. saved.Select(item => new FundPlan
         {
-            Item = item, AccountId = item.FromAccountId!.Value, Name = item.Name, Amount = item.TermsOn(today).Amount, IsKept = true,
+            Item = item, AccountId = item.FromAccountId!.Value, Name = item.Name, Amount = item.LatestTerms.Amount, IsKept = true,
             Categories = [.. new[] { item.CategoryId }.Concat(item.MoreCategories.Select(more => (int?)more.CategoryId)).OfType<int>()],
         })];
         foreach (var fund in before)

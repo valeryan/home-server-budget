@@ -40,11 +40,8 @@ public class Account
     /// <summary>Every set of budget dates this account has used. Each applies until the next one starts.</summary>
     public List<BudgetDates> BudgetDates { get; set; } = [];
 
-    /// <summary>How long a budget its spending funds were set for, before it had any dates.</summary>
-    public BudgetLength? FundLength { get; set; }
-
     /// <summary>How long the budgets are that its spending funds are for. Null until someone chooses.</summary>
-    public BudgetLength? LengthNow => BudgetDates.MaxBy(dates => dates.Start)?.Length ?? FundLength;
+    public BudgetLength? LengthNow => BudgetDates.MaxBy(dates => dates.Start)?.Length;
 
     /// <summary>What the balance was each time it was updated. The bank doesn't send old balances, so these can't be looked up later.</summary>
     public List<KnownBalance> Balances { get; set; } = [];

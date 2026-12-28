@@ -127,7 +127,7 @@ else if (loaded)
     private DateOnly? start;
     private BudgetLength length = BudgetLength.TwoWeeks;
 
-    /// <summary>The guide asks for the dates in a later step, once for every account.</summary>
+    /// <summary>The guide asks for the dates in the next step, once for every account.</summary>
     private bool HasDatesLater => Guide is not null;
 
     private bool IsDebt => Account.IsDebtType(type);

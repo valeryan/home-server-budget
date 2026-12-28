@@ -17,79 +17,63 @@
 </section>
 
 <section class="card col">
-    <div class="cr"><h2>Spending funds</h2>@if (length is not null) { <button type="button" class="sec" @onclick="AddFundAsync"><Icon Name="plus" />Add a fund</button> }</div>
+    <div class="cr"><h2>Spending funds</h2><button type="button" class="sec" @onclick="() => adding = ItemKind.SpendingFund"><Icon Name="plus" />Add a fund</button></div>
     <p>A fund works like an envelope. You put money in it for each budget, and what you buy comes out of it. The app sorts purchases into the right one by where you bought them.</p>
     <p class="sm mut">Take a place out of a fund, and its purchases wait for you to look at them instead.</p>
-    @if (Undated.Count > 0)
+    @foreach (var fund in board.Kept)
     {
-        <div class="hintbox">
-            <span>@if (length is null) { <b>How long is each budget?</b> } else { <text>Amounts are for <b>@Show.Label(length.Value).ToLowerInvariant()</b>@(paycheck is not null && length == Paycheck.Length(paycheck, Clock.Today) ? $", the same as {paycheck.Name}" : ""). You can change that under Budget dates.</text> }</span>
-            @if (length is null || !board.Funds.Exists(fund => fund.Item is not null))
+        <article class="fund" @key="fund" aria-label="@(fund.Name ?? "New fund")">
+            @if (fund.Item is not null)
             {
-                <select class="in addto" aria-label="How long each budget is" value="@(length?.ToString() ?? "")" @onchange="ChangeLength">
-                    @if (length is null) { <option value="">Choose one</option> }
-                    @foreach (var one in Enum.GetValues<BudgetLength>()) { <option value="@one">@Show.Label(one)</option> }
-                </select>
+                <button type="button" class="lr svd" @onclick="() => editing = fund.Item">
+                    <span class="tick" aria-hidden="true"><Icon Name="check" /></span><span class="grow"><b>@fund.Name</b><span class="sm mut">@Spent(fund)</span></span>
+                    <span class="r"><span class="am">@Show.Money(fund.Amount ?? 0)</span><span class="sm mut">@Show.Label(fund.Item.LatestTerms.Schedule.Repeats).ToLowerInvariant()</span></span><Icon Name="pencil" /></button>
             }
-        </div>
-    }
-    @if (length is not null)
-    {
-        @foreach (var fund in board.Kept)
-        {
-            <article class="fund" @key="fund" aria-label="@(fund.Name ?? "New fund")">
-                @if (fund.Item is not null)
-                {
-                    <button type="button" class="lr svd" @onclick="() => editing = fund.Item">
-                        <span class="tick" aria-hidden="true"><Icon Name="check" /></span><span class="grow"><b>@fund.Name</b><span class="sm mut">@Spent(fund)</span></span>
-                        <span class="r"><span class="am">@Show.Money(fund.Amount ?? 0)</span><span class="sm mut">@Show.Label(fund.Item.TermsOn(Clock.Today).Schedule.Repeats).ToLowerInvariant()</span></span><Icon Name="pencil" /></button>
-                }
-                else
-                {
-                    <div class="fnew">
-                        <label class="fd"><span class="lb">Fund</span><input class="in" maxlength="100" value="@fund.Name" @onchange="change => Change(() => (fund.Name, fund.IsTouched) = ((string?)change.Value, true))" /></label>
-                        <div class="fd"><span class="lb">Set aside @Show.Every(LengthOf(fund.AccountId))</span><MoneyInput Label="@($"Set aside for {fund.Name}")" Value="fund.Amount" ValueChanged="value => Change(() => (fund.Amount, fund.IsAmountSet, fund.IsTouched) = (value, true, true))" /></div>
+            else
+            {
+                <div class="fnew">
+                    <label class="fd"><span class="lb">Fund</span><input class="in" maxlength="100" value="@fund.Name" @onchange="change => Change(() => (fund.Name, fund.IsTouched) = ((string?)change.Value, true))" /></label>
+                    <div class="fd"><span class="lb">Set aside @Show.Every(LengthOf(fund.AccountId))</span><MoneyInput Label="@($"Set aside for {fund.Name}")" Value="fund.Amount" ValueChanged="value => Change(() => (fund.Amount, fund.IsAmountSet, fund.IsTouched) = (value, true, true))" /></div>
+                </div>
+                <p class="sm">@Spent(fund)</p>
+            }
+            @if (SavedPlaces(fund) is { Count: > 0 } had) { <p class="sm"><span class="mut">Already sorted here:</span> @string.Join(", ", had)</p> }
+            @if (fund.Item is null || fund.Places.Count > 0)
+            {
+                <div class="fd">
+                    <span class="lb">@(fund.Item is null ? "Purchases from these places will count here automatically" : "New places to count here automatically")</span>
+                    <div class="chips">
+                        @foreach (var place in fund.Places)
+                        {
+                            <span class="chip @(place == open ? "on" : "")" @key="place.Drafts[0].Key"><button type="button" aria-expanded="@(place == open ? "true" : "false")" @onclick="() => Open(place)">@(place.IsTransfer ? $"Transfers to {place.Name}" : place.Name)</button><button type="button" aria-label="Take @place.Name out of @fund.Name" @onclick="() => Change(() => board.Move(place, null))"><Icon Name="x" /></button></span>
+                        }
+                        @AddPlace(fund)
                     </div>
-                    <p class="sm">@Spent(fund)</p>
-                }
-                @if (SavedPlaces(fund) is { Count: > 0 } had) { <p class="sm"><span class="mut">Already sorted here:</span> @string.Join(", ", had)</p> }
-                @if (fund.Item is null || fund.Places.Count > 0)
-                {
-                    <div class="fd">
-                        <span class="lb">@(fund.Item is null ? "Purchases from these places will count here automatically" : "New places to count here automatically")</span>
-                        <div class="chips">
-                            @foreach (var place in fund.Places)
-                            {
-                                <span class="chip @(place == open ? "on" : "")" @key="place.Drafts[0].Key"><button type="button" aria-expanded="@(place == open ? "true" : "false")" @onclick="() => Open(place)">@(place.IsTransfer ? $"Transfers to {place.Name}" : place.Name)</button><button type="button" aria-label="Take @place.Name out of @fund.Name" @onclick="() => Change(() => board.Move(place, null))"><Icon Name="x" /></button></span>
-                            }
-                            @AddPlace(fund)
-                        </div>
+                </div>
+                @if (open is not null && open.Fund == fund) { @About(open) }
+            }
+            @if (fund.Item is null)
+            {
+                <details open="@(fund.Categories.Count == 0)">
+                    <summary>Change its categories, or combine it with another</summary>
+                    <div class="col gap">
+                        <CategoryChips Label="Anything else in these categories is suggested for this fund" Categories="fund.Categories" From="spending" OnAdd="id => Change(() => board.Cover(fund, id))" OnRemove="id => Change(() => board.Uncover(fund, id))" />
+                        @if (board.Kept.Any(other => other != fund && other.AccountId == fund.AccountId))
+                        {
+                            <label class="fd"><span class="lb">Put it together with another fund</span>
+                                <select class="in addto" @key="board.Funds.Count" @onchange="change => Combine(fund, change.Value)"><option value="">Choose a fund</option>
+                                    @foreach (var (other, i) in board.Funds.Select((other, i) => (other, i)).Where(one => one.other.IsKept && one.other != fund && one.other.AccountId == fund.AccountId)) { <option value="@i">@other.Name</option> }</select></label>
+                        }
                     </div>
-                    @if (open is not null && open.Fund == fund) { @About(open) }
-                }
-                @if (fund.Item is null)
-                {
-                    <details open="@(fund.Categories.Count == 0)">
-                        <summary>Change its categories, or combine it with another</summary>
-                        <div class="col gap">
-                            <CategoryChips Label="Anything else in these categories is suggested for this fund" Categories="fund.Categories" From="spending" OnAdd="id => Change(() => board.Cover(fund, id))" OnRemove="id => Change(() => board.Uncover(fund, id))" />
-                            @if (board.Kept.Any(other => other != fund && other.AccountId == fund.AccountId))
-                            {
-                                <label class="fd"><span class="lb">Put it together with another fund</span>
-                                    <select class="in addto" @key="board.Funds.Count" @onchange="change => Combine(fund, change.Value)"><option value="">Choose a fund</option>
-                                        @foreach (var (other, i) in board.Funds.Select((other, i) => (other, i)).Where(one => one.other.IsKept && one.other != fund && one.other.AccountId == fund.AccountId)) { <option value="@i">@other.Name</option> }</select></label>
-                            }
-                        </div>
-                    </details>
-                    <div><button type="button" class="lnk" @onclick="() => Change(() => board.Keep(fund, false))">I don't need this fund</button></div>
-                }
-            </article>
-        }
-        @if (!board.Kept.Any()) { <p class="hint">No funds yet. Add one, or make one from your spending below.</p> }
+                </details>
+                <div><button type="button" class="lnk" @onclick="() => Change(() => board.Keep(fund, false))">I don't need this fund</button></div>
+            }
+        </article>
     }
+    @if (!board.Kept.Any()) { <p class="hint">No funds yet. Add one, or make one from your spending below.</p> }
 </section>
 
-@if (length is not null && (board.Possible.Any() || board.Asked.Any()))
+@if (board.Possible.Any() || board.Asked.Any())
 {
     <section class="card col">
         <h2>Not in a fund</h2>
@@ -145,7 +129,7 @@
     {
         <span class="act"><button type="button" class="lnk" @onclick="SkipAsync">Skip for now</button><button type="button" class="pri" disabled="@IsSaving" @onclick="SaveAsync">@(IsSaving ? "Saving" : "Save and continue")</button></span>
     }
-    else { <button type="button" class="pri" @onclick="NextAsync">Next: Budget dates</button> }
+    else { <button type="button" class="pri" @onclick="SkipAsync">Next: Finish</button> }
 </div>
 
 @if (adding is { } kind) { <ItemDrawer Title="@(kind == ItemKind.SpendingFund ? "Add a spending fund" : "Add something recurring")" Kinds="@(kind == ItemKind.SpendingFund ? [kind] : [ItemKind.Bill, ItemKind.Transfer])" Average="Average" OnClose="() => { adding = null; }" OnDone="words => { (adding, Done) = (null, words); }" /> }
@@ -154,7 +138,7 @@
 @code {
     [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
 
-    /// <summary>Everything set to Budget, the main one first.</summary>
+    /// <summary>Everything set to Budget, the main one first. All of them have budget dates by now.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<Account> Accounts { get; set; } = [];
     [Parameter, EditorRequired] public IReadOnlyList<Findings> Found { get; set; } = [];
     [Parameter] public string Back { get; set; } = "";
@@ -164,29 +148,24 @@
     private List<Draft> drafts = [];
     private List<(RecurringItem? Item, Draft? Draft, DateOnly? Next)> rows = [];
     private List<Category> spending = [];
-    private RecurringItem? paycheck, editing;
+    private RecurringItem? editing;
     private ItemKind? adding;
-    private BudgetLength? length;
     private Place? open;
     private (string Name, IReadOnlyList<string> Keys, PatternKind? Was)? moved;
     private bool isChanged;
 
-    /// <summary>Accounts whose budget dates come later, so the length of a budget is only assumed.</summary>
-    private List<Account> Undated => [.. Accounts.Where(account => account.BudgetDates.Count == 0)];
     private List<Draft> on => [.. drafts.Where(draft => draft.Finding.IsRecurring && draft.IsOn)];
-    private int SortedPlaces => length is null ? 0 : board.Places.Count(place => place is { IsTransfer: false, IsSorted: true });
-    private bool HasNews => on.Count > 0 || length is not null && (board.New.Any() || board.Places.Exists(place => place.IsSorted));
+    private int SortedPlaces => board.Places.Count(place => place is { IsTransfer: false, IsSorted: true });
+    private bool HasNews => on.Count > 0 || board.New.Any() || board.Places.Exists(place => place.IsSorted);
 
     private string? On(int? account) => Accounts.Count < 2 ? null : Accounts.FirstOrDefault(one => one.Id == account)?.Name;
-    private BudgetLength LengthOf(int account) => Accounts.First(one => one.Id == account).BudgetDates.MaxBy(dates => dates.Start)?.Length ?? length ?? BudgetLength.TwoWeeks;
+    private BudgetLength LengthOf(int account) => Accounts.First(one => one.Id == account).LengthNow!.Value;
     private Findings FoundOn(int account) => Found[Accounts.Select(one => one.Id).ToList().IndexOf(account)];
     private bool IsOurs(int? account) => Accounts.Any(one => one.Id == account);
     private bool IsGoing(RecurringItem item) => item.EndsOn is null || item.EndsOn >= Clock.Today;
 
     protected override void OnParametersSet()
     {
-        paycheck = Paycheck.Of(Data, Clock.Today);
-        length ??= Accounts[0].LengthNow ?? (paycheck is null ? null : Paycheck.Length(paycheck, Clock.Today));
         spending = [.. Data.Categories.Where(category => category is { IsIncome: false, IsRetired: false })];
         drafts = Draft.Keep(drafts, Found.SelectMany(found => found.Recurring.Concat(found.Everyday)), finding =>
         {
@@ -208,7 +187,7 @@
     }
 
     private void Refresh() => board.Refresh([.. drafts.Where(draft => !draft.Finding.IsRecurring)],
-        [.. Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && IsOurs(item.FromAccountId) && IsGoing(item))], Data.Categories, Clock.Today,
+        [.. Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && IsOurs(item.FromAccountId) && IsGoing(item))], Data.Categories,
         (account, total) => FoundOn(account).PerBudget(total, LengthOf(account)), fund => FoundOn(fund.FromAccountId!.Value).SortedInto(fund));
 
     private void Change() => isChanged = true;
@@ -232,21 +211,6 @@
 
     private decimal Average(int account, IReadOnlyList<int> categories) => !IsOurs(account) ? 0
         : FoundOn(account).PerBudget(board.Places.Where(place => !place.IsTransfer && place.AccountId == account && place.CategoryId is { } id && categories.Contains(id)).Sum(place => place.Total), LengthOf(account));
-
-    private void ChangeLength(ChangeEventArgs change)
-    {
-        if (!Enum.TryParse<BudgetLength>(change.Value as string, out var chosen)) return;
-        length = chosen;
-        Change(() => { });
-    }
-
-    private async Task AddFundAsync()
-    {
-        await RememberLengthAsync();
-        adding = ItemKind.SpendingFund;
-    }
-
-    private Task RememberLengthAsync() => length is { } chosen && Undated.Count > 0 ? Store.SetFundLengthAsync([.. Undated.Select(account => account.Id)], chosen) : Task.CompletedTask;
 
     private void Put(Place place, object? value)
     {
@@ -287,18 +251,13 @@
             static string Count(int number, string one, string several) => number == 1 ? $"1 {one}" : $"{number} {several}";
             var parts = new List<string>();
             if (on.Count > 0) parts.Add(Count(on.Count, "recurring expense", "recurring expenses"));
-            var funds = length is null ? 0 : board.New.Count();
+            var funds = board.New.Count();
             if (funds > 0) parts.Add(Count(funds, "spending fund", "spending funds"));
             var words = parts.Count > 0 ? $"This creates {string.Join(" and ", parts)}." : "";
             if (SortedPlaces > 0) words += $" Purchases from {Count(SortedPlaces, "place", "places")} will be sorted automatically.";
             if (board.Transfers.Any(place => place.IsSorted)) words += " Transfers between your accounts will be recognized.";
             return $"{words} Anything else waits for you on the Spending page.".Trim();
         }
-    }
-
-    private async Task NextAsync()
-    {
-        if (await TryAsync(RememberLengthAsync)) await SkipAsync();
     }
 
     private async Task SkipAsync()
@@ -313,16 +272,10 @@
         if (!await TryAsync(async () =>
         {
             if (chosen.Find(draft => !draft.IsComplete) is { } missing) { missing.IsOpen = true; throw new SetupProblem($"Choose a category for {missing.Name ?? missing.Finding.Pattern.Text}."); }
-            DateOnly Since(int account) => Accounts.First(one => one.Id == account).FirstBudgetStart ?? Clock.Today.AddMonths(-3);
+            DateOnly Since(int account) => Accounts.First(one => one.Id == account).FirstBudgetStart!.Value;
             var recurring = chosen.Select(draft => draft.Agree(Since(draft.Finding.Pattern.Account.Id))).ToList();
-            if (length is null)
-            {
-                if (recurring.Count > 0) await Wizard.AcceptAsync(recurring);
-                return;
-            }
             var funds = board.NewFunds(Since);
             var sorted = board.Sorted();
-            await RememberLengthAsync();
             await Wizard.AcceptAsync([.. recurring, .. sorted], funds, board.ToAsk());
         })) return;
         board.Forget();

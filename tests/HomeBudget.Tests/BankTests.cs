@@ -574,7 +574,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     private static async Task<FundBoard> BoardAsync(Func<Task<SpendingData>> load, Func<Task<Findings>> find, List<Draft> drafts, FundBoard? had = null)
     {
         var (data, found, board) = (await load(), await find(), had ?? new FundBoard());
-        board.Refresh(drafts, [.. data.Items.Where(item => item.Kind == ItemKind.SpendingFund)], data.Categories, D("2026-12-28"),
+        board.Refresh(drafts, [.. data.Items.Where(item => item.Kind == ItemKind.SpendingFund)], data.Categories,
             (_, total) => found.PerBudget(total, BudgetLength.TwoWeeks), found.SortedInto);
         return board;
     }
@@ -640,12 +640,11 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
-    public async Task Budget_dates_can_come_last_and_never_change_a_fund_by_themselves()
+    public async Task Budget_dates_never_change_a_fund_by_themselves()
     {
         groceries = await setup.SaveCategoryAsync(null, "Groceries", false);
         utilities = await setup.SaveCategoryAsync(null, "Utilities", false);
         var account = await setup.SaveAccountAsync(null, new("Bills", AccountType.Checking, AccountUse.Budgeted, 100, D("2026-12-28"), null, null, default, HasDatesLater: true));
-        await setup.SetFundLengthAsync([account], BudgetLength.TwoWeeks);
         var food = await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingFund, 200, On(Repeats.EveryBudget, "2026-09-28"), null, null, account, null, groceries, null));
         await setup.SaveItemAsync(null, new("Rent", ItemKind.Bill, 900, On(Repeats.Monthly, "2026-10-01"), null, null, account, null, utilities, null));
 
@@ -660,6 +659,22 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal(200, (await SeeAsync()).Funds.Single().Planned);
         await setup.SetBudgetDatesAsync([(account, D("2026-12-18"), BudgetLength.OneMonth)], new Dictionary<int, decimal> { [food] = 430 });
         Assert.Equal(430, (await SeeAsync()).Funds.Single().Planned);
+    }
+
+    [Fact]
+    public async Task Budget_dates_are_suggested_from_the_paycheck_in_the_history_before_anyone_saved_it()
+    {
+        await ConnectAsync([.. Every("p", 2000, "PAYROLL", "2026-11-20", "2026-12-04", "2026-12-18"), .. Every("s", 90, "ODD JOBS", "2026-10-05", "2026-11-05", "2026-12-05")]);
+        var today = D("2026-12-28");
+        var found = Paycheck.Of(await spending.LoadAsync(), [await FoundAsync()], today)!;
+        Assert.Equal(("PAYROLL", false, BudgetLength.TwoWeeks), (found.Name, found.IsSaved, found.Length));
+        Assert.Equal([D("2026-12-04"), D("2026-12-18"), D("2027-01-01")], found.Schedule.Between(D("2026-12-01"), D("2027-01-05")));
+
+        // One added by hand wins, and the one before its first date is the last paycheck.
+        await setup.SaveItemAsync(null, new("Pay", ItemKind.Income, 2000, On(Repeats.Monthly, "2027-01-10"), null, null, null, checking, pay, null));
+        var saved = Paycheck.Of(await spending.LoadAsync(), [await FoundAsync()], today)!;
+        Assert.Equal(("Pay", true, BudgetLength.OneMonth), (saved.Name, saved.IsSaved, saved.Length));
+        Assert.Equal(D("2026-12-10"), saved.Schedule.Between(D("2026-11-28"), today).Last());
     }
 
     [Fact]

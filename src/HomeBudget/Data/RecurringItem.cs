@@ -57,6 +57,9 @@ public class RecurringItem
     public RecurringTerms TermsOn(DateOnly day) =>
         Terms.Where(terms => terms.From <= day).MaxBy(terms => terms.From) ?? Terms.MinBy(terms => terms.From)!;
 
+    /// <summary>What was decided last, even if it only starts with a later budget.</summary>
+    public RecurringTerms LatestTerms => Terms.MaxBy(terms => terms.From)!;
+
     /// <summary>Uses a new amount and schedule from a day forward. Anything before that day stays as it was.</summary>
     public void ChangeTerms(DateOnly from, decimal amount, Schedule schedule)
     {

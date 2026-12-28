@@ -18,7 +18,7 @@
         }
     </nav>
 
-    @if (step == 4 && Labeling.Left > 0)
+    @if (step == 5 && Labeling.Left > 0)
     {
         <p class="sug sgh" role="status">@if (Labeling.Problem is null) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="sparkles" /> }
             <span class="grow">@(Labeling.Problem ?? $"The AI is still naming {Labeling.Left} of these. They fill in as it goes, and you can start with the rest.")</span></p>
@@ -55,24 +55,28 @@
             {
                 <section class="card"><p>The history of @waiting.Name isn't in yet. <a href="@Link(2)">Bring it in from Bank</a> first, so there's something to go by.</p></section>
             }
-            else if (step == 3) { <IncomeStep Data="data" Found="findings" Back="@Link(2)" OnNext="() => Navigation.NavigateTo(Link(4))" /> }
-            else if (step == 4) { <ExpensesStep Data="data" Accounts="budgetable" Found="findings" Back="@Link(3)" OnNext="() => Navigation.NavigateTo(Link(5))" /> }
-            else { <DatesStep Data="data" Accounts="budgetable" Back="@Link(4)" OnNext="() => Navigation.NavigateTo(Link(6))" /> }
+            else if (step == 3) { <DatesStep Data="data" Accounts="budgetable" Found="findings" Back="@Link(2)" OnNext="() => Navigation.NavigateTo(Link(4))" /> }
+            else if (step == 4) { <IncomeStep Data="data" Found="findings" Back="@Link(3)" OnNext="() => Navigation.NavigateTo(Link(5))" /> }
+            else if (Undated is not null)
+            {
+                <section class="card"><p>@Undated.Name has no budget dates yet. <a href="@Link(3)">Choose them in Budget dates</a> first, so you know how long each fund has to last.</p></section>
+            }
+            else { <ExpensesStep Data="data" Accounts="budgetable" Found="findings" Back="@Link(4)" OnNext="() => Navigation.NavigateTo(Link(6))" /> }
             break;
     }
 
-    @if (step is 1 or 2 or 6 || budgetable.Count == 0 || budgetable.Exists(IsWaiting))
+    @if (step is 1 or 2 or 6 || budgetable.Count == 0 || budgetable.Exists(IsWaiting) || step == 5 && Undated is not null)
     {
         <div class="row between">
             @if (step > 1) { <a class="sec" href="@Link(step - 1)"><Icon Name="chevron-left" />Back</a> } else { <span></span> }
-            @if (step == 2) { <button type="button" class="pri" disabled="@isLoading" @onclick="LeaveBankAsync">@(isLoading ? "Bringing in your history" : "Next: Income")</button> }
+            @if (step == 2) { <button type="button" class="pri" disabled="@isLoading" @onclick="LeaveBankAsync">@(isLoading ? "Bringing in your history" : "Next: Budget dates")</button> }
             else if (step == 1) { <a class="pri" href="@Link(2)">Next: Bank</a> }
         </div>
     }
 }
 
 @code {
-    private static readonly string[] Titles = ["Categories", "Bank", "Income", "Expenses", "Budget dates", "Finish"];
+    private static readonly string[] Titles = ["Categories", "Bank", "Budget dates", "Income", "Expenses", "Finish"];
 
     [Parameter] public int? Step { get; set; }
 
@@ -131,13 +135,16 @@
             .Select(group => (group.Key.Name, group.Min(b => b.Date), group.Max(b => b.Date), group.Count())).OrderBy(one => one.Name)];
     }
 
+    /// <summary>The first account set to Budget that nobody chose budget dates for.</summary>
+    private Account? Undated => budgetable.Find(account => account.BudgetDates.Count == 0);
+
     private bool IsDone(int i) => i switch
     {
         1 => data!.Categories.Count > 0,
         2 => data!.Connection is { } connection ? connection.AccountsChosen : data.Accounts.Exists(a => !a.IsRetired),
-        3 => data!.Items.Exists(item => item.Kind == ItemKind.Income),
-        4 => data!.Items.Exists(item => item.Kind != ItemKind.Income),
-        5 => budgetable.Count > 0 && budgetable.TrueForAll(account => account.FirstBudgetStart is not null),
+        3 => budgetable.Count > 0 && Undated is null,
+        4 => data!.Items.Exists(item => item.Kind == ItemKind.Income),
+        5 => data!.Items.Exists(item => item.Kind != ItemKind.Income),
         _ => false,
     };
 

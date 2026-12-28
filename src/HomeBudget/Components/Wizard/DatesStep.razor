@@ -4,7 +4,12 @@
 @* When budgets start and how long they last, once for every account that has them. *@
 <section class="card col">
     <h2>When does each budget start?</h2>
-    <p>@(paycheck is null ? "Most people start a budget on payday, so each paycheck covers one budget." : $"Starting on payday works best, so {paycheck.Name} covers one budget at a time.")</p>
+    <p>@(paycheck switch
+        {
+            null => "Most people start a budget on payday, so each paycheck covers one budget.",
+            { IsSaved: true } => $"Starting on payday works best, so {paycheck.Name} covers one budget at a time.",
+            _ => $"The bank's history shows deposits from {paycheck.Name} {Show.Label(paycheck.Schedule.Repeats).ToLowerInvariant()}. If that's your paycheck, starting on payday works best, because each one then covers one budget.",
+        })</p>
     <ul class="rows">
         @foreach (var (key, words) in choices.Count > 1 ? choices : [])
         {
@@ -83,13 +88,14 @@
 
     /// <summary>Everything set to Budget, the main one first.</summary>
     [Parameter, EditorRequired] public IReadOnlyList<Account> Accounts { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyList<Findings> Found { get; set; } = [];
     [Parameter] public string Back { get; set; } = "";
     [Parameter] public EventCallback OnNext { get; set; }
 
     private readonly Dictionary<int, (DateOnly Start, BudgetLength Length)> own = [];
     private readonly List<(string Key, string Words)> choices = [];
     private List<FundAmount> funds = [];
-    private RecurringItem? paycheck;
+    private Paycheck? paycheck;
     private BudgetDates? current;
     private string choice = "";
     private DateOnly start;
@@ -100,17 +106,15 @@
     // Only once, so nothing someone is choosing changes when the bank sends something.
     protected override void OnInitialized()
     {
-        paycheck = Paycheck.Of(Data, Clock.Today);
+        paycheck = Paycheck.Of(Data, Found, Clock.Today);
         current = Accounts[0].BudgetDates.MaxBy(dates => dates.Start);
-        length = current?.Length ?? Accounts[0].FundLength ?? (paycheck is null ? BudgetLength.TwoWeeks : Paycheck.Length(paycheck, Clock.Today));
+        length = current?.Length ?? paycheck?.Length ?? BudgetLength.TwoWeeks;
         start = Clock.Today;
         if (current is not null) choices.Add(("keep", $"Keep what you have: from {Show.FullDay(current.Start)}, {Show.AtATime(current.Length)}"));
         if (paycheck is not null)
         {
-            var due = paycheck.TermsOn(Clock.Today).Schedule;
-            // One added by hand begins with its next date, but it must have come before that too.
-            var before = due.First <= Clock.Today ? due : new Rhythm(due.Repeats, due.First, due.SecondDay).From(Clock.Today.AddMonths(-2));
-            if (before.Between(Clock.Today.AddMonths(-2), Clock.Today).LastOrDefault() is { DayNumber: > 0 } last) choices.Add(($"{last:yyyy-MM-dd}", $"Now, with the last paycheck on {Show.Day(last)}"));
+            var due = paycheck.Schedule;
+            if (due.Between(Clock.Today.AddMonths(-2), Clock.Today).LastOrDefault() is { DayNumber: > 0 } last) choices.Add(($"{last:yyyy-MM-dd}", $"Now, with the last paycheck on {Show.Day(last)}"));
             if (due.Between(Clock.Today.AddDays(1), Clock.Today.AddMonths(2)).FirstOrDefault() is { DayNumber: > 0 } next) choices.Add(($"{next:yyyy-MM-dd}", $"With the next paycheck, {Show.Day(next)}"));
         }
         choices.Add(("other", "Another day"));
@@ -150,11 +154,11 @@
         {
             var to = own.TryGetValue(account.Id, out var dates) ? dates.Length : Chosen.Length;
             if (account.LengthNow is not { } from || from == to) return [];
-            return Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && item.FromAccountId == account.Id && (item.EndsOn is null || item.EndsOn >= Clock.Today) && item.TermsOn(Clock.Today).Schedule.Repeats == Repeats.EveryBudget)
+            return Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && item.FromAccountId == account.Id && (item.EndsOn is null || item.EndsOn >= Clock.Today) && item.LatestTerms.Schedule.Repeats == Repeats.EveryBudget)
                 .Select(item => had.Find(one => one.Item == item && one.To == to) ?? new FundAmount
                 {
-                    Item = item, From = from, To = to, Was = item.TermsOn(Clock.Today).Amount, Amount = item.TermsOn(Clock.Today).Amount,
-                    Pace = Math.Round(item.TermsOn(Clock.Today).Amount / Days(from) * Days(to) / 5) * 5,
+                    Item = item, From = from, To = to, Was = item.LatestTerms.Amount, Amount = item.LatestTerms.Amount,
+                    Pace = Math.Round(item.LatestTerms.Amount / Days(from) * Days(to) / 5) * 5,
                 });
         })];
     }
