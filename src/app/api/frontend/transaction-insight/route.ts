@@ -361,7 +361,17 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    if (recurringItemId !== undefined) txUpdate.matchedRecurringItem = recurringItemId || null
+    if (recurringItemId !== undefined) {
+      txUpdate.matchedRecurringItem = recurringItemId || null
+
+      // It no longer pays the planned item it was recorded for
+      if ((recurringItemId || null) !== getRelationId(tx.matchedRecurringItem)) {
+        await payload.delete({
+          collection: 'budget-items',
+          where: { transaction: { equals: transactionId } },
+        })
+      }
+    }
 
     const expectedRuleState = getExpectedRuleState(
       tx as unknown as Record<string, unknown>,

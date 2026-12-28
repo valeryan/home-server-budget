@@ -53,6 +53,17 @@ fund's category plus whatever is left of the fund. Overspending counts in full.
 
 Budgets define a date-bounded planning period for a specific account.
 
+A budget automation creates them. A new budget starts on each day of its schedule, and runs until
+the day before the next one. If the schedule changes, current and future budgets with nothing
+recorded in them are replaced. Budgets in use keep their dates, and a short one can follow to lead
+into the new dates.
+
+A budget plans a recurring item once for every time it falls in the period. Each linked
+transaction settles one of those, the one closest to its date, or to the due date it was recorded
+for. A payment up to five days outside a budget can settle an item in it.
+
+A planned budget starts from the projected balance of the one before it.
+
 Important fields include:
 
 - `name`

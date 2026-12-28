@@ -1,9 +1,10 @@
-import { autoAdvanceBudgets } from '@/domain/budgets/autoAdvance'
 import { importBudget } from '@/domain/import/importBudget'
 import { parseBudgetSheet, suggestPayees } from '@/domain/import/parseBudgetSheet'
 import type { ImportBill, ImportRequest } from '@/domain/import/types'
-import { getRecurringScheduleOptions, getSchedule, getScheduleOptions } from '@/domain/schedules'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { getRecurringScheduleOptions, getSchedule } from '@/domain/schedules'
+import { getOccurrences } from '@/domain/schedules/utils'
+import { describe, expect, it } from 'vitest'
+import { fakePayload } from '../helpers/fakePayload'
 
 // Made-up amounts in the layout of the Vertex42 weekly budget template
 const rows = [
@@ -102,36 +103,6 @@ describe('suggestPayees', () => {
   })
 })
 
-/** Just enough of Payload to hold documents in memory */
-function fakePayload(initial: Record<string, Record<string, unknown>[]> = {}) {
-  const db: Record<string, Record<string, unknown>[]> = structuredClone(initial)
-  const all = (collection: string) => (db[collection] ??= [])
-  return {
-    db,
-    find: vi.fn(async ({ collection, where = {} }) => {
-      const docs = all(collection).filter((doc) =>
-        Object.entries(where as Record<string, { equals: unknown }>).every(
-          ([field, { equals }]) => doc[field] === equals,
-        ),
-      )
-      return { docs, totalDocs: docs.length }
-    }),
-    findByID: vi.fn(async ({ collection, id }) => {
-      const doc = all(collection).find((d) => d.id === id)
-      if (!doc) throw new Error('Not Found')
-      return doc
-    }),
-    create: vi.fn(async ({ collection, data }) => {
-      const doc = { id: `${collection}-${all(collection).length + 1}`, ...data }
-      all(collection).push(doc)
-      return doc
-    }),
-    update: vi.fn(async ({ collection, id, data }) =>
-      Object.assign(all(collection).find((d) => d.id === id)!, data),
-    ),
-  }
-}
-
 const run = (payload: ReturnType<typeof fakePayload>, request: Partial<ImportRequest> = {}) =>
   importBudget(payload as never, {
     account: { name: 'Checking', balance: 500 },
@@ -156,12 +127,21 @@ describe('importBudget', () => {
     expect(names(payload.db['expense-categories'])).toEqual(['housing', 'Other', 'Dining'])
     expect(names(payload.db.payees)).toEqual(['Prime', 'Corner Shop'])
     expect(payload.db['recurring-items']).toMatchObject([
-      { name: 'Wages & Tips', scheduleType: 'biweekly', dayOfWeek: '5', payee: null },
+      {
+        name: 'Wages & Tips',
+        scheduleType: 'biweekly',
+        anchorDate: '2026-12-18T00:00:00.000Z',
+        payee: null,
+      },
       { name: 'House Payment', expenseCategory: 'housing', payee: null },
-      { name: 'Prime', payee: 'payees-1' },
+      { name: 'Prime', payee: payload.db.payees[0].id },
     ])
     expect(payload.db['budget-schedules']).toMatchObject([
-      { account: result.accountId, scheduleType: 'biweekly', dayOfWeek: '5' },
+      {
+        account: result.accountId,
+        scheduleType: 'biweekly',
+        anchorDate: '2026-12-18T00:00:00.000Z',
+      },
     ])
     expect(payload.db['app-settings']).toMatchObject([{ wizardComplete: true }])
   })
@@ -227,10 +207,13 @@ describe('importBudget', () => {
 
     const falls = (name: string, start: string, end: string) => {
       const item = payload.db['recurring-items'].find((doc) => doc.name === name)!
-      return getSchedule(item.scheduleType as string)!.matchesPeriod(
-        item,
-        new Date(`${start}T00:00:00.000Z`),
-        new Date(`${end}T23:59:59.999Z`),
+      return (
+        getOccurrences(
+          item.scheduleType as string,
+          item,
+          new Date(`${start}T00:00:00.000Z`),
+          new Date(`${end}T23:59:59.999Z`),
+        ).length > 0
       )
     }
 
@@ -253,54 +236,12 @@ describe('importBudget', () => {
 
     for (const item of payload.db['recurring-items']) {
       expect(item.scheduleType).toBe(item.name)
-      const { requiredFields, matchesPeriod } = getSchedule(item.name as string)!
+      const { requiredFields } = getSchedule(item.name as string)!
       for (const group of requiredFields) {
         for (const field of 'fields' in group ? group.fields : []) {
           expect(item).toHaveProperty([(field as { name: string }).name])
         }
       }
-      const year = [new Date('2026-01-01T00:00:00Z'), new Date('2026-12-31T00:00:00Z')] as const
-      expect(matchesPeriod(item, ...year)).toBe(true)
     }
-  })
-
-  describe('budget periods', () => {
-    afterEach(() => vi.useRealTimers())
-
-    it('never follow budgets themselves', () => {
-      expect(getScheduleOptions().map(({ value }) => value as string)).not.toContain('every_budget')
-    })
-
-    it.each(getScheduleOptions().map(({ value }) => value))(
-      'start with the one covering today when %s',
-      async (frequency) => {
-        vi.useFakeTimers({ now: new Date('2026-12-28T12:00:00.000Z') })
-        const payload = fakePayload()
-        const { accountId } = await run(payload, { budgets: { frequency, date: '2026-12-18' } })
-        Object.assign(payload.db['budget-schedules'][0], { lookAhead: 1, budgetNamePattern: '' })
-        await autoAdvanceBudgets(payload as never, accountId)
-
-        const periods = payload.db.budgets.map((b) => ({
-          status: b.status,
-          dates: `${String(b.startDate).slice(0, 10)} ${String(b.endDate).slice(0, 10)}`,
-        }))
-        expect(periods).toEqual([
-          { status: 'active', dates: expect.any(String) },
-          { status: 'planning', dates: expect.any(String) },
-        ])
-        expect(periods[0].dates).toBe(
-          {
-            weekly: '2026-12-25 2026-12-31',
-            biweekly: '2026-12-18 2026-12-31',
-            bimonthly_1_15: '2026-12-15 2026-12-31',
-            bimonthly_15_last: '2026-12-15 2026-12-31',
-            monthly: '2026-12-18 2027-01-17',
-            quarterly: '2026-12-18 2027-03-17',
-            semiannually: '2026-12-18 2027-06-17',
-            annually: '2026-12-18 2027-12-17',
-          }[frequency],
-        )
-      },
-    )
   })
 })

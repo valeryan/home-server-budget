@@ -106,7 +106,8 @@ export function UpcomingItemsCard({
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     budgetId,
-                    recurringItemId: activeItem.id,
+                    recurringItemId: activeItem.recurringItemId,
+                    dueDate: activeItem.dueDate,
                     date: String(formData.get('date') || ''),
                     amount: Number(formData.get('amount') || activeItem.amount),
                     notes: String(formData.get('notes') || ''),

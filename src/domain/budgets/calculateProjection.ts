@@ -1,7 +1,8 @@
-import { getSchedule } from '@/domain/schedules'
-import { getFirstOccurrenceDate } from '@/domain/schedules/utils'
+import { settleOccurrences, SETTLE_LOOKAROUND_DAYS } from '@/domain/budgets/settleOccurrences'
+import type { RecurringLink } from '@/domain/budgets/settleOccurrences'
 import { calculateStartingBalance } from '@/domain/budgets/calculateStartingBalance'
 import type { BudgetItem, BudgetProjection, TransferItem } from '@/domain/budgets/types'
+import { addDays, getOccurrences } from '@/domain/schedules/utils'
 import type { Payload } from 'payload'
 
 type NamedRelation = { id: string; name?: string } | string | null | undefined
@@ -49,30 +50,6 @@ export async function calculateBudgetProjection(
     periodStart,
   )
 
-  const actualizedRecurringItemIds = new Set<string>()
-  // Transactions recorded against a budget item, mapped to that item's recurring item
-  const budgetItemTransactions = new Map<string, string>()
-
-  if (budgetId) {
-    const budgetItems = await payload.find({
-      collection: 'budget-items',
-      where: {
-        and: [{ budget: { equals: budgetId } }, { isActualized: { equals: true } }],
-      },
-      limit: 1000,
-    })
-
-    budgetItems.docs.forEach((budgetItem) => {
-      const recurringItemId = getRelationId(budgetItem.recurringItem)
-      if (recurringItemId) {
-        actualizedRecurringItemIds.add(recurringItemId)
-
-        const transactionId = getRelationId(budgetItem.transaction)
-        if (transactionId) budgetItemTransactions.set(transactionId, recurringItemId)
-      }
-    })
-  }
-
   const recurringItems = await payload.find({
     collection: 'recurring-items',
     where: {
@@ -91,12 +68,17 @@ export async function calculateBudgetProjection(
     limit: 1000,
   })
 
-  const transactions = await payload.find({
+  // Bills are often paid a few days early or late, so look a little beyond the period
+  const nearbyTransactions = await payload.find({
     collection: 'transactions',
     where: {
       and: [
-        { date: { greater_than_equal: periodStart.toISOString() } },
-        { date: { less_than_equal: periodEnd.toISOString() } },
+        {
+          date: {
+            greater_than_equal: addDays(periodStart, -SETTLE_LOOKAROUND_DAYS).toISOString(),
+          },
+        },
+        { date: { less_than_equal: addDays(periodEnd, SETTLE_LOOKAROUND_DAYS).toISOString() } },
         {
           or: [
             { account: { equals: accountId } },
@@ -107,6 +89,48 @@ export async function calculateBudgetProjection(
     },
     depth: 1,
     limit: 1000,
+  })
+
+  const transactions = nearbyTransactions.docs.filter((transaction) => {
+    const date = new Date(transaction.date)
+    return date >= periodStart && date <= periodEnd
+  })
+
+  // Transactions entered against a planned item, which know the due date they were for
+  const recordedItems = await payload.find({
+    collection: 'budget-items',
+    where: {
+      and: [
+        { isActualized: { equals: true } },
+        {
+          or: [
+            { transaction: { in: nearbyTransactions.docs.map((transaction) => transaction.id) } },
+            ...(budgetId ? [{ budget: { equals: budgetId } }] : []),
+          ],
+        },
+      ],
+    },
+    depth: 0,
+    limit: 1000,
+  })
+
+  const recordedByTransaction = new Map<string, string>()
+  const links: RecurringLink[] = []
+
+  recordedItems.docs.forEach(({ recurringItem, transaction, dueDate }) => {
+    const recurringItemId = getRelationId(recurringItem)
+    if (!recurringItemId) return
+
+    const transactionId = getRelationId(transaction)
+    if (transactionId) recordedByTransaction.set(transactionId, recurringItemId)
+    links.push({ recurringItemId, date: new Date(dueDate) })
+  })
+
+  nearbyTransactions.docs.forEach(({ id, date, matchedRecurringItem }) => {
+    const recurringItemId = getRelationId(matchedRecurringItem)
+    if (recurringItemId && !recordedByTransaction.has(id)) {
+      links.push({ recurringItemId, date: new Date(date) })
+    }
   })
 
   let income = 0
@@ -123,13 +147,9 @@ export async function calculateBudgetProjection(
   const plannedExpenseItems: BudgetItem[] = []
   const plannedTransferItems: TransferItem[] = []
 
-  transactions.docs.forEach((transaction) => {
+  transactions.forEach((transaction) => {
     const transactionAccountId = getRelationId(transaction.account)
     const matchedRecurringItemId = getRelationId(transaction.matchedRecurringItem)
-
-    if (matchedRecurringItemId) {
-      actualizedRecurringItemIds.add(matchedRecurringItemId)
-    }
 
     if (transaction.type === 'income') {
       income += transaction.amount
@@ -201,135 +221,130 @@ export async function calculateBudgetProjection(
   })
 
   recurringItems.docs.forEach((item) => {
-    const schedule = getSchedule(item.scheduleType)
-    if (!schedule) return
-
-    const matchesPeriod = schedule.matchesPeriod(
-      item as unknown as Record<string, unknown>,
+    const occurrences = settleOccurrences({
+      occurrences: (start, end) =>
+        getOccurrences(item.scheduleType, item as unknown as Record<string, unknown>, start, end),
+      hasOwnDates: item.scheduleType !== 'every_budget',
+      dates: links.filter((link) => link.recurringItemId === item.id).map((link) => link.date),
       periodStart,
       periodEnd,
-    )
+    })
 
-    if (!matchesPeriod) return
+    occurrences.forEach(({ date, settled }) => {
+      const dueDate = date.toISOString()
+      const id = `${item.id}:${dueDate.slice(0, 10)}`
 
-    const firstOccurrence = getFirstOccurrenceDate(
-      item.scheduleType,
-      item as unknown as Record<string, unknown>,
-      periodStart,
-      periodEnd,
-    )
-    const dueDate = firstOccurrence ? firstOccurrence.toISOString() : null
+      if (item.itemType === 'income') {
+        const plannedItem: BudgetItem = {
+          id,
+          name: item.name,
+          amount: item.amount,
+          categoryId: getRelationId(item.incomeCategory),
+          categoryName: getRelationName(item.incomeCategory),
+          payeeId: getRelationId(item.payee),
+          payeeName: getRelationName(item.payee),
+          dueDate,
+          isActual: false,
+          recurringItemId: item.id,
+          recurringMode: 'single',
+        }
 
-    if (item.itemType === 'income') {
-      const plannedItem: BudgetItem = {
-        id: item.id,
-        name: item.name,
-        amount: item.amount,
-        categoryId: getRelationId(item.incomeCategory),
-        categoryName: getRelationName(item.incomeCategory),
-        payeeId: getRelationId(item.payee),
-        payeeName: getRelationName(item.payee),
-        dueDate,
-        isActual: false,
-        recurringItemId: item.id,
-        recurringMode: 'single',
-      }
+        plannedIncomeItems.push(plannedItem)
 
-      plannedIncomeItems.push(plannedItem)
+        if (settled) return
 
-      if (actualizedRecurringItemIds.has(item.id)) return
-
-      income += item.amount
-      incomeCount++
-      incomeItems.push(plannedItem)
-      return
-    }
-
-    if (item.itemType === 'expense') {
-      const recurringMode = getRecurringExpenseMode(
-        (item as unknown as { expenseMode?: unknown }).expenseMode,
-      )
-      const plannedItem: BudgetItem = {
-        id: item.id,
-        name: item.name,
-        amount: item.amount,
-        categoryId: getRelationId(item.expenseCategory),
-        categoryName: getRelationName(item.expenseCategory),
-        payeeId: getRelationId(item.payee),
-        payeeName: getRelationName(item.payee),
-        dueDate,
-        isActual: false,
-        recurringItemId: item.id,
-        recurringMode,
-      }
-
-      plannedExpenseItems.push(plannedItem)
-
-      if (recurringMode === 'fund') {
-        // Counted per category below, once actual spending is known
+        income += item.amount
+        incomeCount++
+        incomeItems.push(plannedItem)
         return
       }
 
-      if (actualizedRecurringItemIds.has(item.id)) return
+      if (item.itemType === 'expense') {
+        const recurringMode = getRecurringExpenseMode(
+          (item as unknown as { expenseMode?: unknown }).expenseMode,
+        )
+        const plannedItem: BudgetItem = {
+          id,
+          name: item.name,
+          amount: item.amount,
+          categoryId: getRelationId(item.expenseCategory),
+          categoryName: getRelationName(item.expenseCategory),
+          payeeId: getRelationId(item.payee),
+          payeeName: getRelationName(item.payee),
+          dueDate,
+          isActual: false,
+          recurringItemId: item.id,
+          recurringMode,
+        }
 
-      expenses += item.amount
-      expenseCount++
-      expenseItems.push(plannedItem)
-      return
-    }
+        plannedExpenseItems.push(plannedItem)
 
-    const fromAccountId = getRelationId(item.fromAccount)
-    const toAccountId = getRelationId(item.toAccount)
+        if (recurringMode === 'fund') {
+          // Counted per category below, once actual spending is known
+          return
+        }
 
-    if (fromAccountId === accountId) {
-      const plannedTransfer: TransferItem = {
-        id: item.id,
-        name: item.name,
-        amount: item.amount,
-        direction: 'out',
-        otherAccountId: toAccountId,
-        otherAccountName: getRelationName(item.toAccount),
-        dueDate,
-        isActual: false,
-        recurringItemId: item.id,
-      }
+        if (settled) return
 
-      plannedTransferItems.push(plannedTransfer)
-
-      if (!actualizedRecurringItemIds.has(item.id)) {
         expenses += item.amount
-        transferOutCount++
-        transferItems.push(plannedTransfer)
-      }
-    }
-
-    if (toAccountId === accountId) {
-      const plannedTransfer: TransferItem = {
-        id: item.id,
-        name: item.name,
-        amount: item.amount,
-        direction: 'in',
-        otherAccountId: fromAccountId,
-        otherAccountName: getRelationName(item.fromAccount),
-        dueDate,
-        isActual: false,
-        recurringItemId: item.id,
+        expenseCount++
+        expenseItems.push(plannedItem)
+        return
       }
 
-      plannedTransferItems.push(plannedTransfer)
+      const fromAccountId = getRelationId(item.fromAccount)
+      const toAccountId = getRelationId(item.toAccount)
 
-      if (!actualizedRecurringItemIds.has(item.id)) {
-        income += item.amount
-        transferInCount++
-        transferItems.push(plannedTransfer)
+      if (fromAccountId === accountId) {
+        const plannedTransfer: TransferItem = {
+          id,
+          name: item.name,
+          amount: item.amount,
+          direction: 'out',
+          otherAccountId: toAccountId,
+          otherAccountName: getRelationName(item.toAccount),
+          dueDate,
+          isActual: false,
+          recurringItemId: item.id,
+        }
+
+        plannedTransferItems.push(plannedTransfer)
+
+        if (!settled) {
+          expenses += item.amount
+          transferOutCount++
+          transferItems.push(plannedTransfer)
+        }
       }
-    }
+
+      if (toAccountId === accountId) {
+        const plannedTransfer: TransferItem = {
+          id,
+          name: item.name,
+          amount: item.amount,
+          direction: 'in',
+          otherAccountId: fromAccountId,
+          otherAccountName: getRelationName(item.fromAccount),
+          dueDate,
+          isActual: false,
+          recurringItemId: item.id,
+        }
+
+        plannedTransferItems.push(plannedTransfer)
+
+        if (!settled) {
+          income += item.amount
+          transferInCount++
+          transferItems.push(plannedTransfer)
+        }
+      }
+    })
   })
 
   // A fund reserves money for a category. Spending from it is already counted as
   // actual expenses, so only the unspent part is added. Overspending adds nothing.
   const fundItems = plannedExpenseItems.filter((item) => item.recurringMode === 'fund')
-  const fundIds = new Set(fundItems.map((item) => item.id))
+  const fundIds = new Set(fundItems.map((item) => item.recurringItemId))
   const fundTotals = new Map<string | null, number>()
 
   fundItems.forEach((item) => {
@@ -341,7 +356,7 @@ export async function calculateBudgetProjection(
       .filter((item) => {
         if (!item.isActual || !categoryId || item.categoryId !== categoryId) return false
         // Transactions that pay a specific recurring bill don't draw from the fund
-        const billId = item.recurringItemId || budgetItemTransactions.get(item.id)
+        const billId = item.recurringItemId || recordedByTransaction.get(item.id)
         return !billId || fundIds.has(billId)
       })
       .reduce((sum, item) => sum + item.amount, 0)

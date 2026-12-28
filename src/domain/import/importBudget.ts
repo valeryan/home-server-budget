@@ -23,10 +23,9 @@ function scheduleFields<T extends ScheduleType>(scheduleType: T, day: string) {
   switch (scheduleType as ScheduleType) {
     case 'weekly':
       return { scheduleType, dayOfWeek }
-    case 'biweekly':
-      return { scheduleType, anchorDate: anchorDate(), dayOfWeek }
     case 'monthly':
       return { scheduleType, dayOfMonth }
+    case 'biweekly':
     case 'quarterly':
     case 'semiannually':
       return { scheduleType, anchorDate: anchorDate() }

@@ -2,19 +2,12 @@
  * Schedule Registry
  *
  * This is the single source of truth for all supported schedule types.
- * Each schedule defines:
- * 1. What fields it needs (shown conditionally in the UI)
- * 2. How to determine if a recurring item belongs in a budget period
+ * Each schedule defines what fields it needs (shown conditionally in the UI).
+ * getOccurrences in utils.ts works out the days each one falls on.
  */
 
 import type { Field } from 'payload'
 import type { DatedScheduleType, ScheduleDefinition, ScheduleType } from '@/domain/schedules/types'
-import {
-  getDayOfWeek,
-  getLastDayOfMonth,
-  getWeeksBetween,
-  isDateInRange,
-} from '@/domain/schedules/utils'
 
 // Reusable option constants - exported for use in index.ts
 export const DAYS_OF_WEEK_OPTIONS = [
@@ -50,26 +43,12 @@ export const DAYS_OF_MONTH_OPTIONS = [
   { label: '31st or Last day of month', value: 'last' },
 ]
 
-// Type guard to access schedule data safely
-interface ItemWithScheduleData {
-  dayOfWeek?: string
-  anchorDate?: string
-  dayOfMonth?: string | number
-  month?: string
-}
-
-// Helper to read schedule fields from the recurring item record
-function getScheduleData(item: ItemWithScheduleData) {
-  return item
-}
-
 export const SCHEDULES: Record<string, ScheduleDefinition> = {
   every_budget: {
     type: 'every_budget',
     name: 'Every budget',
     description: 'Occurs once in every budget period',
     requiredFields: [],
-    matchesPeriod: () => true,
   },
 
   weekly: {
@@ -93,27 +72,12 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
         ],
       },
     ],
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      const data = itemData as ItemWithScheduleData
-      const scheduleData = getScheduleData(data)
-      const dayOfWeek = parseInt(scheduleData?.dayOfWeek || '0')
-
-      // Check each day in the period to see if it matches the target day of week
-      const current = new Date(periodStart)
-      while (current <= periodEnd) {
-        if (getDayOfWeek(current) === dayOfWeek) {
-          return true
-        }
-        current.setDate(current.getDate() + 1)
-      }
-      return false
-    },
   },
 
   biweekly: {
     type: 'biweekly',
     name: 'Bi-weekly',
-    description: 'Occurs every two weeks on a specific day',
+    description: 'Occurs every two weeks, counted from a date',
     requiredFields: [
       {
         name: 'scheduleData',
@@ -124,45 +88,15 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
             type: 'date',
             required: true,
             admin: {
-              description:
-                'When did/will this bi-weekly cycle start? (e.g., your first paycheck date)',
+              description: 'Any day it happens. It repeats every two weeks from there.',
               date: {
                 pickerAppearance: 'dayOnly',
               },
             },
           },
-          {
-            name: 'dayOfWeek',
-            type: 'select',
-            required: true,
-            options: DAYS_OF_WEEK_OPTIONS,
-            admin: {
-              description: 'Which day of the week does this occur?',
-            },
-          },
         ],
       },
     ],
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      const data = itemData as ItemWithScheduleData
-      const scheduleData = getScheduleData(data)
-      const anchorDate = new Date(scheduleData?.anchorDate || new Date())
-      const dayOfWeek = parseInt(scheduleData?.dayOfWeek || '0')
-
-      // Check each occurrence of the target day of week in the period
-      const current = new Date(periodStart)
-      while (current <= periodEnd) {
-        if (getDayOfWeek(current) === dayOfWeek) {
-          // Is this date a bi-weekly interval from the anchor?
-          const weeksBetween = getWeeksBetween(anchorDate, current)
-          if (weeksBetween % 2 === 0) {
-            return true
-          }
-        }
-        current.setDate(current.getDate() + 1)
-      }
-      return false
-    },
   },
 
   monthly: {
@@ -186,41 +120,6 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
         ],
       },
     ],
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      const data = itemData as ItemWithScheduleData
-      const scheduleData = getScheduleData(data)
-      const dayOfMonth = scheduleData?.dayOfMonth
-
-      // Check each month that overlaps with the period
-      const current = new Date(periodStart)
-      const monthsChecked = new Set<string>()
-
-      while (current <= periodEnd) {
-        const monthKey = `${current.getFullYear()}-${current.getMonth()}`
-
-        if (!monthsChecked.has(monthKey)) {
-          monthsChecked.add(monthKey)
-
-          let targetDate: Date
-          if (dayOfMonth === 'last') {
-            targetDate = getLastDayOfMonth(current.getFullYear(), current.getMonth())
-          } else {
-            targetDate = new Date(
-              current.getFullYear(),
-              current.getMonth(),
-              parseInt(String(dayOfMonth || '1')),
-            )
-          }
-
-          if (isDateInRange(targetDate, periodStart, periodEnd)) {
-            return true
-          }
-        }
-
-        current.setDate(current.getDate() + 1)
-      }
-      return false
-    },
   },
 
   bimonthly_1_15: {
@@ -228,32 +127,6 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
     name: 'Bi-monthly (1st and 15th)',
     description: 'Occurs on the 1st and 15th of each month',
     requiredFields: [], // No additional fields needed
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      // Check each month that overlaps with the period
-      const current = new Date(periodStart)
-      const monthsChecked = new Set<string>()
-
-      while (current <= periodEnd) {
-        const monthKey = `${current.getFullYear()}-${current.getMonth()}`
-
-        if (!monthsChecked.has(monthKey)) {
-          monthsChecked.add(monthKey)
-
-          const first = new Date(current.getFullYear(), current.getMonth(), 1)
-          const fifteenth = new Date(current.getFullYear(), current.getMonth(), 15)
-
-          if (
-            isDateInRange(first, periodStart, periodEnd) ||
-            isDateInRange(fifteenth, periodStart, periodEnd)
-          ) {
-            return true
-          }
-        }
-
-        current.setDate(current.getDate() + 1)
-      }
-      return false
-    },
   },
 
   bimonthly_15_last: {
@@ -261,32 +134,6 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
     name: 'Bi-monthly (15th and last day)',
     description: 'Occurs on the 15th and last day of each month',
     requiredFields: [], // No additional fields needed
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      // Check each month that overlaps with the period
-      const current = new Date(periodStart)
-      const monthsChecked = new Set<string>()
-
-      while (current <= periodEnd) {
-        const monthKey = `${current.getFullYear()}-${current.getMonth()}`
-
-        if (!monthsChecked.has(monthKey)) {
-          monthsChecked.add(monthKey)
-
-          const fifteenth = new Date(current.getFullYear(), current.getMonth(), 15)
-          const lastDay = getLastDayOfMonth(current.getFullYear(), current.getMonth())
-
-          if (
-            isDateInRange(fifteenth, periodStart, periodEnd) ||
-            isDateInRange(lastDay, periodStart, periodEnd)
-          ) {
-            return true
-          }
-        }
-
-        current.setDate(current.getDate() + 1)
-      }
-      return false
-    },
   },
 
   quarterly: {
@@ -312,29 +159,6 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
         ],
       },
     ],
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      const data = itemData as ItemWithScheduleData
-      const scheduleData = getScheduleData(data)
-      const anchorDate = new Date(scheduleData?.anchorDate || new Date())
-
-      // Check if any quarterly occurrence falls in the period
-      const checkDate = new Date(anchorDate)
-
-      // Go back far enough to catch any occurrence before periodStart
-      while (checkDate > periodStart) {
-        checkDate.setMonth(checkDate.getMonth() - 3)
-      }
-
-      // Now move forward checking each quarterly occurrence
-      while (checkDate <= periodEnd) {
-        if (isDateInRange(checkDate, periodStart, periodEnd)) {
-          return true
-        }
-        checkDate.setMonth(checkDate.getMonth() + 3)
-      }
-
-      return false
-    },
   },
 
   semiannually: {
@@ -360,29 +184,6 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
         ],
       },
     ],
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      const data = itemData as ItemWithScheduleData
-      const scheduleData = getScheduleData(data)
-      const anchorDate = new Date(scheduleData?.anchorDate || new Date())
-
-      // Check if any semi-annual occurrence falls in the period
-      const checkDate = new Date(anchorDate)
-
-      // Go back far enough to catch any occurrence before periodStart
-      while (checkDate > periodStart) {
-        checkDate.setMonth(checkDate.getMonth() - 6)
-      }
-
-      // Now move forward checking each semi-annual occurrence
-      while (checkDate <= periodEnd) {
-        if (isDateInRange(checkDate, periodStart, periodEnd)) {
-          return true
-        }
-        checkDate.setMonth(checkDate.getMonth() + 6)
-      }
-
-      return false
-    },
   },
 
   annually: {
@@ -415,31 +216,6 @@ export const SCHEDULES: Record<string, ScheduleDefinition> = {
         ],
       },
     ],
-    matchesPeriod: (itemData, periodStart, periodEnd) => {
-      const data = itemData as ItemWithScheduleData
-      const scheduleData = getScheduleData(data)
-      const month = parseInt(scheduleData?.month || '1') - 1 // Convert to 0-indexed
-      const dayOfMonth = scheduleData?.dayOfMonth
-
-      // Check each year that might overlap with the period
-      const startYear = periodStart.getFullYear()
-      const endYear = periodEnd.getFullYear()
-
-      for (let year = startYear; year <= endYear; year++) {
-        let targetDate: Date
-        if (dayOfMonth === 'last') {
-          targetDate = getLastDayOfMonth(year, month)
-        } else {
-          targetDate = new Date(year, month, parseInt(String(dayOfMonth || '1')))
-        }
-
-        if (isDateInRange(targetDate, periodStart, periodEnd)) {
-          return true
-        }
-      }
-
-      return false
-    },
   },
 }
 

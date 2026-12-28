@@ -2,8 +2,7 @@
  * Schedule Type System
  *
  * This defines the types and interfaces for the schedule registry.
- * Each schedule type specifies what fields it needs and provides logic
- * to determine if a recurring item belongs in a given budget period.
+ * Each schedule type specifies what fields it needs.
  */
 
 import type { Field } from 'payload'
@@ -31,14 +30,6 @@ export interface ScheduleDefinition {
    * These will be conditionally shown in the Payload UI.
    */
   requiredFields: Field[]
-  /**
-   * Determines if a recurring item with this schedule belongs in the given budget period.
-   * @param itemData - The recurring item data (includes schedule-specific fields)
-   * @param periodStart - Start date of the budget period
-   * @param periodEnd - End date of the budget period
-   * @returns true if the item should be included in this period
-   */
-  matchesPeriod: (itemData: Record<string, unknown>, periodStart: Date, periodEnd: Date) => boolean
 }
 
 /**
@@ -51,8 +42,7 @@ export interface WeeklyScheduleData {
 
 export interface BiweeklyScheduleData {
   scheduleType: 'biweekly'
-  anchorDate: string // ISO date string - when did this bi-weekly cycle start?
-  dayOfWeek: number // 0-6 (Sunday-Saturday)
+  anchorDate: string // ISO date string - any day it happens
 }
 
 export interface MonthlyScheduleData {

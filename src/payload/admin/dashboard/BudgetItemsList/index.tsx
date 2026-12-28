@@ -50,10 +50,12 @@ export const BudgetItemsList: React.FC<BudgetItemsListProps> = ({
     setRecording((prev) => ({ ...prev, [itemId]: true }))
 
     try {
+      const isIncomingTransfer = 'direction' in item && item.direction === 'in'
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const transactionData: any = {
         date: new Date(formData.date).toISOString(),
-        account: accountId,
+        account: isIncomingTransfer ? item.otherAccountId : accountId,
+        matchedRecurringItem: item.recurringItemId,
         type: itemType,
         description: item.name,
         amount: parseFloat(formData.amount),
@@ -73,7 +75,7 @@ export const BudgetItemsList: React.FC<BudgetItemsListProps> = ({
         }
       } else if (itemType === 'transfer' && 'otherAccountId' in item) {
         transactionData.transferDetails = {
-          toAccount: item.otherAccountId,
+          toAccount: isIncomingTransfer ? accountId : item.otherAccountId,
         }
       }
 
@@ -96,14 +98,6 @@ export const BudgetItemsList: React.FC<BudgetItemsListProps> = ({
 
       // Create a budget item record to track this actualization
       if (transactionId) {
-        console.log('Creating budget item:', {
-          budget: budgetId,
-          recurringItem: itemId,
-          dueDate: formData.date,
-          isActualized: true,
-          transaction: transactionId,
-        })
-
         const budgetItemResponse = await fetch('/api/budget-items', {
           method: 'POST',
           headers: {
@@ -111,8 +105,8 @@ export const BudgetItemsList: React.FC<BudgetItemsListProps> = ({
           },
           body: JSON.stringify({
             budget: budgetId,
-            recurringItem: itemId,
-            dueDate: formData.date,
+            recurringItem: item.recurringItemId,
+            dueDate: item.dueDate ?? formData.date,
             isActualized: true,
             transaction: transactionId,
           }),

@@ -233,7 +233,8 @@ export function SpendingActivity({
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     budgetId,
-                    recurringItemId: activeItem.id,
+                    recurringItemId: activeItem.recurringItemId,
+                    dueDate: activeItem.dueDate,
                     date: String(fd.get('date') || ''),
                     amount: Number(fd.get('amount') || activeItem.amount),
                     notes: String(fd.get('notes') || ''),

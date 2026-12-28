@@ -1223,7 +1223,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                               ...editRecurring,
                               scheduleType: nextType,
                               dayOfWeek:
-                                nextType === 'weekly' || nextType === 'biweekly'
+                                nextType === 'weekly'
                                   ? editRecurring.dayOfWeek || '0'
                                   : editRecurring.dayOfWeek,
                               anchorDate:
@@ -1254,8 +1254,7 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                     </div>
                   </div>
 
-                  {(editRecurring.scheduleType === 'weekly' ||
-                    editRecurring.scheduleType === 'biweekly') && (
+                  {editRecurring.scheduleType === 'weekly' && (
                     <div className={styles.formGridSingle}>
                       <div className="field-type select">
                         <label className="field-label">Day of Week</label>
@@ -1277,20 +1276,6 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                           </select>
                         </div>
                       </div>
-                      {editRecurring.scheduleType === 'biweekly' && (
-                        <div className="field-type date">
-                          <label className="field-label">Anchor Date</label>
-                          <input
-                            className="field-input"
-                            type="date"
-                            value={editRecurring.anchorDate || ''}
-                            onChange={(e) =>
-                              setEditRecurring({ ...editRecurring, anchorDate: e.target.value })
-                            }
-                            required
-                          />
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -1318,11 +1303,12 @@ export const WizardDashboard: React.FC<WizardDashboardProps> = ({
                     </div>
                   )}
 
-                  {(editRecurring.scheduleType === 'quarterly' ||
+                  {(editRecurring.scheduleType === 'biweekly' ||
+                    editRecurring.scheduleType === 'quarterly' ||
                     editRecurring.scheduleType === 'semiannually') && (
                     <div className={styles.formGridSingle}>
                       <div className="field-type date">
-                        <label className="field-label">Anchor Date</label>
+                        <label className="field-label">A Date It Happens</label>
                         <input
                           className="field-input"
                           type="date"

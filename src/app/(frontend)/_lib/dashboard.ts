@@ -51,6 +51,7 @@ export interface FrontendTransactionRow {
 
 export interface FrontendPlannedItem {
   id: string
+  recurringItemId: string | null | undefined
   kind: 'income' | 'expense' | 'transfer'
   direction: 'in' | 'out'
   name: string
@@ -175,6 +176,7 @@ function buildUpcomingItems(
       .filter((item) => !item.isActual)
       .map((item) => ({
         id: item.id,
+        recurringItemId: item.recurringItemId,
         kind: 'income' as const,
         direction: 'in' as const,
         name: item.name,
@@ -188,6 +190,7 @@ function buildUpcomingItems(
       .filter((item) => !item.isActual && item.recurringMode !== 'fund')
       .map((item) => ({
         id: item.id,
+        recurringItemId: item.recurringItemId,
         kind: 'expense' as const,
         direction: 'out' as const,
         name: item.name,
@@ -201,6 +204,7 @@ function buildUpcomingItems(
       .filter((item) => !item.isActual)
       .map((item) => ({
         id: item.id,
+        recurringItemId: item.recurringItemId,
         kind: 'transfer' as const,
         direction: item.direction,
         name: item.name,
@@ -451,22 +455,6 @@ export async function getFrontendDashboardData(args?: {
     [...budgets].reverse().find((budget) => budget.status === 'closed') ||
     null
 
-  const projection = selectedBudget
-    ? await calculateBudgetProjection(payload, {
-        accountId: selectedAccount.id,
-        budgetId: selectedBudget.id,
-        startDate: selectedBudget.startDate,
-        endDate: selectedBudget.endDate,
-      })
-    : null
-
-  const transactionLimit = args?.transactionLimit || 8
-  const startOfMonth = getStartOfMonth()
-  const endOfMonth = getEndOfMonth(startOfMonth)
-  const trendStart = new Date(
-    Date.UTC(startOfMonth.getUTCFullYear(), startOfMonth.getUTCMonth() - 5, 1, 0, 0, 0, 0),
-  )
-
   // When a budget is selected, scope transactions to that period only.
   // Extract the calendar date (UTC) from whatever was stored and rebuild as
   // UTC midnight so browser-timezone offsets in stored dates don't shift boundaries.
@@ -482,11 +470,27 @@ export async function getFrontendDashboardData(args?: {
   const budgetStart = selectedBudget ? toUtcDayStart(selectedBudget.startDate) : null
   const budgetEnd = selectedBudget ? toUtcDayEnd(selectedBudget.endDate) : null
 
-  // Apply active match rules before fetching transactions so the displayed
-  // budget period uses the latest rule matches.
+  // Apply active match rules before projecting or fetching transactions, so the
+  // displayed budget period uses the latest rule matches.
   if (budgetStart && budgetEnd) {
     await applyMatchRules(payload, selectedAccount.id, budgetStart, budgetEnd)
   }
+
+  const projection = selectedBudget
+    ? await calculateBudgetProjection(payload, {
+        accountId: selectedAccount.id,
+        budgetId: selectedBudget.id,
+        startDate: selectedBudget.startDate,
+        endDate: selectedBudget.endDate,
+      })
+    : null
+
+  const transactionLimit = args?.transactionLimit || 8
+  const startOfMonth = getStartOfMonth()
+  const endOfMonth = getEndOfMonth(startOfMonth)
+  const trendStart = new Date(
+    Date.UTC(startOfMonth.getUTCFullYear(), startOfMonth.getUTCMonth() - 5, 1, 0, 0, 0, 0),
+  )
 
   const [recentTransactionsResult, monthlyTransactionsResult, trendTransactionsResult] =
     await Promise.all([

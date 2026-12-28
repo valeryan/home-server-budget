@@ -274,7 +274,7 @@ export interface Account {
    */
   dayOfWeek?: ('0' | '1' | '2' | '3' | '4' | '5' | '6') | null;
   /**
-   * When did/will this bi-weekly cycle start? (e.g., your first paycheck date)
+   * Any day it happens. It repeats every two weeks from there.
    */
   anchorDate?: string | null;
   /**
@@ -475,7 +475,7 @@ export interface RecurringItem {
    */
   dayOfWeek?: ('0' | '1' | '2' | '3' | '4' | '5' | '6') | null;
   /**
-   * When did/will this bi-weekly cycle start? (e.g., your first paycheck date)
+   * Any day it happens. It repeats every two weeks from there.
    */
   anchorDate?: string | null;
   /**
@@ -629,7 +629,7 @@ export interface BudgetSchedule {
    */
   account: string | Account;
   /**
-   * How often to create new budget periods
+   * How often to create new budget periods. Changing this moves budgets that have nothing recorded in them. A budget already in use keeps its dates, and a short one may follow it.
    */
   scheduleType:
     | 'weekly'
@@ -645,7 +645,7 @@ export interface BudgetSchedule {
    */
   dayOfWeek?: ('0' | '1' | '2' | '3' | '4' | '5' | '6') | null;
   /**
-   * When did/will this bi-weekly cycle start? (e.g., your first paycheck date)
+   * Any day it happens. It repeats every two weeks from there.
    */
   anchorDate?: string | null;
   /**

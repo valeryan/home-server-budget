@@ -5,23 +5,6 @@ vi.mock('@/domain/budgets/calculateStartingBalance', () => ({
   calculateStartingBalance: vi.fn().mockResolvedValue(0),
 }))
 
-vi.mock('@/domain/schedules', () => ({
-  getSchedule: vi.fn(() => ({
-    matchesPeriod: () => true,
-  })),
-}))
-
-vi.mock('@/domain/schedules/utils', async () => {
-  const actual = await vi.importActual<typeof import('@/domain/schedules/utils')>(
-    '@/domain/schedules/utils',
-  )
-
-  return {
-    ...actual,
-    getFirstOccurrenceDate: vi.fn(() => new Date('2026-04-09T00:00:00.000Z')),
-  }
-})
-
 describe('calculateBudgetProjection', () => {
   const payload = {
     findByID: vi.fn(),
@@ -130,7 +113,7 @@ describe('calculateBudgetProjection', () => {
     expect(projection.items.income[0].isActual).toBe(true)
     expect(projection.items.income[0].recurringItemId).toBe('rec-1')
     expect(
-      projection.items.income.some((item) => item.isActual === false && item.id === 'rec-1'),
+      projection.items.income.some((item) => item.isActual === false && item.recurringItemId === 'rec-1'),
     ).toBe(false)
   })
 
@@ -170,7 +153,7 @@ describe('calculateBudgetProjection', () => {
 
     expect(projection.plannedItems.expenses).toHaveLength(1)
     expect(projection.plannedItems.expenses[0]).toMatchObject({
-      id: 'rec-fund',
+      recurringItemId: 'rec-fund',
       categoryName: 'Food',
       recurringMode: 'fund',
       isActual: false,
@@ -241,7 +224,7 @@ describe('calculateBudgetProjection', () => {
     const projection = await project(
       [fund('groceries', 400)],
       [spend('linked', 50, { matchedRecurringItem: { id: 'meal-kit' } }), spend('recorded', 25)],
-      [{ recurringItem: 'csa-box', transaction: 'recorded' }],
+      [{ recurringItem: 'csa-box', transaction: 'recorded', dueDate: '2026-04-09' }],
     )
     expect(projection.expenses).toBe(475)
   })
