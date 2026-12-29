@@ -34,6 +34,9 @@ public enum PatternKind
 
     /// <summary>It can be for different things, so each one waits for a person.</summary>
     AskEachTime,
+
+    /// <summary>It's planned on another account than it was paid from.</summary>
+    Elsewhere,
 }
 
 /// <summary>What someone said about something in the bank's history, so the setup guide doesn't suggest otherwise again.</summary>

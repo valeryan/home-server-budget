@@ -11,7 +11,8 @@ namespace HomeBudget.Suggestions;
 /// <param name="Item">A recurring item to add. Null when it's everyday spending, or belongs to one that is there.</param>
 /// <param name="Fund">The new fund its purchases count toward.</param>
 /// <param name="ItemId">The recurring item it belongs to, when that is there already. The item itself isn't changed.</param>
-public record Agreed(RuleForm Rule, ItemForm? Item = null, int? ItemId = null, NewFund? Fund = null, IReadOnlyList<string>? AlsoTexts = null);
+/// <param name="Seen">What it was found as. Needed when it's planned on another account than it was paid from so far.</param>
+public record Agreed(RuleForm Rule, ItemForm? Item = null, int? ItemId = null, NewFund? Fund = null, IReadOnlyList<string>? AlsoTexts = null, Pattern? Seen = null);
 
 /// <summary>A fund to add, for each budget of an account.</summary>
 /// <param name="Categories">What it covers, the main one first.</param>
@@ -54,6 +55,10 @@ public class WizardStore(IDbContextFactory<BudgetDb> databases, BudgetChanges ch
                 {
                     form = form with { SpendingFundId = added[fund] };
                 }
+
+                // Its history stays where it was, so it isn't found there again.
+                if (one.Seen is { IsMoneyIn: false } seen && form.RecurringItemId is { } id
+                    && await db.RecurringItems.AnyAsync(planned => planned.Id == id && planned.FromAccountId != seen.Account.Id)) await AnswerAsync(db, seen.Key, PatternKind.Elsewhere);
 
                 // The same text for a certain amount is more exact, so it has to be tried first.
                 var contains = RuleText.Clean(form.Contains);

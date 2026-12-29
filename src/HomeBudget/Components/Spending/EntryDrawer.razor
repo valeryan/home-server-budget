@@ -97,7 +97,7 @@
                     <select id="link" class="in" value="@link" @onchange="change => ChangeLink((string?)change.Value ?? string.Empty)">
                         <option value="">@(IsTransfer ? "Nothing, just moving money" : "None")</option>
                         @if (funds.Count > 0) { <optgroup label="@(type == MoneyType.Income ? "Give back to a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
-                        @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)</option> }</optgroup> }
+                        @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)@(IsElsewhere(one) ? $", planned from {one.Item.FromAccount?.Name}" : "")</option> }</optgroup> }
                     </select>
                 </div>
             }
@@ -269,7 +269,7 @@
     private RulePreview? preview;
 
     private bool IsTransfer => type == MoneyType.Transfer && fromId is not null && toId is not null;
-    private bool CanBeRule => linked is not null && lines is null;
+    private bool CanBeRule => linked is not null && lines is null && !(chosen?.Item is { FromAccountId: { } on } && on != fromId);
     private string Done => type switch { MoneyType.Income => "received", MoneyType.Transfer => "moved", _ => "paid" };
     private Occurrence? chosen => Due ?? due.Find(one => Key(one) == link);
     private decimal? planned => chosen?.Amount;
@@ -348,6 +348,7 @@
 
     private string Name(Transaction t) => t.RecurringItem?.Name ?? (t.IsTransfer ? $"Transfer to {t.ToAccount?.Name}" : t.Payee?.Name) ?? t.BankTransactions.FirstOrDefault()?.Description ?? "No payee";
     private string? AccountName(int? id) => Data.Accounts.Find(a => a.Id == id)?.Name;
+    private bool IsElsewhere(Occurrence one) => one.Item.FromAccountId is { } on && on != fromId;
     private static string Key(Occurrence one) => $"o{one.Item.Id}:{one.Scheduled:yyyy-MM-dd}";
     private static int? Id(object? value) => int.TryParse(value as string, out var id) ? id : null;
 
@@ -358,9 +359,9 @@
         var day = date ?? View.Today;
         var used = Transaction?.Lines.Select(line => line.SpendingFundId).ToHashSet() ?? [];
         funds = [.. Data.Items.Where(i => i.Kind == ItemKind.SpendingFund && i.FromAccountId == account && (i.EndsOn is null || i.EndsOn >= day || used.Contains(i.Id)))];
-        due = [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.FromAccountId == (type == MoneyType.Income ? null : fromId) && i.ToAccountId == (type == MoneyType.Expense ? null : toId))
-            .SelectMany(i => Data.Open(i, day, 35)).OrderBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
-        if (settled is not null && !due.Exists(one => Key(one) == Key(settled)) && settled.Item.FromAccountId == fromId && settled.Item.ToAccountId == toId) due.Insert(0, settled);
+        due = [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.TakesFrom(type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId))
+            .SelectMany(i => Data.Open(i, day, 35)).OrderBy(one => IsElsewhere(one)).ThenBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
+        if (settled is not null && !due.Exists(one => Key(one) == Key(settled)) && settled.Item.TakesFrom(fromId, toId)) due.Insert(0, settled);
         if (link.Length > 0 && Due is null && !funds.Exists(fund => $"l{fund.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
     }
 

@@ -29,6 +29,10 @@ public class Draft
     public Repeats Repeats { get; set; }
     public DateOnly? Next { get; set; }
 
+    /// <summary>The account it's planned on, which someone can choose. For income, the one it reaches.</summary>
+    public int AccountId { get; set; }
+    public bool IsElsewhere => AccountId != Finding.Pattern.Account.Id;
+
     /// <summary>Shown with everything that can be changed.</summary>
     public bool IsOpen { get; set; }
 
@@ -56,6 +60,7 @@ public class Draft
         Amount = pattern.Usual;
         Repeats = pattern.Rhythm?.Repeats ?? (suggestion.Type switch { MoneyType.Income => Repeats.NoSchedule, MoneyType.Transfer when pattern.Seen.Count > 2 => Repeats.EveryBudget, _ => Repeats.Monthly });
         Next = pattern.Rhythm?.Next ?? pattern.Last.Date.AddMonths(1);
+        AccountId = pattern.Account.Id;
         ItemId = finding.Existing?.Id;
     }
 
@@ -73,20 +78,20 @@ public class Draft
     }
 
     /// <summary>What to save. A new item starts counting from a day, such as the first budget.</summary>
-    public Agreed Agree(DateOnly since) => Describe(since) with { AlsoTexts = Finding.Pattern.AlsoTexts };
+    public Agreed Agree(DateOnly since) => Describe(since) with { AlsoTexts = Finding.Pattern.AlsoTexts, Seen = Finding.Pattern };
 
     private Agreed Describe(DateOnly since)
     {
         var (pattern, suggestion) = (Finding.Pattern, Finding.Suggestion);
         var rule = suggestion.Rule with { Name = Name, Payee = Payee, CategoryId = CategoryId, SpendingFundId = null, RecurringItemId = null, OtherAccountId = suggestion.Other?.Id };
         if (ItemId is not null) return new(rule, ItemId: ItemId);
-        if (Repeats == Repeats.NoSchedule) return new(rule, new(Name ?? "", ItemKind.Income, null, new Schedule { Repeats = Repeats, First = since }, null, null, null, pattern.Account.Id, CategoryId, null));
+        if (Repeats == Repeats.NoSchedule) return new(rule, new(Name ?? "", ItemKind.Income, null, new Schedule { Repeats = Repeats, First = since }, null, null, null, AccountId, CategoryId, null));
         if (Repeats == Repeats.EveryBudget) return new(rule, new(Name ?? "", ItemKind.Transfer, Amount, new Schedule { Repeats = Repeats, First = since }, null, null,
-            pattern.IsMoneyIn ? suggestion.Other?.Id : pattern.Account.Id, pattern.IsMoneyIn ? pattern.Account.Id : suggestion.Other?.Id, null, null));
+            pattern.IsMoneyIn ? suggestion.Other?.Id : AccountId, pattern.IsMoneyIn ? AccountId : suggestion.Other?.Id, null, null));
         if (Next is not { } next) throw new SetupProblem($"Enter when {Name} is due next.");
         var rhythm = pattern.Rhythm is { } found && found.Repeats == Repeats && found.Next == next ? found : new Rhythm(Repeats, next, OtherDay(Repeats, next));
         var kind = suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill };
-        var (from, to) = pattern.IsMoneyIn ? (suggestion.Other?.Id, (int?)pattern.Account.Id) : (pattern.Account.Id, suggestion.Other?.Id);
+        var (from, to) = pattern.IsMoneyIn ? (suggestion.Other?.Id, (int?)AccountId) : (AccountId, suggestion.Other?.Id);
         return new(rule, new(Name ?? "", kind, Amount, rhythm.From(since), null, null, from, to, CategoryId, null));
     }
 

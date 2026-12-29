@@ -9,7 +9,7 @@
         <button type="button" class="lr" aria-expanded="@(Draft.IsOpen ? "true" : "false")" @onclick="() => Draft.IsOpen = !Draft.IsOpen">
             <span class="grow"><b>@(item?.Name ?? Draft.Name ?? pattern.Text)</b>
                 <span class="sm mut">@(item is not null ? "You already have this one. Check it to have its payments matched from now on."
-                    : $"{Show.Label(Draft.Repeats)}{(Draft is { Repeats: not (Repeats.NoSchedule or Repeats.EveryBudget), Next: { } on } ? $", next on {Show.Day(on)}" : "")}. {(Draft.IsTransfer ? $"From {From} to {To}" : Data.Categories.Find(c => c.Id == Draft.CategoryId)?.Name ?? "Needs a category")}.{(Account is null || Draft.IsTransfer ? "" : $" {Account}.")}")</span>
+                    : $"{Show.Label(Draft.Repeats)}{(Draft is { Repeats: not (Repeats.NoSchedule or Repeats.EveryBudget), Next: { } on } ? $", next on {Show.Day(on)}" : "")}. {(Draft.IsTransfer ? $"From {From} to {To}" : Data.Categories.Find(c => c.Id == Draft.CategoryId)?.Name ?? "Needs a category")}.{(Account is null || Draft.IsTransfer ? "" : $" Paid from {Account}.")}")</span>
                 @if (Draft is { IsOn: false, IsTouched: false } && Draft.Finding.Doubt is { } doubt) { <span class="sm mut">Not checked: @doubt</span> }
                 @if (Into) { <span class="sm mut">Deposits from @pattern.Text go into @pattern.Account.Name</span> }</span>
             <span class="am @(pattern.IsMoneyIn ? "pos" : "")">@(item is null && Draft.Repeats == Repeats.NoSchedule ? "Varies" : Show.Money(item?.TermsOn(pattern.Last.Date).Amount ?? Draft.Amount ?? pattern.Usual))</span>
@@ -30,7 +30,7 @@
                 <div class="fd"><label for="@Id("item")">Is it one you already have?</label>
                     <select id="@Id("item")" class="in" value="@(Draft.ItemId?.ToString() ?? "")" @onchange="change => Change(() => Draft.ItemId = Number(change.Value))">
                         <option value="">No, add it</option>
-                        @foreach (var one in same) { <option value="@one.Id">@one.Name, @Show.Money(one.TermsOn(pattern.Last.Date).Amount)</option> }
+                        @foreach (var one in same) { <option value="@one.Id">@one.Name, @Show.Money(one.TermsOn(pattern.Last.Date).Amount)@(!pattern.IsMoneyIn && one.FromAccountId != pattern.Account.Id ? $" from {one.FromAccount?.Name}" : "")</option> }
                     </select></div>
             }
             @if (Draft.ItemId is null)
@@ -47,12 +47,23 @@
                                 @foreach (var category in Data.Categories.Where(c => c.IsIncome == pattern.IsMoneyIn && !c.IsRetired)) { <option value="@category.Id">@category.Name</option> }
                             </select></div>
                     }
+                    @if (From is not null && Payers.Count() > 1)
+                    {
+                        <div class="fd"><label for="@Id("from")">@(Draft.IsTransfer ? "From account" : "Paid from")</label>
+                            <select id="@Id("from")" class="in" value="@Draft.AccountId" @onchange="change => Change(() => Draft.AccountId = Number(change.Value) ?? Draft.AccountId)">
+                                @foreach (var one in Payers) { <option value="@one.Id">@one.Name</option> }
+                            </select></div>
+                    }
                     <div class="fd"><label for="@Id("repeats")">How often</label>
                         <select id="@Id("repeats")" class="in" value="@Draft.Repeats" @onchange="ChangeRepeats">
                             @foreach (var choice in Choices) { <option value="@choice">@Show.Label(choice)</option> }
                         </select></div>
                     @if (Draft.Repeats is not (Repeats.NoSchedule or Repeats.EveryBudget)) { <div class="fd"><label for="@Id("next")">Next on</label><input id="@Id("next")" class="in" type="date" value="@(Draft.Next?.ToString("yyyy-MM-dd"))" @onchange="ChangeNext" /></div> }
                 </div>
+            }
+            @if (!pattern.IsMoneyIn && (item is null ? Draft.IsElsewhere : item.FromAccountId != pattern.Account.Id))
+            {
+                <p class="sm">It was paid from <b>@pattern.Account.Name</b> so far. One that's still paid from there waits for you on the Spending page, with this as the suggestion.</p>
             }
             <div class="act"><button type="button" class="sec" @onclick="OnNot">@Not</button></div>
         </div>
@@ -67,8 +78,11 @@
     [Parameter, EditorRequired] public string Not { get; set; } = "";
     [Parameter] public EventCallback OnNot { get; set; }
 
-    /// <summary>Which account it's on, when there are several.</summary>
+    /// <summary>Which account it's paid from, when there are several.</summary>
     [Parameter] public string? Account { get; set; }
+
+    /// <summary>The accounts it can be planned on.</summary>
+    [Parameter] public IReadOnlyList<Account> Accounts { get; set; } = [];
 
     /// <summary>One of several payments that only the amount tells apart, so it needs a name.</summary>
     [Parameter] public bool AsksName { get; set; }
@@ -79,7 +93,8 @@
 
     private IEnumerable<Repeats> Choices => Enum.GetValues<Repeats>().Where(repeats => (repeats != Repeats.EveryBudget || Draft.IsTransfer) && (Into || repeats != Repeats.NoSchedule));
 
-    private string? From => Draft.Finding.Pattern is var pattern && pattern.IsMoneyIn ? Draft.Finding.Suggestion.Other?.Name : pattern.Account.Name;
+    private string? From => Draft.Finding.Pattern is var pattern && pattern.IsMoneyIn ? Draft.Finding.Suggestion.Other?.Name : Data.Accounts.Find(one => one.Id == Draft.AccountId)?.Name;
+    private IEnumerable<Account> Payers => Draft.Finding.Pattern.IsMoneyIn ? [] : Accounts.Where(one => one.Id != Draft.Finding.Suggestion.Other?.Id);
     private string? To => Draft.Finding.Pattern is var pattern && pattern.IsMoneyIn ? pattern.Account.Name : Draft.Finding.Suggestion.Other?.Name;
 
     private List<RecurringItem> same = [];
@@ -89,7 +104,7 @@
     {
         var pattern = Draft.Finding.Pattern;
         var kind = Draft.IsTransfer ? ItemKind.Transfer : pattern.IsMoneyIn ? ItemKind.Income : ItemKind.Bill;
-        same = [.. Data.Items.Where(item => item.Kind == kind && (pattern.IsMoneyIn ? item.ToAccountId : item.FromAccountId) == pattern.Account.Id)];
+        same = [.. Data.Items.Where(item => item.Kind == kind && (pattern.IsMoneyIn ? item.ToAccountId == pattern.Account.Id : Draft.IsTransfer ? item.ToAccountId == Draft.Finding.Suggestion.Other?.Id : true))];
     }
 
     private string Id(string field) => $"{field}-{id}";

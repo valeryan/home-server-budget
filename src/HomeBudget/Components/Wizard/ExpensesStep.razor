@@ -15,13 +15,23 @@
                 <section class="svc" @key="@($"s{draft.Key}")" aria-label="@draft.Payee">
                     <div class="cr"><b>@draft.Payee, @service.Count payments</b><button type="button" class="lnk" @onclick="() => PoolAsync(service)">Use one fund instead</button></div>
                     <p class="sm mut">The bank writes the same thing for each of these, so only the amount tells them apart. Give each one a name.</p>
-                    @foreach (var one in service) { <FindingRow @key="one.Key" Draft="one" Data="Data" AsksName="true" Account="@On(one.Finding.Pattern.Account.Id)" Not="Not on a schedule" OnNot="() => MoveAsync([one], false)" OnChange="Change" /> }
+                    @foreach (var one in service) { <FindingRow @key="one.Key" Draft="one" Data="Data" AsksName="true" Accounts="Accounts" Account="@On(one.AccountId)" Not="Not on a schedule" OnNot="() => MoveAsync([one], false)" OnChange="Change" /> }
                 </section>
             }
-            else if (item is not null) { <SavedItem @key="@($"i{item.Id}")" Item="item" Next="Data.NextDue(item, Clock.Today)" Today="Clock.Today" Account="@On(item.FromAccountId ?? item.ToAccountId)" OnEdit="() => editing = item" /> }
-            else if (draft is not null) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Account="@On(draft.Finding.Pattern.Account.Id)" Not="Not on a schedule" OnNot="() => MoveAsync([draft], false)" OnChange="Change" /> }
+            else if (item is not null) { <SavedItem @key="@($"i{item.Id}")" Item="item" Next="Data.NextDue(item, Clock.Today)" Today="Clock.Today" Account="@(On(item.FromAccountId) is { } payer ? $"{(item.Kind == ItemKind.Transfer ? "From" : "Paid from")} {payer}" : null)" OnEdit="() => editing = item" /> }
+            else if (draft is not null) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Accounts="Accounts" Account="@On(draft.AccountId)" Not="Not on a schedule" OnNot="() => MoveAsync([draft], false)" OnChange="Change" /> }
         }
     </div>
+    @if (Totals is { Count: > 0 } totals)
+    {
+        <details>
+            <summary>About @Show.Money(totals.Sum(one => one.Amount)) a month, by category</summary>
+            <ul class="rows">
+                @foreach (var one in totals) { <li class="cr" @key="one.CategoryId"><span><b>@board.NameOf(one.CategoryId)</b> <span class="sm mut">@(one.Count == 1 ? "1 expense" : $"{one.Count} expenses")</span></span><span class="am">@Show.Money(one.Amount)</span></li> }
+            </ul>
+            <p class="sm mut">This money is planned already, so these don't need a fund too. Transfers aren't counted.</p>
+        </details>
+    }
     @if (rows.Count == 0) { <p class="hint">Nothing regular showed up in the history yet.</p> }
 </section>
 
@@ -46,6 +56,7 @@
                 </div>
                 <p class="sm">@Spent(fund)</p>
             }
+            @if (PerMonth.Warning(Totals, fund.Categories) is { } warning) { <p class="hint">@warning</p> }
             @if (SavedPlaces(fund) is { Count: > 0 } had) { <p class="sm"><span class="mut">Already sorted here:</span> @string.Join(", ", had)</p> }
             @if (fund.Item is null || fund.Places.Count > 0)
             {
@@ -214,6 +225,14 @@
         else if (board.Places.Find(place => place.Drafts.Exists(draft => keys.Contains(draft.Key)))?.Fund is { Item: null, IsKept: false } fund) Change(() => board.Keep(fund, true));
     }
 
+    /// <summary>What everything recurring comes to in a month, saved or checked.</summary>
+    private List<PerMonth> Totals => PerMonth.ByCategory(
+    [
+        .. rows.Select(row => row.Item).OfType<RecurringItem>().Where(item => item is { Kind: ItemKind.Bill, CategoryId: not null })
+            .Select(item => (item.CategoryId!.Value, PerMonth.Of(item.LatestTerms.Amount, item.LatestTerms.Schedule.Repeats, Accounts.FirstOrDefault(one => one.Id == item.FromAccountId)?.LengthNow ?? BudgetLength.OneMonth))),
+        .. on.Where(draft => draft is { IsTransfer: false, ItemId: null, CategoryId: not null }).Select(draft => (draft.CategoryId!.Value, PerMonth.Of(draft.Amount ?? 0, draft.Repeats, LengthOf(draft.AccountId)))),
+    ]);
+
     private void Change() => isChanged = true;
 
     private void Change(Action change)
@@ -299,7 +318,7 @@
         {
             if (chosen.Find(draft => !draft.IsComplete) is { } missing) { missing.IsOpen = true; throw new SetupProblem($"Choose a category for {missing.Name ?? missing.Finding.Pattern.Text}."); }
             DateOnly Since(int account) => Accounts.First(one => one.Id == account).FirstBudgetStart!.Value;
-            var recurring = chosen.Select(draft => draft.Agree(Since(draft.Finding.Pattern.Account.Id))).ToList();
+            var recurring = chosen.Select(draft => draft.Agree(Since(draft.AccountId))).ToList();
             var funds = board.NewFunds(Since);
             var sorted = board.Sorted();
             await Wizard.AcceptAsync([.. recurring, .. sorted], funds, board.ToAsk());

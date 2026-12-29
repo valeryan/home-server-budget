@@ -35,7 +35,14 @@
                     }
                     var suggestion = suggester!.For(bank);
                     <SuggestionBox Suggestion="suggestion" HasFailed="suggester.LabelFor(suggestion.Pattern)?.Failed == true" />
-                    @if (suggestion.IsComplete && !Labeling.IsBusyWith(suggestion.Pattern.Text))
+                    @if (suggestion.IsElsewhere)
+                    {
+                        <div class="act">
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Yes, it paid this</button>
+                            <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
+                        </div>
+                    }
+                    else if (suggestion.IsComplete && !Labeling.IsBusyWith(suggestion.Pattern.Text))
                     {
                         var others = RuleStore.Preview(Data, suggestion.Rule).Waiting.Count(other => other.Id != bank.Id);
                         <div class="act">

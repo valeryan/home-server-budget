@@ -27,6 +27,9 @@ public partial record Suggestion(
     Pattern Pattern, SuggestedBy By, MoneyType Type, string Reason, string? Payee = null, Category? Category = null,
     RecurringItem? Fund = null, Occurrence? Due = null, Account? Other = null)
 {
+    /// <summary>It settles something that is planned on another account, so no rule can say so next time.</summary>
+    public bool IsElsewhere => !Pattern.IsMoneyIn && Due is { Item.FromAccountId: { } planned } && planned != Pattern.Account.Id;
+
     /// <summary>Whether there is enough to save as it is.</summary>
     public bool IsComplete => Type == MoneyType.Transfer ? Other is not null : Category is not null;
 
@@ -120,7 +123,7 @@ public class Suggester
     private static Suggestion Settling(Suggestion suggestion, Occurrence due) => suggestion with
     {
         By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Fund = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
-        Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}. {suggestion.Pattern.Reason}",
+        Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}{(due.Item.FromAccount is { } planned && !suggestion.Pattern.IsMoneyIn && planned != suggestion.Pattern.Account ? $", which you planned to pay from {planned.Name}" : "")}. {suggestion.Pattern.Reason}",
     };
 
     private Occurrence? FindDue(BankTransaction bank, Suggestion suggestion)
@@ -128,12 +131,15 @@ public class Suggester
         var account = bank.BankAccount.AccountId;
         var amount = Math.Abs(bank.Amount);
         var text = RuleText.Clean($"{bank.Description} {bank.Payee}");
-        return data.Items
-            .Where(item => item.Kind == (suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill })
-                && (bank.IsMoneyIn ? item.ToAccountId : item.FromAccountId) == account)
-            .Select(item => (Item: item, Due: data.OpenNear(item, bank.Date)))
-            .Where(found => found.Due is not null && Fits(found.Item, found.Due))
-            .OrderBy(found => Math.Abs(found.Due!.Amount - amount)).FirstOrDefault().Due;
+        var due = data.Items
+            .Where(item => item.Kind == (suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill }))
+            .Select(item => (Item: item, Due: data.OpenNear(item, bank.Date))).Where(found => found.Due is not null)
+            .OrderBy(found => Math.Abs(found.Due!.Amount - amount)).ToList();
+        if (due.Find(found => (bank.IsMoneyIn ? found.Item.ToAccountId : found.Item.FromAccountId) == account && Fits(found.Item, found.Due!)).Due is { } here) return here;
+
+        // Someone may have paid it from another account this time. Its own rule has to know it, because an amount alone says little there.
+        return bank.IsMoneyIn ? null : due.Find(found => found.Item.FromAccountId != account && found.Item.TakesFrom(account, suggestion.Other?.Id)
+            && data.Rules.Exists(rule => !rule.IsOff && rule.RecurringItemId == found.Item.Id && Matcher.FitsAnywhere(rule, bank))).Due;
 
         bool Fits(RecurringItem item, Occurrence due)
         {

@@ -63,6 +63,7 @@ else if (loaded)
             {
                 <p class="sm">You've spent about <b>@Show.Money(spent)</b> on these each budget so far.</p>
             }
+            @if (PerMonth.Warning(planned, covered) is { } warning) { <p class="hint">@warning</p> }
         }
 
         <fieldset>
@@ -152,6 +153,9 @@ else if (loaded)
     private List<Category> categories = [];
     private List<Payee> payees = [];
 
+    /// <summary>What the recurring expenses come to, so a fund doesn't set the same money aside.</summary>
+    private List<PerMonth> planned = [];
+
     private ItemKind kind;
     private string? name;
     private decimal? amount;
@@ -206,7 +210,10 @@ else if (loaded)
         accounts = await Store.AccountsAsync();
         categories = await Store.CategoriesAsync();
         payees = await Store.PayeesAsync();
-        item = Id is null ? null : (await Store.ItemsAsync()).SingleOrDefault(i => i.Id == Id);
+        var items = await Store.ItemsAsync();
+        item = items.Find(i => i.Id == Id);
+        planned = PerMonth.ByCategory(items.Where(i => i is { Kind: ItemKind.Bill, CategoryId: not null } && (i.EndsOn is null || i.EndsOn >= Clock.Today))
+            .Select(i => (i.CategoryId!.Value, PerMonth.Of(i.LatestTerms.Amount, i.LatestTerms.Schedule.Repeats, accounts.Find(a => a.Id == i.FromAccountId)?.LengthNow ?? BudgetLength.OneMonth))));
         missing = Id is not null && item is null;
         since = Clock.Today;
         if (item is not null)

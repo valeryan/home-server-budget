@@ -42,6 +42,9 @@ public class RecurringItem
     /// <summary>Whether something in a category belongs to this, going by the category alone.</summary>
     public bool Covers(int? categoryId) => categoryId is not null && (CategoryId == categoryId || MoreCategories.Exists(more => more.CategoryId == categoryId));
 
+    /// <summary>Whether money moving between these accounts can settle it. A bill can be paid from another account than planned, and still be paid.</summary>
+    public bool TakesFrom(int? from, int? to) => to == ToAccountId && from is null == FromAccountId is null;
+
     public int? PayeeId { get; set; }
     public Payee? Payee { get; set; }
 

@@ -34,6 +34,9 @@ public class Findings
         {
             var suggestion = suggester.For(pattern);
             var answer = data.Answers.TryGetValue(pattern.Key, out var said) ? said : (PatternKind?)null;
+            // Planned on another account, for as long as its rule is there.
+            if (answer == PatternKind.Elsewhere && rules.Exists(rule => rule.RecurringItem is not null && Matcher.FitsAnywhere(rule, pattern.Last))) continue;
+            if (answer == PatternKind.Elsewhere) answer = PatternKind.Recurring;
             var isRecurring = answer is null ? IsRecurring(pattern) && !IsLeftOver(pattern) : answer == PatternKind.Recurring;
             var finding = new Finding(pattern, suggestion, isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime);
             if (pattern.IsMoneyIn && pattern.Other is null)

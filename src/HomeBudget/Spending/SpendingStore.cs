@@ -96,7 +96,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
 
         var item = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().SingleOrDefaultAsync(i => i.Id == itemId) ?? throw Gone();
         if (item.Kind == ItemKind.SpendingFund || form.Scheduled is not { } scheduled) throw new SetupProblem("Choose which time it was for.");
-        if (item.FromAccountId != transaction.FromAccountId || item.ToAccountId != transaction.ToAccountId)
+        if (!item.TakesFrom(transaction.FromAccountId, transaction.ToAccountId))
             throw new SetupProblem($"{item.Name} is on another account. Choose something on this one, or change the accounts.");
         if (await db.Transactions.AnyAsync(t => t.Id != transaction.Id && t.RecurringItemId == itemId && t.Scheduled == scheduled))
             throw new SetupProblem($"{item.Name} for {Show.Day(scheduled)} is already recorded.");

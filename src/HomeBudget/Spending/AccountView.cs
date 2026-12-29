@@ -94,6 +94,7 @@ public class AccountView
         var name = t.RecurringItem?.Name
             ?? (t.IsTransfer ? $"Transfer {char.ToLower(Direction(t.FromAccountId, other)[0])}{Direction(t.FromAccountId, other)[1..]}" : t.Payee?.Name)
             ?? t.BankTransactions.FirstOrDefault()?.Description ?? t.Lines.FirstOrDefault()?.Category?.Name ?? "No payee";
+        if (!isOverdue && t.RecurringItem is { FromAccount: { } planned } && t.FromAccountId == Account.Id && planned != Account) detail = $"Planned from {planned.Name}";
         var category = t.Lines.Count > 1 ? "Split" : t.Lines.FirstOrDefault()?.Category?.Name ?? (t.IsTransfer ? "Transfer" : null);
 
         return new LedgerLine(t.Date, isOverdue ? LineState.NeedsReview : t.InBank(Account.Id) is not null ? LineState.Matched : LineState.Recorded,

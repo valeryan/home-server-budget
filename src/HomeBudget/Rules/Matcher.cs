@@ -29,16 +29,17 @@ public class Matcher(SpendingData data)
         foreach (var bank in open.Where(b => b.Transaction is null)) Pair(bank);
     }
 
-    /// <summary>Whether a rule describes a bank transaction.</summary>
-    public static bool Fits(Rule rule, BankTransaction bank)
+    /// <summary>Whether a rule describes a bank transaction. A bill on one account is never settled from another without a person.</summary>
+    public static bool Fits(Rule rule, BankTransaction bank) => FitsAnywhere(rule, bank)
+        && (rule.RecurringItem is not { } item || (bank.IsMoneyIn ? item.ToAccountId : item.FromAccountId) == bank.BankAccount.AccountId);
+
+    /// <summary>The same, whichever account its bill or transfer is planned on.</summary>
+    public static bool FitsAnywhere(Rule rule, BankTransaction bank)
     {
         var amount = Math.Abs(bank.Amount);
         if (amount < rule.SmallestAmount || amount > rule.LargestAmount || bank.Amount == 0) return false;
         if (rule.Type == MoneyType.Expense && bank.IsMoneyIn || rule.Type == MoneyType.Income && !bank.IsMoneyIn) return false;
         if (rule.Type == MoneyType.Transfer && rule.OtherAccountId == bank.BankAccount.AccountId) return false;
-
-        // A bill on one account can't be settled from another.
-        if (rule.RecurringItem is { } item && (bank.IsMoneyIn ? item.ToAccountId : item.FromAccountId) != bank.BankAccount.AccountId) return false;
 
         var pattern = RuleText.Clean(rule.Contains);
         return RuleText.Clean(bank.Description).Contains(pattern) || RuleText.Clean(bank.Payee).Contains(pattern);

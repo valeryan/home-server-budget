@@ -660,6 +660,59 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task A_bill_can_be_planned_on_another_account_than_it_was_paid_from()
+    {
+        bank.Sends("S", 500, Sent("s1", "2026-12-23", -45, "FAST FIBER", "FAST FIBER"));
+        await ConnectWithHistoryAsync();
+        await setup.SetBudgetDatesAsync([(savings, D("2026-12-18"), BudgetLength.TwoWeeks)]);
+        var draft = new Draft((await FoundAsync()).Recurring.Single(f => f.Pattern.Text == "CITY POWER")) { Name = "Power", CategoryId = utilities, AccountId = savings };
+        await Wizard().AcceptAsync([draft.Agree(D("2026-12-18"))]);
+
+        // It isn't found again where it used to be paid, and that payment waits for a person.
+        Assert.DoesNotContain((await FoundAsync()).Recurring, f => f.Pattern.Text == "CITY POWER");
+        var data = await spending.LoadAsync();
+        Assert.Equal(savings, data.Items.Single().FromAccountId);
+        Assert.Empty(data.Transactions);
+        var suggestion = await SuggestedAsync("pow2");
+        Assert.True(suggestion.IsElsewhere);
+        Assert.Contains("planned to pay from Savings", suggestion.Reason);
+        // Nothing says that something else is that bill.
+        Assert.Null((await SuggestedAsync("s1")).Due);
+
+        await spending.SaveAsync(suggestion.For(await BankAsync("pow2"), asRule: false), "Kat");
+        data = await spending.LoadAsync();
+        Assert.Equal((checking, data.Items.Single().Id), (data.Transactions.Single().FromAccountId!.Value, data.Transactions.Single().RecurringItemId!.Value));
+        Assert.Equal((140m, 0m), data.Book.On(savings, D("2026-12-22"))!.Lines.Select(line => (line.Actual!.Value, line.Remaining)).Single());
+        Assert.Equal("Planned from Savings", (await ViewAsync()).Lines.Single(line => line.Transaction is not null).Detail);
+
+        // Once the rule is gone, it can be found again.
+        await rules.DeleteAsync(data.Rules.Single().Id);
+        Assert.Contains((await FoundAsync()).Recurring, f => f.Pattern.Text == "CITY POWER");
+    }
+
+    [Fact]
+    public async Task A_bill_planned_on_another_account_is_matched_when_that_account_pays_it()
+    {
+        await ConnectWithHistoryAsync();
+        await setup.SetBudgetDatesAsync([(savings, D("2026-12-18"), BudgetLength.TwoWeeks)]);
+        var draft = new Draft((await FoundAsync()).Recurring.Single(f => f.Pattern.Text == "FAST FIBER")) { Name = "Fiber", CategoryId = utilities, AccountId = savings };
+        await Wizard().AcceptAsync([draft.Agree(D("2026-12-18"))]);
+        bank.Sends("S", 500, Sent("s1", "2026-12-21", -61, "FAST FIBER", "FAST FIBER"));
+        await sync.CheckNowAsync();
+        var data = await spending.LoadAsync();
+        Assert.Equal((savings, 61m, data.Items.Single().Id), (data.Transactions.Single().FromAccountId!.Value, data.Transactions.Single().Amount, data.Transactions.Single().RecurringItemId!.Value));
+    }
+
+    [Fact]
+    public void A_fund_for_the_same_category_says_what_is_planned_already()
+    {
+        var totals = PerMonth.ByCategory([(1, PerMonth.Of(10, Repeats.Monthly, BudgetLength.TwoWeeks)), (1, PerMonth.Of(120, Repeats.Yearly, BudgetLength.TwoWeeks)), (2, PerMonth.Of(12, Repeats.EveryBudget, BudgetLength.TwoWeeks))]);
+        Assert.Equal([(2, 1, 26m), (1, 2, 20m)], totals.Select(one => (one.CategoryId, one.Count, one.Amount)));
+        Assert.StartsWith("2 recurring expenses are in this category too, about $20.00 a month.", PerMonth.Warning(totals, [1]));
+        Assert.Null(PerMonth.Warning(totals, [3]));
+    }
+
+    [Fact]
     public async Task What_is_left_of_a_service_that_takes_several_payments_is_not_a_bill()
     {
         await ConnectAsync([.. Every("a", -4.35m, "CARD SERVICE", "2026-10-02", "2026-11-04", "2026-12-02"), .. Every("b", -29.42m, "CARD SERVICE", "2026-10-13", "2026-11-12", "2026-12-11"), Sent("c", "2026-12-02", -43.59m, "CARD SERVICE")]);
