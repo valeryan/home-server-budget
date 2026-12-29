@@ -115,7 +115,7 @@ public class AccountView
     }
 
     private static LedgerLine ForBank(BankTransaction bank) => new(
-        bank.Date, bank.IsPending ? LineState.Pending : LineState.NeedsReview, bank.IsPending ? bank.Payee ?? bank.Description : bank.Description,
+        bank.Date, bank.IsPending ? LineState.Pending : LineState.NeedsReview, bank.IsPending ? bank.Who ?? bank.Description : bank.Description,
         bank.IsPending ? "The bank hasn't finished this one" : "New from the bank", null, null, bank.Amount, Bank: bank);
 
     private IEnumerable<BudgetLine> ToRecord() =>

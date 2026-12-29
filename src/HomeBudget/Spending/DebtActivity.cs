@@ -37,7 +37,7 @@ public class DebtActivity
         var bank = data.Bank.Where(b => b.BankAccount.AccountId == debt.Id && b.Amount != 0).ToList();
         var shops = bank.Where(b => !b.IsMoneyIn).Select(Text).ToHashSet();
         var unsorted = bank.Where(b => b.TransactionId is null && b.Transaction is null && data.CountedAs(b) is null)
-            .Select(b => new DebtMove(b.Date, b.Payee ?? b.Description, b.Amount, b.IsMoneyIn && !shops.Contains(Text(b)), b.IsPending));
+            .Select(b => new DebtMove(b.Date, b.Who ?? b.Description, b.Amount, b.IsMoneyIn && !shops.Contains(Text(b)), b.IsPending));
         static string Text(BankTransaction b) => RuleText.Suggest(b.Description, b.Payee);
         Moves = [.. known.Concat(unsorted).OrderByDescending(move => move.Date).ThenBy(move => move.Name)];
 

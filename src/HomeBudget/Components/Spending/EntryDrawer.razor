@@ -425,7 +425,7 @@
     // The page gives each entry its own key, so this only runs for a new one and never over what someone is typing.
     protected override async Task OnInitializedAsync()
     {
-        desk = new(ReceiptBook, () => new(amount, date, linked?.Payee ?? payee, payee, isInBank, CanSplit), Fill);
+        desk = new(ReceiptBook, () => new(amount, date, linked?.Who ?? payee, payee, isInBank, CanSplit), Fill);
         date = View.Today;
         (type, fromId, toId) = (MoneyType.Expense, View.Account.Id, null);
 
@@ -449,7 +449,7 @@
         else if (Bank is { } bank)
         {
             (linked, isInBank) = (bank, true);
-            (date, amount, payee) = (bank.Date, Math.Abs(bank.Amount), Data.Payees.Find(p => RuleText.Clean(p.Name) == RuleText.Clean(bank.Payee))?.Name ?? bank.Payee);
+            (date, amount, payee) = (bank.Date, Math.Abs(bank.Amount), Data.Payees.Find(p => RuleText.Clean(p.Name) == RuleText.Clean(bank.Who))?.Name ?? bank.Who);
             type = bank.IsMoneyIn ? MoneyType.Income : MoneyType.Expense;
             if (bank.IsMoneyIn) (fromId, toId) = (null, View.Account.Id);
             if (Suggestion is { By: not SuggestedBy.Nobody } filled)
@@ -459,7 +459,7 @@
                 if (type == MoneyType.Transfer) (fromId, toId) = bank.IsMoneyIn ? (filled.Other?.Id, (int?)View.Account.Id) : (View.Account.Id, filled.Other?.Id);
             }
             waiting = [.. Data.Waiting(bank, 30)];
-            title = bank.Payee ?? bank.Description;
+            title = bank.Who ?? bank.Description;
             subtitle = $"{Show.Money(amount.Value)} {(bank.IsMoneyIn ? "to" : "from")} {bank.BankAccount.Account!.Name} on {Show.Day(bank.Date)}";
         }
         else if (Due is { } occurrence)

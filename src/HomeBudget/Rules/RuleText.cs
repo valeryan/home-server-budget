@@ -61,6 +61,26 @@ public static partial class RuleText
     public static string Readable(string text) => string.Join(' ', Clean(text).ToLowerInvariant().Split(' ')
         .Select((word, i) => i > 0 && word is ("of" or "the" or "and" or "for" or "in" or "at") ? word : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(word)));
 
+    /// <summary>Who the bank's own words name, for when nothing better does. Null for a transfer, a check or a note, which name nobody.</summary>
+    public static string? NameIn(string description)
+    {
+        var all = Clean(description);
+        if (AccountEnding(all) is not null || TransferPattern().IsMatch(all)) return null;
+        if (NotePattern().IsMatch(all) && !all.Any(char.IsDigit) && !description.Trim().Contains("  ")) return null;
+
+        var text = Suggest(description, null);
+        for (var length = 0; length != text.Length;)
+        {
+            length = text.Length;
+            text = WordingPattern().Replace(text, "");
+        }
+        if (text.Split(' ').Where(word => !word.Any(char.IsDigit) && !BankWordPattern().IsMatch(word)).Sum(word => word.Count(char.IsLetter)) < 3) return null;
+
+        // Banks pass on 16 letters of a company's name, so a lone letter right at the end is the start of a word that was cut.
+        if (text.Length == 16 && text[^2] == ' ' && char.IsLetter(text[^1]) && text[^3] != '&') text = text[..^2];
+        return Readable(text);
+    }
+
     /// <summary>The digits after the X's in a hidden account number, such as "XXXX1234". Null if there isn't one.</summary>
     public static string? AccountEnding(string text) =>
         AccountPattern().Match(text.ToUpperInvariant()) is { Success: true } found ? found.Value.TrimStart('X') : null;
@@ -73,6 +93,17 @@ public static partial class RuleText
     /// <summary>How a bank says what kind of payment it was, and what card readers put before a shop's name.</summary>
     [GeneratedRegex(@"^\s*(POINT OF SALE|POS|ELECTRONIC|ACH|DEBIT CARD|CREDIT CARD|CHECK CARD|PRINCIPAL|RECURRING|WITHDRAWAL|WITHDRAW|DEPOSIT|DEBIT|CREDIT|PURCHASE|RETURN|DISBURSEMENT|REGULAR PAYMENT|SP|\d+)\s+|^\s*(SQ|TST|PY) ?\*\s*")]
     private static partial Regex WordingPattern();
+
+    [GeneratedRegex(@"\b(TRANSFER|XFER|TRNSFR|TFR)\b")]
+    private static partial Regex TransferPattern();
+
+    /// <summary>What people write on money they move themselves, such as "Withdrawal Boat".</summary>
+    [GeneratedRegex(@"^(DEPOSIT|WITHDRAWAL|WITHDRAW)\b(?! (ACH|POS|POINT|DEBIT|CREDIT|ELECTRONIC)\b)")]
+    private static partial Regex NotePattern();
+
+    /// <summary>Words that say what happened and not who it was with.</summary>
+    [GeneratedRegex(@"^(CHECK|SHARE|DRAFT|DEPOSIT|WITHDRAWAL|WITHDRAW|PAYMENT|PMT|AUTOPAY|INTEREST|DIVIDEND|CHARGE|FEE|CASH|ATM|MOBILE|ONLINE|BANKING|ELECTRONIC|ACH|POS|DEBIT|CREDIT|CARD|PRINCIPAL|LOAN|HELOC|LOC|ADVANCE|PURCHASE|REVERSAL|ADJUSTMENT|PAID|EARNED|RECEIVED|THANK|YOU|NO|DESCRIPTION|FROM|TO|BY|OF|THE|AND|FOR|ON|-)[.,:#*-]*$")]
+    private static partial Regex BankWordPattern();
 
     [GeneratedRegex(@"X{2,}\d{3,}")]
     private static partial Regex AccountPattern();

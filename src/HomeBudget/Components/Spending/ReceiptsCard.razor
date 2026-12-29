@@ -9,7 +9,7 @@
             var other = AccountOf(receipt) is { } on && on != View.Account.Id ? on : (int?)null;
             <div class="lr" @key="receipt.Id">
                 <span class="ico">@if (isReading) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="receipt" /> }</span>
-                <span class="grow"><b>@(receipt.Store ?? receipt.BankTransaction?.Payee ?? receipt.Transaction?.Payee?.Name ?? "Receipt")@(receipt.Total is { } total ? $", {Show.Money(total)}" : "")</b>
+                <span class="grow"><b>@(receipt.Store ?? receipt.BankTransaction?.Who ?? receipt.Transaction?.Payee?.Name ?? "Receipt")@(receipt.Total is { } total ? $", {Show.Money(total)}" : "")</b>
                     <span class="sm @(receipt.State is ReceiptState.Read or ReceiptState.Failed ? "amb" : "mut")">@(receipt.State switch
                     {
                         ReceiptState.Waiting or ReceiptState.Again when isReading => Reading.Problem ?? "Being read",

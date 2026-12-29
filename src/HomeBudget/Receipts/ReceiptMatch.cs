@@ -35,7 +35,7 @@ public record ReceiptMatch(Fit Fit, IReadOnlyList<string> Reasons)
     /// <summary>For a receipt that nobody has checked, together with what it was added to.</summary>
     public static bool IsWrong(Receipt receipt) => receipt.State == ReceiptState.Read && (receipt.BankTransaction, receipt.Transaction) switch
     {
-        ({ } bank, _) => Of(receipt, Math.Abs(bank.Amount), bank.Date, bank.Payee, true, bank.Transaction?.Payee?.Name).Fit == Fit.Wrong,
+        ({ } bank, _) => Of(receipt, Math.Abs(bank.Amount), bank.Date, bank.Who, true, bank.Transaction?.Payee?.Name).Fit == Fit.Wrong,
         (_, { } entry) => Of(receipt, entry.Amount, entry.Date, entry.Payee?.Name, false).Fit == Fit.Wrong,
         _ => false,
     };

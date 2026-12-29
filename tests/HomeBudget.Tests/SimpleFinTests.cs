@@ -107,6 +107,21 @@ public class SimpleFinTests
         Assert.Equal(expected, RuleText.Suggest(description, payee));
 
     [Theory]
+    [InlineData("Electronic Deposit KEEPERS OF / THE L 4100000000 VE - PAYROLL", "Keepers of the")]
+    [InlineData("ELECTRONIC DEPOSIT ACME", "Acme")]
+    [InlineData("Point Of Sale Withdrawal CORNER MARKET 0412 12 MAIN ST", "Corner Market")]
+    [InlineData("VITAMIN C 0412 MAIN ST", "Vitamin C")]
+    [InlineData("Withdrawal Transfer To XXXX1234", null)]
+    [InlineData("TRANSFER FROM COUSIN", null)]
+    [InlineData("Withdrawal Boat", null)]
+    [InlineData("Deposit", null)]
+    [InlineData("CHECK 1234", null)]
+    [InlineData("Principal Payment", null)]
+    [InlineData("INTEREST CHARGE", null)]
+    public void The_banks_words_name_who_it_was_when_they_can(string description, string? expected) =>
+        Assert.Equal(expected, RuleText.NameIn(description));
+
+    [Theory]
     [InlineData(1.00, new[] { 1.0, 1, 1 }, new[] { 0.34, 0.33, 0.33 })]
     [InlineData(0.01, new[] { 5.0, 10 }, new[] { 0, 0.01 })]
     [InlineData(10, new[] { 0.0, 0 }, new[] { 10.0, 0 })]

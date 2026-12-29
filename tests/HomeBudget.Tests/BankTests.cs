@@ -594,6 +594,18 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task Review_names_a_payee_when_the_bank_gives_none()
+    {
+        await ConnectAsync(Sent("once", "2026-12-20", 45, "ELECTRONIC DEPOSIT GREENLEAF 8812"), Sent("bought", "2026-12-21", -12, "CORNER MARKET 0412"),
+            Sent("moved", "2026-12-22", -80, "WITHDRAWAL TRANSFER"));
+        Assert.Equal("Greenleaf", (await SuggestedAsync("once")).Payee);
+        Assert.Equal("Corner Market", (await SuggestedAsync("bought")).Payee);
+        Assert.Null((await SuggestedAsync("moved")).Payee);
+        await using var db = CreateDbContext();
+        Assert.All(await db.BankTransactions.ToListAsync(), one => Assert.Null(one.Payee));
+    }
+
+    [Fact]
     public async Task The_guide_uses_what_was_added_by_hand_and_changes_none_of_it()
     {
         await ConnectWithHistoryAsync();

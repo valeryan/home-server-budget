@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.RegularExpressions;
+using HomeBudget.Rules;
 
 namespace HomeBudget.Data;
 
@@ -216,6 +217,9 @@ public class BankTransaction
     /// <summary>The service's guess at a tidy name for whoever was paid.</summary>
     [MaxLength(200)]
     public string? Payee { get; set; }
+
+    /// <summary>The payee, or whoever the bank's own words name. Worked out each time, so what the bank sent stays as it was.</summary>
+    public string? Who => string.IsNullOrWhiteSpace(Payee) ? RuleText.NameIn(Description) : Payee.Trim();
 
     /// <summary>The bank hasn't finished it. The wording and amount can still change, and it can disappear.</summary>
     public bool IsPending { get; set; }

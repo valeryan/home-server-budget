@@ -171,8 +171,7 @@ public class Suggester
             return new(pattern, SuggestedBy.Pattern, type, $"You've bought things there, so it looks like a refund. {pattern.Reason}", bought.Payee, bought.Category, bought.Fund);
 
         var label = LabelFor(pattern);
-        // Not every service guesses who a deposit is from, and the AI isn't asked about those.
-        var name = label?.Payee ?? Tidy(pattern.Last.Payee) ?? (pattern is { IsMoneyIn: true, Rhythm: not null } ? RuleText.Readable(pattern.Text) : null);
+        var name = label?.Payee ?? pattern.Last.Who;
         var payee = name is null ? null : data.Payees.Find(p => !p.IsRetired && IsSame(p.Name, name))?.Name ?? name;
         var category = pattern.IsMoneyIn ? IncomeCategory(pattern) : label?.Category is { IsRetired: false } known ? known : null;
         var by = label is { Failed: false } ? SuggestedBy.Ai : category is not null ? SuggestedBy.Pattern : SuggestedBy.Nobody;
@@ -199,8 +198,6 @@ public class Suggester
             : null;
         return data.Categories.Find(c => c is { IsIncome: true, IsRetired: false } && c.Name == name);
     }
-
-    private static string? Tidy(string? payee) => string.IsNullOrWhiteSpace(payee) ? null : payee.Trim();
 
     // Bills and other things that were expected
 

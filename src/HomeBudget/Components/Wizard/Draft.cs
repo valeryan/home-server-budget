@@ -52,7 +52,7 @@ public class Draft
         Finding = finding;
         var (pattern, suggestion) = (finding.Pattern, finding.Suggestion);
         // The bank's own words are a better start than nothing.
-        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Payee : null) ?? (IsTransfer ? null : RuleText.Readable(pattern.Text));
+        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Who : null) ?? (IsTransfer ? null : RuleText.Readable(pattern.Text));
         Name = suggestion.Type switch
         {
             MoneyType.Transfer => pattern.IsMoneyIn && !suggestion.IsPayment ? $"From {suggestion.Other!.Name}" : Show.MoveTo(suggestion.To),
