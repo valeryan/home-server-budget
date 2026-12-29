@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace HomeBudget.Rules;
@@ -55,6 +56,10 @@ public static partial class RuleText
         found = found.TrimEnd(' ', '-', '.', ',', ':', '*', '#');
         return found.Count(char.IsLetter) >= 3 && Clean(description).Contains(found) ? found : Clean(description);
     }
+
+    /// <summary>The same words as a name, such as "Bank of Example" for "BANK OF EXAMPLE".</summary>
+    public static string Readable(string text) => string.Join(' ', Clean(text).ToLowerInvariant().Split(' ')
+        .Select((word, i) => i > 0 && word is ("of" or "the" or "and" or "for" or "in" or "at") ? word : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(word)));
 
     /// <summary>The digits after the X's in a hidden account number, such as "XXXX1234". Null if there isn't one.</summary>
     public static string? AccountEnding(string text) =>

@@ -583,6 +583,17 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task The_guide_names_a_payee_when_the_bank_gives_none()
+    {
+        static BankFeedTransaction[] Nameless(string id, decimal amount, string text, params string[] days) => [.. days.Select((day, i) => Sent($"{id}{i}", day, amount, text))];
+        await ConnectAsync([.. Nameless("pay", 2000, "Electronic Deposit BANK OF / THE HILL 4100000000 VE - PAYROLL", "2026-11-06", "2026-11-20", "2026-12-04", "2026-12-18"),
+            .. Nameless("pow", -140, "CITY POWER", "2026-10-22", "2026-11-22", "2026-12-22")]);
+        var found = await FoundAsync();
+        Assert.Equal("Bank of the Hill", new Draft(found.Income.Single()).Payee);
+        Assert.Equal("City Power", new Draft(found.Recurring.Single()).Payee);
+    }
+
+    [Fact]
     public async Task The_guide_uses_what_was_added_by_hand_and_changes_none_of_it()
     {
         await ConnectWithHistoryAsync();

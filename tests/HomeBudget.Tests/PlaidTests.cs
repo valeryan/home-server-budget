@@ -833,4 +833,13 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         fake.Says("/institutions/search", "{}");
         await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("the client", "the secret", true));
     }
+
+    [Fact]
+    public async Task Without_a_merchant_the_payee_is_whoever_else_plaid_names()
+    {
+        static string One(string id, string parties) => Sent(id, "2026-12-18", "-50", "ELECTRONIC DEPOSIT ACME").Replace("\"merchant_name\":\"Shop\"", $"\"merchant_name\":null,\"counterparties\":{parties}");
+        fake.Says("/transactions/sync", Page(string.Join(',',
+            One("1", """[{"name":"Some App","type":"payment_app"},{"name":"Acme","type":"income_source"}]"""), One("2", "[]"), One("3", "null")), "c1"));
+        Assert.Equal(["Acme", null, null], (await Plaid.ReadAsync(Keys, "access-1", null)).Sent.Select(one => one.Transaction.Payee));
+    }
 }

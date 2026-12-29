@@ -232,7 +232,12 @@ public sealed class Plaid : IDisposable
         -transaction.GetProperty("amount").GetDecimal(),
         // The bank's own wording is what rules look for. Plaid's name is already tidied.
         Text(transaction, "original_description", 500) ?? Text(transaction, "name", 500) ?? "No description",
-        Text(transaction, "merchant_name", 200), transaction.GetProperty("pending").GetBoolean()));
+        Text(transaction, "merchant_name", 200) ?? OtherSide(transaction), transaction.GetProperty("pending").GetBoolean()));
+
+    /// <summary>Who else Plaid sees in it, because a deposit often has no merchant. A payment app or a bank only passes money on, so it comes last.</summary>
+    private static string? OtherSide(JsonElement transaction) => List(transaction, "counterparties")
+        .Where(one => one.ValueKind == JsonValueKind.Object).OrderBy(one => Text(one, "type") is not ("income_source" or "merchant"))
+        .Select(one => Text(one, "name", 200)).OfType<string>().FirstOrDefault();
 
     /// <summary>Null if the bank didn't say how much.</summary>
     private static PlaidTransaction? ReadInvestment(JsonElement transaction) => Number(transaction, "amount") is not { } amount ? null : new(
