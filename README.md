@@ -112,7 +112,4 @@ Run the tests with `dotnet test`. On a machine without the ASP.NET Core runtime,
 podman run --rm -v "$PWD":/w -w /w -e SkipTypeScript=true mcr.microsoft.com/dotnet/sdk:10.0 dotnet test
 ```
 
-`.claude/skills/impeccable` is the [Impeccable](https://github.com/pbakaus/impeccable) design skill,
-version 4.13.21 at commit 4216d6b, copied without its automatic edit hook.
-
 Working plans go in `.scratchpad`, which git ignores, so they stay on the machine they were written on.

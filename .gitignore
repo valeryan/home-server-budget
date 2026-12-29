@@ -25,5 +25,4 @@ App_Data/
 /tmp/
 
 # Claude Code's own local files
-/.claude/*
-!/.claude/skills/
+/.claude/
