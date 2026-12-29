@@ -381,6 +381,36 @@ public class InvestmentTests
         Assert.Equal(3500, new InvestmentActivity(Sent(account, ("2026-12-12", -1500, "LOAN WITHDRAWAL")), account, Today).Result!.TakenOut);
     }
 
+    [Theory]
+    [InlineData(1925, 2000)]
+    [InlineData(1400, 2000)]
+    [InlineData(500, 2500)]
+    public void A_withdrawal_can_arrive_smaller_after_fees_and_taxes(decimal arrived, decimal takenOut)
+    {
+        var account = Retirement(10_000 - takenOut, null, ("2026-12-01", 10_000));
+        var data = Sent(account, ("2026-12-11", -2000, "WITHDRAWAL"));
+        data.Transactions.Add(Move("2026-12-14", arrived, Plan, Checking));
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((takenOut, 0m), (result.TakenOut, result.Growth));
+    }
+
+    [Fact]
+    public void A_loan_recorded_with_what_arrived_counts_once()
+    {
+        var loan = new InvestmentLoan { Name = "Roof", Borrowed = 2000, BorrowedOn = D("2026-12-10"), OwedOn = D("2026-12-31") };
+        var account = Retirement(8_000, new InvestmentPlan { Until = 2046, Loans = [loan] }, ("2026-12-01", 10_000));
+        var data = Sent(account);
+        data.Transactions.Add(Move("2026-12-14", 1925, Plan, Checking));
+        // The fee is a cost, so it's in the growth.
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((1925m, -75m), (result.TakenOut, result.Growth));
+
+        data = Sent(account, ("2026-12-11", -2000, "WITHDRAWAL"));
+        data.Transactions.Add(Move("2026-12-14", 1925, Plan, Checking));
+        result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((2000m, 0m), (result.TakenOut, result.Growth));
+    }
+
     [Fact]
     public void A_year_that_is_over_moves_to_the_next()
     {

@@ -40,6 +40,11 @@ public partial class InvestmentActivity
     private const int DaysLate = 10;
     private const int DaysToCorrect = 30;
 
+    /// <summary>The smallest part of a withdrawal that arrives after fees and taxes. Often 20% is held back, and sometimes a penalty or state tax too.</summary>
+    private const decimal LeastArrives = 0.65m;
+
+    private static bool Arrives(decimal arrived, decimal left) => arrived < left && arrived >= left * LeastArrives;
+
     /// <summary>The newest first. What went in on one day is one move, even if it was split across funds.</summary>
     public IReadOnlyList<InvestmentMove> Moves { get; }
 
@@ -54,8 +59,8 @@ public partial class InvestmentActivity
         var isHsa = account.Type == AccountType.HealthSavings;
         var bank = data.Bank.Where(b => b.BankAccount.AccountId == account.Id && b is { IsPending: false } && b.Amount != 0).OrderBy(b => b.Date).ThenBy(b => b.Id).ToList();
         var fromBank = Upright(bank.Select(b => new InvestmentMove(b.Date, b.Description, b.Amount, KindOf($"{b.Description} {b.Payee}", isHsa && b.Amount < 0))).ToList(), isHsa);
-        var all = fromBank.Concat(Recorded(data, account, fromBank)).ToList();
-        all = [.. all.Concat(Borrowed(account, all)).Where(move => move.Date <= today)];
+        var recorded = Recorded(data, account, fromBank);
+        var all = fromBank.Concat(recorded).Concat(Borrowed(account, fromBank, recorded)).Where(move => move.Date <= today).ToList();
         static bool IsSplit(InvestmentMoveKind kind) => kind is InvestmentMoveKind.PutIn or InvestmentMoveKind.LoanPaidBack;
         Moves = [.. all.Where(move => IsSplit(move.Kind)).GroupBy(move => (move.Date, move.Kind))
                 .Select(day => new InvestmentMove(day.Key.Date, day.Key.Kind == InvestmentMoveKind.PutIn ? "Contribution" : "Loan repayment", day.Sum(move => move.Amount), day.Key.Kind)).Where(move => move.Amount != 0)
@@ -151,22 +156,22 @@ public partial class InvestmentActivity
             .Concat(sent.Where(move => move.Kind == InvestmentMoveKind.TakenOut)).ToList();
         // Contributions keep coming, so once the bank sends them it sends all of them, often as one amount with the employer's.
         var takenOver = sent.Where(move => move.Kind == InvestmentMoveKind.PutIn).Select(move => move.Date).DefaultIfEmpty(DateOnly.MaxValue).Min();
-        var kept = new List<InvestmentMove>();
-        foreach (var t in data.Transactions.Where(t => t.EffectOn(account.Id) != 0 && t.InBank(account.Id) is null).OrderBy(t => t.Date))
-        {
-            var isIn = t.EffectOn(account.Id) > 0;
-            if (unused.Where(move => IsIn(move) == isIn && move.Amount == t.Amount && SpendingData.Apart(move.Date, t.Date) <= DaysLate)
-                .MinBy(move => SpendingData.Apart(move.Date, t.Date)) is { } same) unused.Remove(same);
-            else if (!isIn || t.Date < takenOver) kept.Add(new(t.Date, t.IsTransfer ? (isIn ? $"From {t.FromAccount?.Name}" : $"To {t.ToAccount?.Name}") : t.Payee?.Name ?? "No payee",
-                t.Amount, isIn ? InvestmentMoveKind.PutIn : InvestmentMoveKind.TakenOut));
-        }
-        return kept;
+        var recorded = data.Transactions.Where(t => t.EffectOn(account.Id) != 0 && t.InBank(account.Id) is null).OrderBy(t => t.Date).ToList();
+        bool IsSent(Transaction t, Func<InvestmentMove, bool> fits) => unused.Where(move => IsIn(move) == t.EffectOn(account.Id) > 0 && SpendingData.Apart(move.Date, t.Date) <= DaysLate && fits(move))
+            .MinBy(move => (Math.Abs(move.Amount - t.Amount), SpendingData.Apart(move.Date, t.Date))) is { } same && unused.Remove(same);
+
+        // The same amount first. Then a withdrawal that arrived smaller, which an HSA doesn't have.
+        recorded.RemoveAll(t => IsSent(t, move => move.Amount == t.Amount));
+        if (account.Type != AccountType.HealthSavings) recorded.RemoveAll(t => t.EffectOn(account.Id) < 0 && IsSent(t, move => Arrives(t.Amount, move.Amount)));
+        return [.. recorded.Select(t => (Row: t, IsIn: t.EffectOn(account.Id) > 0)).Where(one => !one.IsIn || one.Row.Date < takenOver)
+            .Select(one => new InvestmentMove(one.Row.Date, one.Row.IsTransfer ? (one.IsIn ? $"From {one.Row.FromAccount?.Name}" : $"To {one.Row.ToAccount?.Name}") : one.Row.Payee?.Name ?? "No payee",
+                one.Row.Amount, one.IsIn ? InvestmentMoveKind.PutIn : InvestmentMoveKind.TakenOut))];
     }
 
     /// <summary>Loans someone typed in that didn't arrive another way. The money left the account the day it was borrowed.</summary>
-    private static IEnumerable<InvestmentMove> Borrowed(Account account, List<InvestmentMove> known)
+    private static IEnumerable<InvestmentMove> Borrowed(Account account, List<InvestmentMove> sent, List<InvestmentMove> recorded)
     {
-        var unused = known.Where(move => move is { Kind: InvestmentMoveKind.TakenOut, Amount: > 0 }).ToList();
+        var unused = sent.Concat(recorded).Where(move => move is { Kind: InvestmentMoveKind.TakenOut, Amount: > 0 }).ToList();
         var loans = (account.Investment?.Loans ?? []).Where(loan => loan is { Borrowed: not null, BorrowedOn: not null }).ToList();
         bool IsKnown(InvestmentLoan loan, Func<InvestmentMove, bool> fits)
         {
@@ -175,9 +180,10 @@ public partial class InvestmentActivity
             return same is not null && unused.Remove(same);
         }
 
-        // The same amount first, whatever it's called. Then one that says it's a loan, because a fee can make the amount differ.
+        // The same amount first, whatever it's called. Then one that says it's a loan, or one recorded with what arrived, because a fee can make the amount differ.
         loans.RemoveAll(loan => IsKnown(loan, move => move.Amount == loan.Borrowed));
         loans.RemoveAll(loan => IsKnown(loan, move => Loan().IsMatch(move.Name)));
+        loans.RemoveAll(loan => IsKnown(loan, move => Arrives(move.Amount, loan.Borrowed!.Value) && recorded.Contains(move)));
         return loans.Select(loan => new InvestmentMove(loan.BorrowedOn!.Value, $"Borrowed, {loan.Name}", loan.Borrowed!.Value, InvestmentMoveKind.TakenOut));
     }
 
