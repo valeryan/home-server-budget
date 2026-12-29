@@ -140,6 +140,11 @@ else if (loaded)
 
     /// <summary>What an account spends on some categories in each budget, if the page knows.</summary>
     [Parameter] public Func<int, IReadOnlyList<int>, decimal>? Average { get; set; }
+
+    /// <summary>For a new one, the debt it pays, and where from and how much if that's known.</summary>
+    [Parameter] public int? PaysDebt { get; set; }
+    [Parameter] public int? PaidFrom { get; set; }
+    [Parameter] public decimal? PaidAmount { get; set; }
     [Parameter] public bool InDrawer { get; set; }
 
     /// <summary>It was saved or deleted. Has a few words about it.</summary>
@@ -234,9 +239,25 @@ else if (loaded)
             first = Clock.Today;
             kind = Kinds[0];
             fromId = toId = accounts.Where(a => a is { Use: AccountUse.Budgeted, IsRetired: false }).OrderBy(a => a.IsDebt).ThenBy(a => a.FirstBudgetStart is null).FirstOrDefault()?.Id;
+            if (accounts.Find(a => a.Id == PaysDebt && a is { IsDebt: true, IsRetired: false }) is { } debt) kind = ItemKind.Transfer;
+            else debt = null;
             KindChanged();
+            if (debt is not null) StartPayment(debt);
         }
         loaded = true;
+    }
+
+    private void StartPayment(Account debt)
+    {
+        (toId, name, amount) = (debt.Id, Show.MoveTo(debt), PaidAmount);
+        if (accounts.Find(a => a.Id == PaidFrom && a.FirstBudgetStart is not null) is { } payer)
+        {
+            // The budget that's under way may have paid it already.
+            fromId = payer.Id;
+            var calendar = new BudgetCalendar(payer.BudgetDates);
+            (repeats, first) = (Repeats.EveryBudget, calendar.Containing(Clock.Today) is { } now ? calendar.After(now).Start : payer.FirstBudgetStart!.Value);
+        }
+        else if (fromId == toId) fromId = null;
     }
 
     private void KindChanged()

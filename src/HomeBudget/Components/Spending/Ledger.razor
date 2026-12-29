@@ -22,7 +22,7 @@
         <button type="button" class="lnk hp" @onclick="() => newestFirst = !newestFirst">Date @(newestFirst ? "↓" : "↑")</button>
         <span class="r hp">Budget</span><span class="r">Actual</span><span class="r hp">Status</span>
     </div>
-    @if (!newestFirst) { @Opening }
+    @if (!newestFirst) { @Opening } else { @Funds }
     @foreach (var day in newestFirst ? days.Reverse() : days)
     {
         var isToday = day.Key == View.Today;
@@ -79,6 +79,7 @@
             </div>
         }
     }
+    @if (!newestFirst) { @Funds }
     @if (days.Count == 0)
     {
         <p class="mut none">@(Search.Length > 0 || State is not null ? "Nothing here matches that." : "Nothing in this budget yet.")</p>
@@ -126,6 +127,19 @@
         var isExpected = day > View.Today;
         return View.Account.IsDebt ? $"{amount} owed{(isExpected ? ", expected" : "")}" : isExpected ? $"{amount} expected" : $"{amount} left";
     }
+
+    /// <summary>What is left of the funds has no day of its own, but it's still planned to be spent.</summary>
+    private RenderFragment Funds => @<text>
+        @if (Search.Length == 0 && State is null && View.LeftToSpend > 0)
+        {
+            <div class="lg ob">
+                <span><b>Spending funds</b><span class="sm mut">Still set aside, for any day until @Show.Day(View.Period.End)</span></span>
+                <span class="hp"></span><span class="hp"></span><span class="hp"></span>
+                <span class="r am mut">@Show.Money(View.LeftToSpend)</span><span class="hp"></span>
+            </div>
+            <div class="gd"><span>After that, on @Show.Day(View.Period.End)</span><span>@BalanceOn(View.Period.End)</span></div>
+        }
+    </text>;
 
     private RenderFragment Opening => @<text>
         @if (Search.Length == 0 && State is null)

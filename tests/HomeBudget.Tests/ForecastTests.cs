@@ -110,4 +110,32 @@ public class ForecastTests
         // Before the first budget starts, it begins with that one.
         Assert.Equal(D("2027-01-01"), ComingBudgets.Of(data, data.Accounts[0], D("2026-12-20"), 1)[0].Budget.Period.Start);
     }
+
+    [Fact]
+    public void Coming_budgets_count_spending_funds()
+    {
+        var pay = Item(ItemKind.Income, 1000, On(Repeats.EveryTwoWeeks, "2027-01-01"), to: Checking);
+        var food = Item(ItemKind.SpendingFund, 400, On(Repeats.EveryBudget, "2027-01-01"), from: Checking);
+        var data = new SpendingData { Accounts = [Account(Checking, 200, "2026-12-31", "2027-01-01")], Items = [pay, food] };
+        Assert.Equal([800, 1400, 2000], ComingBudgets.Of(data, data.Accounts[0], Today, 3).Select(one => one.Left));
+    }
+
+    [Fact]
+    public void What_left_lately_is_worked_out_for_one_budget_and_names_debts_without_a_plan()
+    {
+        var (checking, card) = (Account(Checking, 200, "2027-01-01", "2027-01-01"), Debt(Card, 500));
+        BankTransaction Out(string date, decimal amount, string text, Account? to = null) => new()
+        {
+            ExternalId = date + text, Date = D(date), Amount = -amount, Description = text, BankAccount = new BankAccount { ExternalId = "c", Name = "Checking", AccountId = Checking, Account = checking },
+            Transaction = to is null ? null : new Transaction { FromAccountId = Checking, FromAccount = checking, ToAccountId = to.Id, ToAccount = to, Amount = amount, Date = D(date) },
+        };
+        // December 3 to January 1 is 30 days, so two budgets of 15.
+        var data = new SpendingData { Accounts = [checking, card], Bank = [Out("2026-12-03", 100, "SHOP"), Out("2026-12-10", 200, "CARD PAYMENT", card)] };
+        var (all, debts) = ComingBudgets.Lately(data, checking, Today, 15)!.Value;
+        Assert.Equal((150m, 100m, Card), (all, debts.Single().Amount, debts.Single().Debt.Id));
+
+        data.Items.Add(new RecurringItem { Name = "Card", Kind = ItemKind.Transfer, FromAccountId = Checking, ToAccountId = Card, ToAccount = card });
+        Assert.Empty(ComingBudgets.Lately(data, checking, Today, 15)!.Value.NotPlanned);
+        Assert.Null(ComingBudgets.Lately(data, checking, D("2026-12-20"), 15));
+    }
 }

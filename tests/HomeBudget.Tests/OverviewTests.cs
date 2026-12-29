@@ -252,4 +252,21 @@ public class OverviewTests
         var view = View(data, "2027-01-07");
         Assert.Equal((400m, 50m), (view.DebtPayments, view.Spent));
     }
+
+    [Fact]
+    public void Money_moved_in_for_a_fund_gives_it_more_and_leaves_the_plan_even()
+    {
+        var (data, bill, fund) = Budget();
+        fund.FromAccount = data.Accounts[0];
+        data.Transactions.Add(For(Move("2027-01-05", 100, Savings, Checking), Food, fund));
+        var view = View(data, "2027-01-07");
+        var line = view.Funds.Single();
+        Assert.Equal((380m, 100m, 140m, 240m), (line.Planned, line.Added, line.Actual!.Value, line.Remaining));
+        // The money came with it, so nothing about what's left changes, and it isn't spending or a refund.
+        Assert.Equal((2420m, 2420m, 140m), (view.Budget.ExpectedLeft, view.PlannedLeft, view.Spent));
+        Assert.Equal(view.PlannedLeft, view.Balances.Planned[^1]);
+        Assert.Equal(140, view.Categories.Single(total => total.Name == "Groceries").Spent);
+        Assert.Equal("Added to SpendingFund", view.Lines.Single(l => l.Effect == 100).Detail);
+        Assert.NotNull(bill);
+    }
 }

@@ -5,10 +5,14 @@
 <SetupHead Title="@(Id is null ? "Add income or an expense" : item?.Name ?? "Not here any more")" Back="@BackTo("setup/recurring")">
     @if (item is not null) { <span class="pill">@(item.IsPayment ? "Payment" : Show.Label(item.Kind))</span> }
 </SetupHead>
-<ItemEditor Id="Id" OnDone="DoneAsync" />
+<ItemEditor Id="Id" PaysDebt="To" PaidFrom="From" PaidAmount="Amount" OnDone="DoneAsync" />
 
 @code {
     [Parameter] public int? Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")] private int? To { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] private int? From { get; set; }
+    [SupplyParameterFromQuery(Name = "amount")] private decimal? Amount { get; set; }
 
     private RecurringItem? item;
 

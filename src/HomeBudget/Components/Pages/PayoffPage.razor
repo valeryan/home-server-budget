@@ -47,7 +47,7 @@ else if (loaded && account is not null && payoff is not null)
                 <p class="num date">Not known yet</p>
                 <p class="sm mut">Add the payment to @account.Name, and the date shows up here.</p>
                 @if (payoff.Lately > 0) { <p class="sm">About <b>@payoff.Lately.ToString("C0")</b> a month has been going on it lately. Paying less than that makes it grow.</p> }
-                <a class="sec wide gap" href="setup/recurring/new">Add the payment</a>
+                <a class="sec wide gap" href="setup/recurring/new?to=@account.Id">Add the payment</a>
             }
             else
             {

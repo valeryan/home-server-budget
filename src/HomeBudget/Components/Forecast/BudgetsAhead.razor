@@ -15,7 +15,22 @@
             <li>@Show.Day(one.Budget.Period.End)<span class="vh">, @Show.Money(one.Left) left</span>@if (one.Special is { } special) { <span class="amb">@special.Item.Name</span> }</li>
         }
     </ul>
-    <p class="sm mut">For @Account.Name, counting your planned income, bills, debt payments, transfers and spending funds.@(HasNews ? " Reviewing what's new from the bank may change it." : "")</p>
+    @if (usual.Count > 0)
+    {
+        <h3 class="later">What a usual budget counts</h3>
+        <div class="eq">
+            @foreach (var (name, amount) in usual) { <div class="cr"><span>@name</span><span class="am">@(amount > 0 ? "+" : "")@Show.Money(amount)</span></div> }
+            <div class="cr t"><span>@(usual.Sum(part => part.Amount) < 0 ? "Short each time" : "Left over each time, so it adds up")</span><span class="am">@Show.Money(usual.Sum(part => part.Amount))</span></div>
+        </div>
+    }
+    @if (Lately is { } lately && lately.Out > plannedOut + 1)
+    {
+        <div class="hint gap">
+            <p>Lately about <b>@lately.Out.ToString("C0")</b> has really left this account in each budget, and your plan has <b>@plannedOut.ToString("C0")</b>. Until the rest is planned, these amounts are too high.</p>
+            @foreach (var (debt, amount) in lately.NotPlanned) { <p>Payments to <b>@debt.Name</b> came to about <b>@amount.ToString("C0")</b> a budget and aren't planned. <a href="setup/recurring/new?to=@debt.Id&from=@Account.Id&amount=@amount.ToString("0", CultureInfo.InvariantCulture)">Plan them</a></p> }
+        </div>
+    }
+    <p class="sm mut">For @Account.Name.@(HasNews ? " Reviewing what's new from the bank may change it." : "")</p>
 </section>
 
 @code {
@@ -23,12 +38,29 @@
     [Parameter, EditorRequired] public Account Account { get; set; } = null!;
     [Parameter] public bool HasNews { get; set; }
 
+    /// <summary>What really happened, for comparison.</summary>
+    [Parameter] public (decimal Out, IReadOnlyList<(Account Debt, decimal Amount)> NotPlanned)? Lately { get; set; }
+
+    private List<(string Name, decimal Amount)> usual = [];
+    private decimal plannedOut;
     private decimal top, low;
     private ComingBudget? tightest;
     private string words = "";
 
     protected override void OnParametersSet()
     {
+        // The one that's under way has already changed, so it isn't usual.
+        var coming = Budgets.Skip(1).ToList();
+        decimal Each(Func<BudgetLine, bool> which) => coming.Count == 0 ? 0 : decimal.Round(coming.Sum(one => one.Budget.Lines.Where(which).Sum(line => line.Item.ToAccountId == Account.Id ? line.Planned : -line.Planned)) / coming.Count, 2);
+        usual = [.. new[]
+        {
+            ("Money in", Each(line => line.Item.ToAccountId == Account.Id)),
+            ("Recurring bills", Each(line => line.Item.Kind == ItemKind.Bill)),
+            ("Debt payments", Each(line => line.Item.IsPayment && line.Item.FromAccountId == Account.Id)),
+            ("Transfers out", Each(line => line.Item is { Kind: ItemKind.Transfer, IsPayment: false } && line.Item.FromAccountId == Account.Id)),
+            ("Spending funds", Each(line => line.Item.Kind == ItemKind.SpendingFund)),
+        }.Where(part => part.Item2 != 0)];
+        plannedOut = -usual.Where(part => part.Amount < 0).Sum(part => part.Amount);
         (top, low) = (Math.Max(0, Budgets.Max(one => one.Left)), Math.Min(0, Budgets.Min(one => one.Left)));
         tightest = Budgets.MinBy(one => one.Left)!;
         var isFlat = Budgets.All(one => one.Left == tightest.Left);

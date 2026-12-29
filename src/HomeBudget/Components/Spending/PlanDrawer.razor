@@ -6,11 +6,12 @@
         <div class="fd"><label for="planned">@(IsFund ? "Set aside" : "Budget")</label><MoneyInput Id="planned" @bind-Value="amount" /></div>
         @if (IsFund)
         {
+            @if (Line.Added > 0) { <div><span class="lb">Moved in for it</span><div class="num">@Show.Money(Line.Added)</div></div> }
             <div><span class="lb">Spent so far</span><div class="num">@Show.Money(Line.Actual ?? 0)</div></div>
-            @if (amount is { } set) { <p class="@(Line.Actual > set ? "neg" : "pos")">@Show.Money(Math.Abs(set - (Line.Actual ?? 0))) @(Line.Actual > set ? "over" : "left to spend")</p> }
+            @if (amount + Line.Added is { } set) { <p class="@(Line.Actual > set ? "neg" : "pos")">@Show.Money(Math.Abs(set - (Line.Actual ?? 0))) @(Line.Actual > set ? "over" : "left to spend")</p> }
         }
     </div>
-    @if (amount != Line.Planned)
+    @if (amount != Planned)
     {
         <div class="fd"><span class="lb">Use this amount</span><Choice Label="Use this amount" T="bool" @bind-Value="fromNowOn" Options="@([(false, IsFund ? "Just this budget" : "Just this time"), (true, "From now on")])" /></div>
     }
@@ -58,11 +59,14 @@
 
     private bool IsFund => Line.Item.Kind == ItemKind.SpendingFund;
 
-    protected override void OnInitialized() => (amount, date, note) = (Line.Planned, Line.Date, Line.Note);
+    protected override void OnInitialized() => (amount, date, note) = (Planned, Line.Date, Line.Note);
+
+    /// <summary>What someone set, without money moved in on top.</summary>
+    private decimal Planned => Line.Planned - Line.Added;
 
     private Task SaveAsync() => RunAsync(() => IsFund
-        ? Spending.SetFundAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Line.Planned)
-        : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), date, note, fromNowOn && amount != Line.Planned),
+        ? Spending.SetFundAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Planned)
+        : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), date, note, fromNowOn && amount != Planned),
         $"{Line.Item.Name} is changed.");
 
     private Task SkipAsync() => RunAsync(() => Spending.PlanAsync(Line.Item.Id, Line.Scheduled, 0, date, note), $"{Line.Item.Name} is skipped this time.");

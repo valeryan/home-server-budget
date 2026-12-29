@@ -74,6 +74,19 @@ else if (data is not null && view is not null)
         </section>
     </div>
 
+    @if (debts.Count > 0)
+    {
+        <section class="card" aria-labelledby="owe">
+            <div class="ch row"><h2 id="owe" class="grow">What you owe</h2><span class="mut">@Show.Money(debts.Sum(debt => debt.Owed)) in all</span><a class="lnk" href="forecast">Open forecast</a></div>
+            <div class="cc2">
+                @foreach (var (debt, owed) in debts)
+                {
+                    <a class="lr" href="accounts/@debt.Id"><span class="ico"><Icon Name="@Show.Icon(debt.Type)" /></span><span class="grow"><b>@debt.Name</b><span class="sm mut">See payoff</span></span><span class="am">@Show.Money(owed)</span><Icon Name="chevron-right" /></a>
+                }
+            </div>
+        </section>
+    }
+
     <div class="g21">
         <LastBudgets Data="data" View="view" />
         <section class="card" aria-labelledby="latest">
@@ -100,6 +113,7 @@ else if (data is not null && view is not null)
     private AccountView? view;
     private EntryPanel? panel;
     private List<Account> cash = [];
+    private List<(Account Debt, decimal Owed)> debts = [];
     private List<LedgerLine> due = [], latest = [];
     private DateOnly? on;
 
@@ -129,6 +143,7 @@ else if (data is not null && view is not null)
         view = account is null ? null : AccountView.On(read, account, on ?? Clock.Today, Clock.Today);
         due = [.. view?.Lines.Where(line => line.State == LineState.ToRecord) ?? []];
         latest = [.. view?.Lines.Where(line => line.State != LineState.ToRecord).Reverse().Take(6) ?? []];
+        debts = [.. read.Accounts.Where(a => a is { IsDebt: true, IsRetired: false }).Select(a => (a, -read.BalanceNow(a, Clock.Today))).Where(debt => debt.Item2 > 0).OrderByDescending(debt => debt.Item2)];
         data = read;
     }
 

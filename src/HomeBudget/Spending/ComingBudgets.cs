@@ -1,5 +1,6 @@
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
+using HomeBudget.Suggestions;
 
 namespace HomeBudget.Spending;
 
@@ -27,6 +28,25 @@ public static class ComingBudgets
                 && IsRare(line.Item.TermsOn(line.Scheduled).Schedule.Repeats)).MaxBy(line => line.Planned)));
         }
         return budgets;
+    }
+
+    private const int DaysToLookAt = 90;
+
+    /// <summary>
+    /// What really left an account lately, for as many days as one budget has, and the debts it paid that no plan mentions.
+    /// Null without a month of history.
+    /// </summary>
+    public static (decimal Out, IReadOnlyList<(Account Debt, decimal Amount)> NotPlanned)? Lately(SpendingData data, Account account, DateOnly today, int days)
+    {
+        var bank = data.Bank.Where(b => b is { IsPending: false, IsMoneyIn: false } && b.BankAccount.AccountId == account.Id && b.Date > today.AddDays(-DaysToLookAt) && b.Date <= today).ToHashSet();
+        if (bank.Count == 0) return null;
+        var known = today.DayNumber - bank.Min(b => b.Date).DayNumber + 1;
+        if (known < 30) return null;
+        decimal PerBudget(IEnumerable<BankTransaction> some) => decimal.Round(-some.Sum(b => b.Amount) / known * days, 2);
+        var planned = data.Items.Where(item => item.IsPayment && !(item.EndsOn < today)).Select(item => item.ToAccountId).ToHashSet();
+        return (PerBudget(bank), [.. Patterns.Find(data).Where(pattern => pattern is { IsMoneyIn: false, Other: { IsDebt: true, IsRetired: false } } && pattern.Account == account && !planned.Contains(pattern.Other.Id))
+            .GroupBy(pattern => pattern.Other!).Select(group => (group.Key, PerBudget(group.SelectMany(pattern => pattern.Seen).Where(bank.Contains))))
+            .Where(debt => debt.Item2 > 0).OrderByDescending(debt => debt.Item2)]);
     }
 
     /// <summary>The next time each bill or transfer that comes less often than every month is due, soonest first.</summary>

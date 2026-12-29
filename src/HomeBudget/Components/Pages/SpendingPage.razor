@@ -76,7 +76,7 @@ else if (view is not null)
                 var words = change == 0 ? "You end this budget owing what you started with."
                     : $"On {Show.Day(view.Period.End)} you {(budget.IsOver ? "owed" : "will owe about")} {Show.Money(owed[^1].Owed)}, {Show.Money(Math.Abs(change))} {(change > 0 ? "more" : "less")} than when this budget started.";
                 <section class="card">
-                    <h2>Owed after each budget</h2>
+                    <div class="ch row"><h2 class="grow">Owed after each budget</h2><a class="lnk" href="accounts/@view.Account.Id">See payoff</a></div>
                     <p class="@(change > 0 ? "amb" : "pos")">@words</p>
                     <LineChart Label="@($"Owed after each budget. {words}")" Height="190" Main="@([.. owed.SkipLast(1).Select(point => point.Owed)])" Ahead="[owed[^1].Owed]" Steps="owed.Count - 1"
                                Ticks="@([(0, Show.Day(owed[0].Day)), (owed.Count - 1, Show.Day(owed[^1].Day))])" />
@@ -182,7 +182,7 @@ else if (view is not null)
     {
         var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
         return await Store.SaveAsync(agreed.Suggestion.For(agreed.Bank, agreed.AsRule), user);
-    }, agreed.AsRule ? "Saved, with a rule for next time." : $"{agreed.Suggestion.Due?.Item.Name ?? agreed.Suggestion.Payee ?? "It"} is recorded.");
+    }, agreed.AsRule ? "Saved, and the next ones get the same." : $"{agreed.Suggestion.Due?.Item.Name ?? agreed.Suggestion.Payee ?? "It"} is recorded.");
 
     private Task PlanPaymentAsync((BudgetLine Line, decimal Amount) plan) => panel!.RunAsync(
         async () => await Store.PlanAsync(plan.Line.Item.Id, plan.Line.Scheduled, plan.Amount, plan.Line.Date, plan.Line.Note), $"{plan.Line.Item.Name} is set to {Show.Money(plan.Amount)}.");

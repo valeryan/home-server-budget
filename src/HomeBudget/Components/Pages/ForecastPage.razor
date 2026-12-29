@@ -22,7 +22,7 @@
     }
     else
     {
-        <BudgetsAhead Budgets="budgets" Account="account" HasNews="data.ToReview(account) > 0" />
+        <BudgetsAhead Budgets="budgets" Account="account" Lately="lately" HasNews="data.ToReview(account) > 0" />
     }
 
     <div class="g21">
@@ -77,6 +77,7 @@
     private Account? account;
     private IReadOnlyList<ComingBudget> budgets = [];
     private IReadOnlyList<Occurrence> rare = [];
+    private (decimal, IReadOnlyList<(Account, decimal)>)? lately;
     private DebtPlanner? planner;
     private decimal extra;
 
@@ -109,5 +110,6 @@
     {
         account = cash.Find(one => one.Id == id) ?? cash.FirstOrDefault();
         budgets = account is null ? [] : ComingBudgets.Of(data!, account, Clock.Today, Ahead);
+        lately = budgets.Count > 1 && budgets[1].Budget.Period is var next ? ComingBudgets.Lately(data!, account!, Clock.Today, next.End.DayNumber - next.Start.DayNumber + 1) : null;
     }
 }

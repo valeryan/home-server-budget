@@ -1,8 +1,8 @@
-@* Which budget a page shows, and the way to the others. *@
+@* Which budget a page shows, and the way to the others. The arrows come first, so they stay put as the dates change. *@
 <div class="head per">
-    <h1>@Show.Period(View.Period)</h1>
     <button type="button" class="ib" aria-label="The budget before" disabled="@(View.Before is null)" @onclick="() => OnGo.InvokeAsync(View.Before!.Value.Start)"><Icon Name="chevron-left" /></button>
     <button type="button" class="ib" aria-label="The next budget" @onclick="() => OnGo.InvokeAsync(View.After.Start)"><Icon Name="chevron-right" /></button>
+    <h1>@Show.Period(View.Period)</h1>
     @if (View.IsNow)
     {
         var left = View.Period.End.DayNumber - View.Today.DayNumber;

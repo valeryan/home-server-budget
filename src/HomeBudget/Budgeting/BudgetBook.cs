@@ -6,7 +6,11 @@ namespace HomeBudget.Budgeting;
 /// <param name="Date">When it's expected. For a spending fund, the first day it applies.</param>
 /// <param name="Actual">What was paid, received or spent so far. Null for a bill, income or transfer that hasn't happened.</param>
 /// <param name="Remaining">What is still expected to move.</param>
-public record BudgetLine(RecurringItem Item, DateOnly Scheduled, DateOnly Date, decimal Planned, decimal? Actual, decimal Remaining, string? Note);
+public record BudgetLine(RecurringItem Item, DateOnly Scheduled, DateOnly Date, decimal Planned, decimal? Actual, decimal Remaining, string? Note)
+{
+    /// <summary>For a spending fund, money moved in from another account for it. It's part of <see cref="Planned"/>.</summary>
+    public decimal Added { get; init; }
+}
 
 /// <param name="StartingBalance">The account's balance as the budget begins. Money owed is negative.</param>
 /// <param name="MoneyIn">Everything that came in, plus what is still expected to.</param>
@@ -104,10 +108,13 @@ public class BudgetBook(
             // A weekly fund in a two-week budget is one fund of twice the size.
             var setAside = expected.Sum(occurrence => occurrence.Amount);
             // Money coming back, such as a refund, frees up the fund again.
-            var spent = moved.Sum(t => -Math.Sign(t.EffectOn(accountId))
-                * t.Lines.Where(line => line.SpendingFundId == item.Id).Sum(line => line.Amount));
+            decimal Toward(Transaction t) => t.Lines.Where(line => line.SpendingFundId == item.Id).Sum(line => line.Amount);
+            bool IsMovedIn(Transaction t) => t.IsTransfer && t.ToAccountId == accountId;
+            var spent = moved.Where(t => !IsMovedIn(t)).Sum(t => -Math.Sign(t.EffectOn(accountId)) * Toward(t));
+            var added = moved.Where(IsMovedIn).Sum(Toward);
+            setAside += added;
             var note = string.Join(" ", expected.Select(occurrence => occurrence.Note).OfType<string>());
-            return [new(item, expected[0].Scheduled, expected[0].Date, setAside, spent, Math.Max(0, setAside - spent), note == "" ? null : note)];
+            return [new(item, expected[0].Scheduled, expected[0].Date, setAside, spent, Math.Max(0, setAside - spent), note == "" ? null : note) { Added = added }];
         }
 
         return expected.Select(occurrence =>

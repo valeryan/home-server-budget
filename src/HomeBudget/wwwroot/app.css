@@ -407,7 +407,7 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .sl select { grid-column: 1; }
 .sl .ib { grid-column: 3; grid-row: 1; height: 48px; }
 .sl .ck { grid-column: 2 / -1; grid-row: 2; font-size: 14px; }
-.rlb { display: grid; gap: 10px; padding: 8px 14px 14px; border-radius: 12px; background: var(--in); overflow-wrap: anywhere; }
+.rlb { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--in); overflow-wrap: anywhere; }
 .rlb .in { background: var(--sf); }
 .rlb > .cr { align-items: center; }
 summary { min-height: 32px; cursor: pointer; }
@@ -511,7 +511,7 @@ h3 { margin: 0; font-size: 17px; }
   .acc .act > * { flex: 1; padding: 0 10px; }
   h1 { font-size: 28px; }
   .head h1 { flex: 1 1 50%; }
-  .head.per h1 { flex-basis: 100%; }
+  .head.per h1 { flex-basis: 100%; order: -1; }
   .up .ico { display: none; }
   .head > .grow { display: none; }
   .card:where(:not(.led)) { padding: 18px; }
