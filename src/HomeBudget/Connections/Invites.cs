@@ -37,7 +37,11 @@ public class Invites(IDbContextFactory<BudgetDb> databases, IServiceScopeFactory
     public async Task<List<Invite>> OpenAsync()
     {
         await using var db = await databases.CreateDbContextAsync();
-        return [.. (await db.Invites.AsNoTracking().ToListAsync()).Where(IsGood).OrderBy(invite => invite.ExpiresAt)];
+        var all = await db.Invites.ToListAsync();
+        // An old one may hold someone's email address, and there's no reason to keep that.
+        db.Invites.RemoveRange(all.Where(invite => !IsGood(invite)));
+        await db.SaveChangesAsync();
+        return [.. all.Where(IsGood).OrderBy(invite => invite.ExpiresAt)];
     }
 
     public async Task CancelAsync(int id)

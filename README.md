@@ -72,6 +72,8 @@ encrypted in the database and never shown.
   login they already have, or use one to accept an invite. Any other Google account is turned away.
 - **Google Drive** uses the same client, with the `drive.file` permission, which only reaches files the app made. Each
   backup is downloaded and opened again before it counts, and the newest `Backup:Keep` stay.
+- `/privacy` and `/terms` open without a login, because Google asks for them. They say what the app does with a Google
+  account, so change them when that changes.
 - The Google app has to be published ("In production"). While it's in Testing, Google ends the Drive connection
   after 7 days. The permissions used here don't need a review by Google.
 

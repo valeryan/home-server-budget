@@ -27,7 +27,7 @@
             {
                 <div class="hintbox keybox gap">
                     <p><b>Save this key in your password manager now.</b> It's shown only this once. To restore, you need it and one backup file. Without it, nobody can open your backups, not even you.</p>
-                    <span class="copy"><code>@key</code><CopyButton Text="@key" /></span>
+                    <CopyLine Text="@key" />
                     @if (keyMadeAt is not null) { <p>Keep your old key too, if you have it. The backups already in Google Drive only open with that one. If it's lost, they can't be opened, and new ones will push them out over the next month.</p> }
                     <form class="add" @onsubmit="UseKeyAsync">
                         <label><span class="lb">Paste it back from where you saved it</span><input class="in" autocomplete="off" @bind="typed" /></label>

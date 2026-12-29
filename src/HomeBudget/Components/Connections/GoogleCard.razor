@@ -10,19 +10,7 @@
         {
             <p>Lets people log in with Google, once they add their Google account to the login they have. Passwords keep working, and nobody else can get in. Backups to Google Drive use it too.</p>
             <p class="gap">Google needs to know this app first. It's free, and you only do it once.</p>
-            <ol class="steps gap">
-                <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Make a project</a> called Home budget. In the steps below, check that it's the one picked at the top of the page.</li>
-                <li><a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener noreferrer">Open Google Auth Platform</a> and press <b>Get started</b>. Name it Home budget, choose your email, and choose <b>External</b> for the audience. Don't use Personal, because then only you can log in.</li>
-                <li>Under <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience</a>, press <b>Publish app</b>. If it stays in Testing, backups to Google Drive stop after 7 days.</li>
-                <li>For backups, <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">open the Google Drive API</a> and press <b>Enable</b>.</li>
-                <li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener noreferrer">Create a client</a> of the type <b>Web application</b>. Under <b>Authorized redirect URIs</b>, add both of these:
-                    @foreach (var address in new[] { GoogleSignIn.Callback, GoogleSignIn.DriveCallback }.Select(path => Navigation.BaseUri.TrimEnd('/') + path))
-                    {
-                        <span class="copy"><code>@address</code><CopyButton Text="@address" /></span>
-                    }
-                </li>
-                <li>Copy the client ID and the client secret here. Google shows the secret only once.</li>
-            </ol>
+            <GoogleSteps />
             <form class="add gap" @onsubmit="SaveAsync">
                 <label><span class="lb">Client ID</span><input class="in" autocomplete="off" @bind="id" /></label>
                 <label><span class="lb">Client secret</span><input class="in" type="password" autocomplete="off" @bind="secret" /></label>

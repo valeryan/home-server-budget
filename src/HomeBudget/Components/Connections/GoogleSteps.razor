@@ -1,0 +1,68 @@
+@inject NavigationManager Navigation
+
+@* Google's own names for its buttons and fields are in bold, so they can be matched by eye. *@
+<ol class="steps parts gap">
+    <li><b>Make a project</b>
+        <ul>
+            <li>Open @Google("projectcreate", "New project").</li>
+            <li>Name it Home Budget and press <b>Create</b>.</li>
+            <li>In every step below, check that it's the project picked at the top.</li>
+        </ul>
+    </li>
+    <li><b>Start the sign-in setup</b>
+        <ul>
+            <li>Open @Google("auth/overview", "Google Auth Platform").</li>
+            <li>Press <b>Get started</b>.</li>
+            <li>Name the app Home Budget.</li>
+            <li>Pick your email address.</li>
+            <li>For the audience, pick <b>External</b>.</li>
+            <li>Enter your email address again, agree, and press <b>Create</b>.</li>
+        </ul>
+    </li>
+    <li><b>Fill in the branding</b>
+        <ul>
+            <li>Open @Google("auth/branding", "Branding").</li>
+            <li>Leave the logo empty. With one, Google has to review the app.</li>
+            <li><b>Application home page</b>:<CopyLine Text="@At("")" /></li>
+            <li><b>Application privacy policy link</b>:<CopyLine Text="@At("privacy")" /></li>
+            <li><b>Application terms of service link</b>:<CopyLine Text="@At("terms")" /></li>
+            <li><b>Authorized domain</b>: the main part of that address, such as example.com.</li>
+            <li>Press <b>Save</b>.</li>
+        </ul>
+    </li>
+    <li><b>Publish it</b>
+        <ul>
+            <li>Open @Google("auth/audience", "Audience").</li>
+            <li>Press <b>Publish app</b>, then <b>Confirm</b>.</li>
+            <li>Check that it says <b>In production</b>. In Testing, backups stop after 7 days.</li>
+        </ul>
+    </li>
+    <li><b>Allow backups to Google Drive</b>
+        <ul>
+            <li>Open the @Google("apis/library/drive.googleapis.com", "Google Drive API").</li>
+            <li>Press <b>Enable</b>.</li>
+        </ul>
+    </li>
+    <li><b>Make the client</b>
+        <ul>
+            <li>Open @Google("auth/clients/create", "Create client").</li>
+            <li>For the type, pick <b>Web application</b>.</li>
+            <li>Under <b>Authorized redirect URIs</b>, add this one:<CopyLine Text="@At(GoogleSignIn.Callback[1..])" /></li>
+            <li>Then add this one too:<CopyLine Text="@At(GoogleSignIn.DriveCallback[1..])" /></li>
+            <li>Press <b>Create</b>.</li>
+        </ul>
+    </li>
+    <li><b>Bring it back here</b>
+        <ul>
+            <li>Paste the client ID and the client secret below. Google shows the secret only once.</li>
+            <li>Press <b>Save</b>.</li>
+        </ul>
+    </li>
+</ol>
+
+@code {
+    private string At(string page) => Navigation.BaseUri + page;
+
+    private static RenderFragment Google(string page, string name) =>
+        @<a href="@($"https://console.cloud.google.com/{page}")" target="_blank" rel="noopener noreferrer">@name</a>;
+}

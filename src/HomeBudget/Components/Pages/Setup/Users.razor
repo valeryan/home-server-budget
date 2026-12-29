@@ -56,7 +56,7 @@
         else
         {
             <p class="gap"><b>Copy this link and send it to them.</b> It isn't shown again.</p>
-            <span class="copy"><code>@link</code><CopyButton Text="@link" /></span>
+            <CopyLine Text="@link" />
             <div class="act gap"><button type="button" class="sec" @onclick="() => link = null">Done</button></div>
         }
         @if (invites.Count > 0)

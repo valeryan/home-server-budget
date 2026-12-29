@@ -276,6 +276,14 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .ask h3 { font-size: 18px; }
 .lnk.txt { min-height: 0; padding: 0; font-size: inherit; }
 .steps { display: grid; gap: 6px; padding-left: 22px; }
+.parts { gap: 16px; }
+.parts ul, .read ul { display: grid; gap: 6px; padding-left: 20px; list-style: disc; }
+.parts ul { margin-top: 6px; }
+.read { display: grid; gap: 14px; justify-self: center; max-width: 720px; }
+.read h2 { margin-top: 10px; }
+.read > p:last-child { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.about { display: block; justify-self: center; max-width: 22rem; text-align: center; }
+.about a { display: inline-block; padding: 10px 8px; }
 .copy { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .copy code { padding: 10px 12px; border: 1px solid var(--l1); border-radius: 12px; background: var(--in); font-size: 14px; overflow-wrap: anywhere; }
 .keybox { display: grid; gap: 14px; }
