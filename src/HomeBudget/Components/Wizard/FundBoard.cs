@@ -147,8 +147,9 @@ public class FundBoard
             if (!fund.IsAmountSet && fund.Places.Count > 0) fund.Amount = Rounded(fund.Average);
             if (fund.IsTouched) continue;
             // Once there are funds, someone has already decided what gets one.
+            // A dollar or two in each budget isn't worth an envelope.
             // "Other" is what nobody could place, so it says nothing about what the money is for.
-            fund.IsKept = isFirst == true && fund.Places.Sum(place => place.Times) > 2 && fund.Name != "Other";
+            fund.IsKept = isFirst == true && fund.Places.Sum(place => place.Times) > 2 && fund.Average >= 3 && fund.Name != "Other";
         }
         Funds.RemoveAll(fund => fund is { Item: null, IsTouched: false, Places.Count: 0 });
         // Nothing moves away from under someone who is changing it.

@@ -113,6 +113,8 @@ public class Findings
     private bool IsRecurring(Pattern pattern)
     {
         if (pattern.IsMoneyIn || pattern.Other is not null) return pattern.Rhythm is not null;
+        // Several on one day are purchases, whatever the AI says.
+        if (pattern.Seen.Count > 1 && pattern.Seen[0].Date == pattern.Last.Date) return false;
         // Groceries can happen to be weekly. A changing amount only makes a bill if the AI agrees or can't say.
         return suggester.LabelFor(pattern) is { Failed: false } label ? label.IsBill || pattern is { Rhythm: not null, IsSteady: true, Times: > 2 }
             : pattern is { Rhythm: not null, Times: > 2 };

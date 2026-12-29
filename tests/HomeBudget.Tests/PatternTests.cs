@@ -125,9 +125,11 @@ public class PatternTests
         Sent("PAYSERVICE", -21.99m, Months(11, 12, 5));
         Sent("PAYSERVICE", -88, "2026-07-19");
         Sent("PAYSERVICE", -7.5m, "2026-09-02", "2026-09-20");
+        // Almost the same amount, by chance.
+        Sent("PAYSERVICE", -21.89m, "2026-11-20");
         var bill = Only();
         Assert.Equal((21.99m, 7, true), (bill.Pattern.Usual, bill.Pattern.Times, bill.IsLikely));
-        // The old price can't be what the rule looks for.
+        // Neither the old price nor the purchase that costs almost the same is what the rule looks for.
         Assert.Equal((21.99m, 21.99m), (bill.Suggestion.Rule.SmallestAmount!.Value, bill.Suggestion.Rule.LargestAmount!.Value));
     }
 
@@ -152,6 +154,51 @@ public class PatternTests
         var bill = Listed(savings).Single();
         Assert.Equal((80m, 9, true), (bill.Pattern.Usual, bill.Pattern.Times, bill.IsLikely));
         Assert.Contains($"7 times from {checking.Name}", bill.Pattern.Reason);
+    }
+
+    [Fact]
+    public void Another_policy_that_took_over_is_not_a_new_price()
+    {
+        Sent("ACME INSURANCE", -350, Months(1, 7, 7));
+        Sent("ACME INSURANCE", -110, Months(9, 12, 7));
+        var found = Listed();
+        Assert.Equal([(110m, false, true), (350m, true, false)], found.Select(one => (one.Pattern.Usual, one.IsPast, one.IsLikely)).Order());
+        Assert.Equal(121m, found.Single(one => !one.IsPast).Suggestion.Rule.LargestAmount);
+    }
+
+    [Fact]
+    public void Extra_visits_do_not_hide_the_price_it_has_now()
+    {
+        Sent("CLEAN CAR CLUB", -50, Months(1, 8, 12));
+        Sent("CLEAN CAR CLUB", -8, "2026-07-03", "2026-07-22");
+        Sent("CLEAN CAR CLUB", -70, Months(9, 12, 12));
+        Knows("CLEAN CAR CLUB", "Clean Car Club", isBill: false);
+        Assert.Equal((70m, true), (Only().Pattern.Usual, Only().IsLikely));
+    }
+
+    [Fact]
+    public void A_changing_bill_goes_by_what_it_came_to_lately()
+    {
+        foreach (var (amount, month) in new[] { 150, 155, 160, 170, 180, 190, 200, 240, 262, 255, 271, 280 }.Select((amount, i) => (amount, i + 1))) Sent("TALK MOBILE", -amount, $"2026-{month:00}-08");
+        Assert.Equal(262, Only().Pattern.Usual);
+    }
+
+    [Fact]
+    public void A_rule_leaves_out_single_payments_with_the_same_words()
+    {
+        Sent("ACME INSURANCE", -10, Months(4, 12, 20));
+        Sent("ACME INSURANCE INC", -85, "2026-06-02");
+        Knows("ACME INSURANCE", "Acme Insurance");
+        Assert.Equal((7.5m, 12.5m), (Only().Suggestion.Rule.SmallestAmount!.Value, Only().Suggestion.Rule.LargestAmount!.Value));
+    }
+
+    [Fact]
+    public void Two_purchases_on_one_day_are_not_a_bill()
+    {
+        Sent("QUICK FUEL", -33, "2026-10-30");
+        Sent("QUICK FUEL", -12, "2026-10-30");
+        Knows("QUICK FUEL", "Quick Phone");
+        Assert.Empty(Listed());
     }
 
     [Fact]

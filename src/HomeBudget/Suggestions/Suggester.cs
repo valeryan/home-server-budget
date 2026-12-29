@@ -129,17 +129,17 @@ public class Suggester
     }
 
     /// <summary>
-    /// The amounts a rule needs when its text is also part of what the bank writes for another bill on the account, such as two policies with
+    /// The amounts a rule needs when its text is also part of what the bank writes for something else on the account, such as two policies with
     /// one insurer. Null when the text is enough.
     /// </summary>
     public Markers? Apart(Pattern pattern)
     {
         if (pattern is not { Smallest: null, Other: null, IsMoneyIn: false }) return null;
-        var others = Bills.Where(other => other != pattern && other is { IsMoneyIn: false, Rhythm: not null } && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
+        var others = Bills.Where(other => other != pattern && !other.IsMoneyIn && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
             && Matcher.Says(other.Last, pattern.Text)).SelectMany(other => other.Recent).Select(bank => Math.Abs(bank.Amount)).ToList();
         if (others.Count == 0) return null;
         var amounts = pattern.IsSteady ? [pattern.Usual] : pattern.Recent.Select(bank => Math.Abs(bank.Amount)).ToList();
-        foreach (var part in new[] { 0.25m, 0.1m, 0 })
+        foreach (var part in new[] { 0.25m, 0.1m, 0.05m, 0 })
         {
             var (low, high) = (decimal.Round(amounts.Min() * (1 - part), 2), decimal.Round(amounts.Max() * (1 + part), 2));
             if (!others.Exists(other => other >= low && other <= high)) return new(low, high);
