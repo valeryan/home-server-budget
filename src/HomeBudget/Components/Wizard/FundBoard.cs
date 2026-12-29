@@ -177,8 +177,10 @@ public class FundBoard
                 (Choice.Fund, { } fund) when Funds.Contains(fund) => (fund, false),
                 (Choice.JustMoved, _) => (null, true),
                 null when place.IsTransfer => (null, place.Times > 1 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
-                // Recorded under its category. Without one there is nothing to record it as.
-                null when place.IsMove => (null, place.CategoryId is not null && place.Times > 2 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
+                // Recorded under its category, unless there is none or it's "Other", which only says that nobody could place it.
+                // Less than a dollar is a bank checking that the account is there, not a payment.
+                null when place.IsMove => (null, place.CategoryId is { } known && NameOf(known) != "Other"
+                    && place.Drafts.Sum(draft => draft.Finding.Pattern.Seen.Count(bank => Math.Abs(bank.Amount) >= 1)) > 2 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
                 null when IsPlain(place) => (Funds.Find(fund => fund.AccountId == place.AccountId && place.CategoryId is { } id && fund.Categories.Contains(id)), false),
                 _ => (null, false),
             };

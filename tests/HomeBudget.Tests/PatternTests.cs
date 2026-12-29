@@ -341,6 +341,20 @@ public class PatternTests
         Assert.Empty(board.Sorted());
     }
 
+    [Theory]
+    [InlineData("Debt Payments", 30, true)]
+    [InlineData("Other", 30, false)]
+    [InlineData("Debt Payments", 0.12, false)]
+    public void Payments_to_a_lender_are_only_recorded_alone_when_it_is_clear_what_they_are(string category, decimal first, bool isSorted)
+    {
+        Sent("RIVERSIDE FCU 0412", -first, "2026-09-03");
+        Sent("RIVERSIDE FCU 0412", -41, "2026-10-19", "2026-12-02");
+        labels.Add(new() { Text = "RIVERSIDE FCU", Payee = "Riverside FCU", CategoryId = 1, Category = new() { Id = 1, Name = category } });
+        var board = new FundBoard();
+        board.Refresh([.. new Findings(History(), checking).Everyday.Select(finding => new Draft(finding))], [], [labels[0].Category!], (_, total) => total, _ => 0);
+        Assert.Equal(isSorted, board.MovedOut.Single().IsSorted);
+    }
+
     [Fact]
     public void A_payment_to_another_bank_is_not_shopping()
     {
