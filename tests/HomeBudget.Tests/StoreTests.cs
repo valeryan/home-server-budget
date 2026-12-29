@@ -76,6 +76,21 @@ public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
         (paidOff.Loans[0].Borrowed, paidOff.Loans[0].BorrowedOn) = (2000, D("2026-12-10"));
         await store.SaveInvestmentAsync(paidOff, D("2027-01-01"));
 
+        // The form goes to the field a problem is about.
+        async Task RefusesAsync(string field, int? at, Action<InvestmentPlan> change)
+        {
+            var plan = Plan("Roof", "Car");
+            change(plan);
+            var problem = await Assert.ThrowsAsync<SetupProblem>(() => store.SaveInvestmentAsync(plan, D("2027-01-01")));
+            Assert.Equal((field, at), (problem.Field, problem.At));
+        }
+        await RefusesAsync("Pay", null, plan => plan.Pay = 0);
+        await RefusesAsync("MatchUpTo", null, plan => plan.MatchRate = 50);
+        await RefusesAsync("Until", null, plan => plan.Until = 2026);
+        await RefusesAsync("Name", 1, plan => plan.Loans[1].Name = " ");
+        await RefusesAsync("Payment", 0, plan => plan.Loans[0].Payment = 0);
+        await RefusesAsync("Owed", 1, plan => plan.Loans[1].Owed = 0);
+
         await store.DeleteAccountAsync(id);
         await using var after = CreateDbContext();
         Assert.Empty(after.InvestmentPlans);

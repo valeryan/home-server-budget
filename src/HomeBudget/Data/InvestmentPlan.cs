@@ -114,7 +114,7 @@ public class InvestmentLoan
     public decimal Owed { get; set; }
     public DateOnly OwedOn { get; set; }
 
-    /// <summary>What was borrowed and when, if someone said. It left the account that day, which isn't a loss.</summary>
+    /// <summary>What was borrowed, and when if that was after the app began following the account. It left the account that day, which isn't a loss.</summary>
     public decimal? Borrowed { get; set; }
     public DateOnly? BorrowedOn { get; set; }
 

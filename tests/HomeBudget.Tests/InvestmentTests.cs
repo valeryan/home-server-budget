@@ -132,13 +132,37 @@ public class InvestmentTests
         var plan = new InvestmentPlan { Growth = 0, Until = 2027, Loans = [new() { Name = "Roof", Owed = 1000, OwedOn = D("2026-12-04"), Payment = 100 }] };
         // Two payments went by in four weeks, and eight are left.
         var loan = LoanPayback.All(plan, Today).Single();
-        Assert.Equal((800m, 800m, D("2027-04-23")), (loan.Owed, loan.Monthly.Sum(), loan.PaidOff!.Value));
+        Assert.Equal((800m, 800m, 8, D("2027-04-16")), (loan.Owed, loan.Monthly.Sum(), loan.Payments, loan.PaidOff!.Value));
         Assert.Equal(5800, Growth.Of(plan, 5000, Today).Expected[^1]);
 
         plan.Loans[0].InterestRate = 10;
         Assert.True(LoanPayback.All(plan, Today).Single().Monthly.Sum() > 800);
         plan.Loans[0].Payment = 1;
         Assert.Null(LoanPayback.All(plan, Today).Single().PaidOff);
+    }
+
+    [Fact]
+    public void Payments_left_match_what_the_plan_says()
+    {
+        // 10,000 at 8% over 130 payments every two weeks is 93.45 each, rounded to the cent. A few cents left over don't make another payment.
+        var plan = new InvestmentPlan { Until = 2046 };
+        var loan = new InvestmentLoan { Name = "LOAN1", Borrowed = 10_000, Owed = 10_000, OwedOn = Today, InterestRate = 8, Payment = 93.45m };
+        Assert.Equal(130, LoanPayback.Of(loan, plan, Today).Payments);
+        Assert.Equal(129, LoanPayback.Of(loan, plan, Today.AddDays(14)).Payments);
+        Assert.Equal(LoanPayback.Of(loan, plan, Today).PaidOff, LoanPayback.Of(loan, plan, Today.AddDays(40)).PaidOff);
+        loan.Owed = 4_000;
+        Assert.Equal(60, LoanPayback.Of(loan, plan, Today).Paid);
+    }
+
+    [Theory]
+    [InlineData(1900, true)]
+    [InlineData(1000, false)]
+    [InlineData(0, true)]
+    public void The_day_only_matters_for_a_loan_that_could_be_new(decimal owed, bool isNew)
+    {
+        var loan = new InvestmentLoan { Name = "LOAN1", Borrowed = 2000, Owed = owed, OwedOn = Today, Payment = 50 };
+        Assert.Equal(isNew, LoanPayback.CouldBeNew(loan, new InvestmentPlan(), D("2026-12-01")));
+        Assert.False(LoanPayback.CouldBeNew(loan, new InvestmentPlan(), null));
     }
 
     private static SpareMoney Spare(decimal owed, decimal rate, InvestmentPlan plan)

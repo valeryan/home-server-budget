@@ -63,28 +63,30 @@
             }
             <button type="button" class="lnk" @onclick="() => isEditing = true"><Icon Name="pencil" />Change</button>
         }
-        @if (loans.Count > 0)
-        {
-            <h2 class="later">Borrowed from it</h2>
-            <div class="eq">
-                @foreach (var loan in loans)
-                {
-                    <div class="cr"><span><b>@loan.Loan.Name</b><br /><span class="sm mut">@(loan.Owed <= 0 ? "Paid off" : $"{Show.Money(loan.Loan.Payment)} each time, done about {loan.PaidOff:MMMM yyyy}")</span></span><span class="am">@Show.Money(loan.Owed)</span></div>
-                }
-            </div>
-            @if (activity.Result is { } tracked && loans.Any(loan => loan.Loan.Borrowed is null))
-            {
-                <p class="sm amb">If you took one of these after @Show.FullDay(tracked.Since), add when and how much, or it looks like a loss. <button type="button" class="lnk txt" @onclick="() => isEditing = true">Add it</button></p>
-            }
-            <p class="sm mut">About what is still owed, if every payment was made. Repayments go back into the account, so they're counted in what it could grow to.</p>
-        }
-        else if (activity.Moves.Any(move => move.Kind == InvestmentMoveKind.LoanPaidBack))
+        @if (loans.Count == 0 && activity.Moves.Any(move => move.Kind == InvestmentMoveKind.LoanPaidBack))
         {
             <p class="hint gap">Loan repayments are going in, but the bank doesn't send the loans. <button type="button" class="lnk txt" @onclick="() => isEditing = true">Add them</button> to see when they're paid off.</p>
         }
         <p class="sm mut">@Show.Label(Account.Type). Balance from @(Account.IsConnected ? "the bank" : "you"), @(Account.BalanceDate == Clock.Today ? "today" : Show.Day(Account.BalanceDate)).</p>
     </section>
 </div>
+@if (loans.Count > 0)
+{
+    <section class="card" aria-labelledby="loans">
+        <h2 id="loans">Borrowed from it</h2>
+        <div class="eq">
+            @foreach (var loan in loans)
+            {
+                <div class="cr"><span><b>@loan.Loan.Name</b><br /><span class="sm mut">@(loan.Owed <= 0 ? "Paid off" : $"About {loan.Payments} payments of {Show.Money(loan.Loan.Payment)} left, done about {loan.PaidOff:MMMM yyyy}")</span>@if (loan is { Paid: { } paid, Owed: > 0 }) { <Bar Class="mini" Color="full" Value="paid" Of="100" /> }</span><span class="am">@Show.Money(loan.Owed)</span></div>
+            }
+        </div>
+        @if (activity.Result is { } tracked && loans.Any(loan => loan.Loan.BorrowedOn is null && LoanPayback.CouldBeNew(loan.Loan, plan, tracked.Since)))
+        {
+            <p class="sm amb">If you took one of these after @Show.FullDay(tracked.Since), add its loan amount and the day you got it, or it looks like a loss. <button type="button" class="lnk txt" @onclick="() => isEditing = true">Add it</button></p>
+        }
+        <p class="sm mut">About what is still owed, if every payment was made. Repayments go back into the account, so they're counted in what it could grow to.</p>
+    </section>
+}
 @if (activity.Moves.Count > 0)
 {
     <section class="card" aria-labelledby="moves">

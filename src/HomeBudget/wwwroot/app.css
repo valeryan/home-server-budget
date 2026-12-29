@@ -152,6 +152,9 @@ div.open { display: grid; gap: 14px; }
 .fd label, .lb { font-size: 14px; font-weight: 600; color: var(--ink2); }
 .warn .fd label { color: inherit; }
 .in { width: 100%; min-height: 48px; padding: 0 13px; border: 1px solid var(--l2); border-radius: 14px; background: var(--in); }
+/* Two small triangles make the arrow, as far from the edge as the text. The browser's own one sits against it. */
+select.in { appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--ink2) 50%), linear-gradient(135deg, var(--ink2) 50%, transparent 50%); background-position: right 18px center, right 13px center; background-size: 5px 5px; background-repeat: no-repeat; }
+@media (forced-colors: active) { select.in { appearance: auto; } }
 .in[aria-invalid] { border-color: var(--neg); }
 .in::placeholder { color: var(--mut); }
 .ck { display: flex; align-items: center; gap: 11px; min-height: 44px; }
@@ -285,7 +288,8 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .gap { margin-top: 14px; }
 .card > .gap:last-child:not(:has(*)) { display: none; }
 /* Small notes after each other, or right after something with an edge, need room to be told apart. */
-.card > :is(p.sm, .g11, .hint, .pri, .sec) + p.sm { margin-top: 8px; }
+.card > :is(p.sm, p.gap, .g11, .hint, .pri, .sec) + p.sm { margin-top: 8px; }
+.card > p.sm + .lr { margin-top: 6px; }
 .card > h2 + .rows { margin-top: 6px; }
 .sug { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--ail); border-radius: 12px; background: var(--aibg); overflow-wrap: anywhere; }
 .sgh { display: flex; align-items: center; gap: 9px; color: var(--ai); font-size: 14px; font-weight: 600; }
@@ -298,7 +302,8 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 @media (prefers-reduced-motion: no-preference) { .spin { animation: spin .9s linear infinite; } @keyframes spin { to { rotate: 1turn; } } }
 .sug.ask { gap: 4px; }
 .ask h3 { font-size: 18px; }
-.lnk.txt { min-height: 0; padding: 0; font-size: inherit; }
+/* Inside a sentence. The space around it takes a thumb without pushing the lines apart. */
+.lnk.txt { min-height: 0; margin: -12px -4px; padding: 12px 4px; font-size: inherit; }
 .steps { display: grid; gap: 6px; padding-left: 22px; }
 .parts { gap: 16px; }
 .parts ul, .read ul { display: grid; gap: 6px; padding-left: 20px; list-style: disc; }
@@ -310,7 +315,7 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .copy code { padding: 10px 12px; border: 1px solid var(--l1); border-radius: 12px; background: var(--in); font-size: 14px; overflow-wrap: anywhere; }
 .keybox { display: grid; gap: 14px; }
 .keybox .copy { margin: 0; }
-.keybox code, .keybox .in { background: var(--sf); }
+.keybox code, .keybox .in { background-color: var(--sf); }
 .pill.need { background: var(--ambg); color: var(--amb); }
 .mid { align-items: center; }
 
@@ -480,7 +485,7 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .rcp img { display: block; width: 100%; margin-top: 8px; border-radius: 12px; }
 .rcm.mut { color: var(--mut); }
 .rlb { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--in); overflow-wrap: anywhere; }
-.rlb .in { background: var(--sf); }
+.rlb .in { background-color: var(--sf); }
 .rlb > .cr { align-items: center; }
 .rlb .row { gap: 8px 12px; }
 .rrs { padding: 2px 14px; border: 1px solid var(--l1); border-radius: 12px; background: var(--sf); }
@@ -490,7 +495,7 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .rr.ed { padding: 8px 0; }
 .rr.ed > :nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
 .rr.ed > .lnk { grid-column: 3; }
-.rlb .rr .in { background: var(--in); }
+.rlb .rr .in { background-color: var(--in); }
 .try { display: grid; gap: 4px; }
 .pk { display: grid; padding: 14px 16px 6px; border: 1px solid var(--l1); border-radius: 18px; background: var(--in); }
 .pkr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 0; overflow-wrap: anywhere; }
@@ -586,7 +591,6 @@ h3 { margin: 0; font-size: 17px; }
   .g21 { gap: 16px; }
   .huge { font-size: 32px; }
   .date { font-size: 26px; }
-  .chart { margin-right: 48px; }
   .stats, .stats:has(> :nth-child(6)) { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 4px -18px -18px; }
   .stats > div { padding: 12px 10px 13px 18px; border-top: 1px solid var(--l1); }
   .stats > div:nth-child(-n + 2) { border-top: 0; }
