@@ -152,8 +152,12 @@ div.open { display: grid; gap: 14px; }
 .fd label, .lb { font-size: 14px; font-weight: 600; color: var(--ink2); }
 .warn .fd label { color: inherit; }
 .in { width: 100%; min-height: 48px; padding: 0 13px; border: 1px solid var(--l2); border-radius: 14px; background: var(--in); }
-/* Two small triangles make the arrow, as far from the edge as the text. The browser's own one sits against it. */
-select.in { appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--ink2) 50%), linear-gradient(135deg, var(--ink2) 50%, transparent 50%); background-position: right 18px center, right 13px center; background-size: 5px 5px; background-repeat: no-repeat; }
+/* An arrow as far from the edge as the text, because the browser's own one sits against it. A picture can't follow the theme, so its gray shows on both. */
+/* Why a save was refused shows until someone starts to fix it. Not next to a message that says the same or already says what to do. */
+.why, .fund:has([data-wrong]) > .live { display: none; }
+[data-wrong] ~ .why { display: block; }
+.fd > .neg ~ .why { display: none; }
+select.in { appearance: none; padding-right: 34px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%2376827a' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 4l5 5 5-5'/%3E%3C/svg%3E"); background-position: right 13px center; background-size: 12px 12px; background-repeat: no-repeat; }
 @media (forced-colors: active) { select.in { appearance: auto; } }
 .in[aria-invalid] { border-color: var(--neg); }
 .in::placeholder { color: var(--mut); }
@@ -454,6 +458,8 @@ html:has(.dr[open]) body { padding-right: var(--bar, 0); }
 .dr h3 { margin: 0; font-size: 17px; }
 .drh { display: flex; align-items: flex-start; gap: 12px; }
 .dr .two { align-items: start; }
+/* Going to a field also shows its label above and a message below. */
+.dr .in { scroll-margin: 56px 0 72px; }
 .dr input[type=date] { padding-inline: 11px 8px; }
 textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height: 1.4; resize: vertical; }
 .vs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; padding: 16px; border: 1px solid var(--l1); border-radius: 18px; background: var(--in); }

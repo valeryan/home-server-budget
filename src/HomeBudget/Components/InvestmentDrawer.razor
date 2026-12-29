@@ -63,7 +63,7 @@
                                 </div>
                                 <p class="sm mut">Worked out from the numbers above. If your plan shows something else, check them and how often money goes in.</p>
                             }
-                            else { <p class="sm amb">These payments don't cover the interest. Check the amounts.</p> }
+                            else { <p class="sm amb live">These payments don't cover the interest. Check the amounts.</p> }
                         }
                         @if (loan.BorrowedOn is not null || loan is { Borrowed: > 0, Owed: not null } && LoanPayback.CouldBeNew(Typed(loan), Pace, Since))
                         {
