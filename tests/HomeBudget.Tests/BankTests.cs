@@ -713,6 +713,33 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task An_account_added_at_the_bank_later_shows_up_and_brings_its_history_once_it_is_used()
+    {
+        await ConnectAsync();
+        bank.Sends("NEW", -300, Sent("n1", "2026-11-02", -25, "CORNER MARKET", "Corner Market"));
+        await sync.CheckNowAsync();
+        var data = await spending.LoadAsync();
+        Assert.Equal((3, 0), (data.Accounts.Count + 1, data.Bank.Count));
+        await sync.ChooseAsync(await SeenAsync("NEW"), AccountUse.Budgeted);
+        await sync.CheckNowAsync();
+        data = await spending.LoadAsync();
+        Assert.Equal((3, -25m), (data.Accounts.Count, data.Bank.Single().Amount));
+    }
+
+    [Fact]
+    public async Task A_card_kept_by_hand_counts_a_purchase_once_and_its_payment_as_a_transfer()
+    {
+        await ConnectAsync(Sent("p", "2026-12-23", -100, "CARD PAYMENT"));
+        var card = await setup.SaveAccountAsync(null, new("Card", AccountType.CreditCard, AccountUse.Budgeted, -200, D("2026-12-18"), null, D("2026-12-18"), BudgetLength.TwoWeeks));
+        await rules.SaveAsync(null, new("Card payment", "CARD PAYMENT", MoneyType.Transfer, OtherAccountId: card));
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 30, card, null, "Market", groceries), "Kat");
+        var data = await spending.LoadAsync();
+        AccountView On(int id) => AccountView.On(data, data.Accounts.Single(a => a.Id == id), D("2026-12-28"), D("2026-12-28"))!;
+        Assert.Equal((0m, 30m), (On(checking).Spent, On(card).Spent));
+        Assert.Equal(-130, data.BalanceNow(data.Accounts.Single(a => a.Id == card), D("2026-12-28")));
+    }
+
+    [Fact]
     public async Task What_is_left_of_a_service_that_takes_several_payments_is_not_a_bill()
     {
         await ConnectAsync([.. Every("a", -4.35m, "CARD SERVICE", "2026-10-02", "2026-11-04", "2026-12-02"), .. Every("b", -29.42m, "CARD SERVICE", "2026-10-13", "2026-11-12", "2026-12-11"), Sent("c", "2026-12-02", -43.59m, "CARD SERVICE")]);
