@@ -1,0 +1,28 @@
+@inject IJSRuntime Script
+
+<button type="button" class="sec" @onclick="CopyAsync">@(copied ? "Copied" : "Copy")</button>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    private bool copied;
+    private string? last;
+
+    protected override void OnParametersSet()
+    {
+        if (last != Text) (last, copied) = (Text, false);
+    }
+
+    private async Task CopyAsync()
+    {
+        try
+        {
+            await Script.InvokeVoidAsync("navigator.clipboard.writeText", Text);
+            copied = true;
+        }
+        catch (JSException)
+        {
+            // The browser said no. The text is right there to select.
+        }
+    }
+}

@@ -1,0 +1,107 @@
+@inherits SetupPage
+@inject Drive Drive
+@inject GoogleClients Clients
+@inject Backup Backup
+
+@if (loaded)
+{
+    <section class="card">
+        <ConnectionHead Title="Backups to Google Drive" Icon="database" IsOn="@(kept is not null && keyMadeAt is not null)" IsStarted="@(kept is not null)" HasProblem="@(kept?.Problem is not null)" />
+        @if (kept is null)
+        {
+            <p>Puts a copy of every backup in your Google Drive, so you don't lose everything if this server dies. Each one is encrypted before it leaves, so Google can't read it.</p>
+            @if (hasGoogle)
+            {
+                <p class="gap">Google will ask what the app may do. Tick the box for Google Drive. The app only sees files it made itself.</p>
+                <form method="post" action="setup/drive/connect" class="gap" data-enhance="false"><AntiforgeryToken /><button type="submit" class="pri">Connect Google Drive</button></form>
+            }
+            else { <p class="hint gap">Set up Google sign-in above first. This uses the same client.</p> }
+        }
+        else
+        {
+            <p>@(keyMadeAt is null ? $"Connected to {kept.Email ?? "your Google Drive"}. One more step: make a recovery key."
+                : kept.LastBackup is { } last ? $"The last backup went to {kept.Email ?? "your Google Drive"} on {Clock.AtHome(last):MMM d} at {Clock.AtHome(last):h:mm tt}. The app read it back and opened it to make sure it works."
+                : $"Connected to {kept.Email ?? "your Google Drive"}. No backup has gone there yet.")</p>
+            @if (kept.Problem is not null && Problem is null) { <p class="amb">@kept.Problem</p> }
+            @if (key is not null)
+            {
+                <div class="hintbox keybox gap">
+                    <p><b>Save this key in your password manager now.</b> It's shown only this once. To restore, you need it and one backup file. Without it, nobody can open your backups, not even you.</p>
+                    <span class="copy"><code>@key</code><CopyButton Text="@key" /></span>
+                    @if (keyMadeAt is not null) { <p>Keep your old key too, if you have it. The backups already in Google Drive only open with that one. If it's lost, they can't be opened, and new ones will push them out over the next month.</p> }
+                    <form class="add" @onsubmit="UseKeyAsync">
+                        <label><span class="lb">Paste it back from where you saved it</span><input class="in" autocomplete="off" @bind="typed" /></label>
+                        <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Backing up" : "It's saved, start backups")</button>
+                        <button type="button" class="sec" disabled="@IsSaving" @onclick="() => key = typed = null">Cancel</button>
+                    </form>
+                </div>
+            }
+            else
+            {
+                <div class="act gap">
+                    @if (keyMadeAt is null) { <button type="button" class="pri" @onclick="NewKey">Make a recovery key</button> }
+                    else
+                    {
+                        <button type="button" class="pri" disabled="@IsSaving" @onclick="BackUpAsync">@(IsSaving ? "Backing up" : "Back up now")</button>
+                        <button type="button" class="sec" disabled="@IsSaving" @onclick="NewKey">Make a new key</button>
+                    }
+                    @if (kept.Problem is not null) { <form method="post" action="setup/drive/connect" data-enhance="false"><AntiforgeryToken /><button type="submit" class="sec">Connect again</button></form> }
+                    <button type="button" class="sec" disabled="@IsSaving" @onclick="() => isLeaving = !isLeaving">Disconnect</button>
+                </div>
+            }
+            @if (isLeaving)
+            {
+                <p class="gap">The backups already there stay, and still open with your key. New ones stay on this server only.</p>
+                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="DisconnectAsync">Yes, disconnect</button><button type="button" class="sec" @onclick="() => isLeaving = false">Keep it</button></div>
+            }
+        }
+        <div class="gap"><Notice Problem="@(Problem ?? (Done is null ? FromGoogle : null))" Done="@Done" /></div>
+    </section>
+}
+
+@code {
+    [Parameter] public string? Answer { get; set; }
+
+    private bool loaded, hasGoogle, isLeaving;
+    private DriveConnection? kept;
+    private DateTimeOffset? keyMadeAt;
+    private string? key, typed;
+
+    private string? FromGoogle => Answer switch
+    {
+        "failed" => "Google Drive didn't connect. Try again.",
+        "refused" => "Google didn't let the app use Drive. Check that the Google Drive API is turned on for your project, and tick the box for Google Drive when Google asks.",
+        _ => null,
+    };
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        hasGoogle = await Clients.FindAsync() is not null;
+        (kept, keyMadeAt) = await Drive.FindAsync();
+        loaded = true;
+    }
+
+    private void NewKey() => (key, typed, isLeaving) = (LockedBackup.NewKey(), null, false);
+
+    private async Task UseKeyAsync()
+    {
+        if (!await TryAsync(() => Drive.UseKeyAsync(key!, typed ?? ""))) return;
+        key = typed = null;
+        await BackUpAsync();
+    }
+
+    private async Task BackUpAsync()
+    {
+        await TryAsync(Backup.RunAsync, "Backed up to Google Drive, and opened again to check it.");
+        await LoadAsync();
+    }
+
+    private async Task DisconnectAsync()
+    {
+        await TryAsync(Drive.DisconnectAsync, "Disconnected.");
+        isLeaving = false;
+        await LoadAsync();
+    }
+}

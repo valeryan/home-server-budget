@@ -1,0 +1,95 @@
+@inherits SetupPage
+@inject GoogleClients Clients
+@inject Logins Logins
+
+@if (loaded)
+{
+    <section class="card">
+        <ConnectionHead Title="Google sign-in" Icon="log-in" IsOn="@(kept?.WorkedAt is not null)" IsStarted="@(kept is not null)" />
+        @if (kept is null || isChanging)
+        {
+            <p>Lets people log in with Google, once they add their Google account to the login they have. Passwords keep working, and nobody else can get in. Backups to Google Drive use it too.</p>
+            <p class="gap">Google needs to know this app first. It's free, and you only do it once.</p>
+            <ol class="steps gap">
+                <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Make a project</a> called Home budget. In the steps below, check that it's the one picked at the top of the page.</li>
+                <li><a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener noreferrer">Open Google Auth Platform</a> and press <b>Get started</b>. Name it Home budget, choose your email, and choose <b>External</b> for the audience. Don't use Personal, because then only you can log in.</li>
+                <li>Under <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience</a>, press <b>Publish app</b>. If it stays in Testing, backups to Google Drive stop after 7 days.</li>
+                <li>For backups, <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">open the Google Drive API</a> and press <b>Enable</b>.</li>
+                <li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener noreferrer">Create a client</a> of the type <b>Web application</b>. Under <b>Authorized redirect URIs</b>, add both of these:
+                    @foreach (var address in new[] { GoogleSignIn.Callback, GoogleSignIn.DriveCallback }.Select(path => Navigation.BaseUri.TrimEnd('/') + path))
+                    {
+                        <span class="copy"><code>@address</code><CopyButton Text="@address" /></span>
+                    }
+                </li>
+                <li>Copy the client ID and the client secret here. Google shows the secret only once.</li>
+            </ol>
+            <form class="add gap" @onsubmit="SaveAsync">
+                <label><span class="lb">Client ID</span><input class="in" autocomplete="off" @bind="id" /></label>
+                <label><span class="lb">Client secret</span><input class="in" type="password" autocomplete="off" @bind="secret" /></label>
+                <button type="submit" class="pri" disabled="@IsSaving">Save</button>
+                @if (kept is not null) { <button type="button" class="sec" disabled="@IsSaving" @onclick="() => isChanging = false">Cancel</button> }
+            </form>
+        }
+        else
+        {
+            <p>@(kept.WorkedAt is null ? "Saved. Now add your own Google account to try it. After that, the login page offers Google to everyone."
+                : hasGoogle ? "It works, and your Google account is added. Other people can add theirs under Users."
+                : "It works. Add your own Google account to log in with it.")</p>
+            <div class="act gap">
+                @if (!hasGoogle || kept.WorkedAt is null)
+                {
+                    <form method="post" action="setup/google/add" data-enhance="false"><AntiforgeryToken /><button type="submit" class="pri">Add my Google account</button></form>
+                }
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => (isChanging, isLeaving) = (true, false)">Use another client</button>
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => isLeaving = !isLeaving">Remove</button>
+            </div>
+            @if (isLeaving)
+            {
+                <p class="gap">Everyone goes back to logging in with their password.</p>
+                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="RemoveAsync">Yes, remove it</button><button type="button" class="sec" @onclick="() => isLeaving = false">Keep it</button></div>
+            }
+        }
+        <div class="gap"><Notice Problem="@(Problem ?? (Done is null ? GoogleAnswer.Problem(Answer) : null))" Done="@(Done ?? GoogleAnswer.Done(Answer))" /></div>
+    </section>
+}
+
+@code {
+    /// <summary>What Google sign-in came back with, from the address.</summary>
+    [Parameter] public string? Answer { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Who { get; set; }
+
+    private bool loaded, hasGoogle, isLeaving, isChanging;
+    private GoogleClient? kept;
+    private string? id, secret;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        kept = await Clients.FindAsync();
+        var me = Who is null ? null : (await Who).User.Identity?.Name;
+        hasGoogle = (await Logins.AllAsync()).Exists(login => login.Name == me && login.HasGoogle);
+        loaded = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(() => Clients.SaveAsync(id ?? "", secret ?? ""), "Saved. It hasn't been tried yet.")) return;
+        (id, secret, isChanging) = (null, null, false);
+        await ReloadAsync();
+    }
+
+    private async Task RemoveAsync()
+    {
+        await TryAsync(Clients.RemoveAsync, "Removed.");
+        isLeaving = false;
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+        await OnChange.InvokeAsync();
+    }
+}

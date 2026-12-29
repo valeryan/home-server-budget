@@ -3,6 +3,7 @@
 @attribute [ExcludeFromInteractiveRouting]
 @inject SignInManager<IdentityUser> SignIn
 @inject NavigationManager Navigation
+@inject GoogleClients Clients
 
 <PageTitle>Log in</PageTitle>
 
@@ -10,18 +11,27 @@
     <h1>Log in</h1>
     <form method="post" @formname="login" @onsubmit="LogInAsync">
         <AntiforgeryToken />
-        @if (error is not null)
+        @if ((error ?? GoogleAnswer.Problem(Google)) is { } problem)
         {
-            <p class="notice bad" role="alert">@error</p>
+            <p class="notice bad" role="alert">@problem</p>
         }
         <div class="fd"><label for="name">Name</label><input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" required /></div>
         <div class="fd"><label for="password">Password</label><input id="password" class="in" name="Form.Password" type="password" autocomplete="current-password" required /></div>
         <button type="submit" class="pri">Log in</button>
     </form>
+    @if (hasGoogle)
+    {
+        <form method="post" action="login/google" class="or">
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+            <button type="submit" class="sec">Continue with Google</button>
+        </form>
+    }
 </section>
 
 @code {
     private string? error;
+    private bool hasGoogle;
 
     [SupplyParameterFromForm(FormName = "login")]
     private LoginForm Form { get; set; } = default!;
@@ -29,20 +39,23 @@
     [SupplyParameterFromQuery]
     private string? ReturnUrl { get; set; }
 
-    protected override void OnInitialized() => Form ??= new();
+    [SupplyParameterFromQuery]
+    private string? Google { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Form ??= new();
+        hasGoogle = await Clients.WorksAsync();
+    }
 
     private async Task LogInAsync()
     {
         var result = await SignIn.PasswordSignInAsync(
             Form.Name ?? "", Form.Password ?? "", isPersistent: true, lockoutOnFailure: true);
 
-        if (result.Succeeded) Navigation.NavigateTo(SafeReturnUrl(), forceLoad: true);
+        if (result.Succeeded) Navigation.NavigateTo(LocalAddress.Or(ReturnUrl, "/"), forceLoad: true);
         else error = "That name and password didn't work. After five wrong tries, wait 15 minutes.";
     }
-
-    // Only ever go to a page in this app.
-    private string SafeReturnUrl() =>
-        ReturnUrl is ['/', ..] and not ['/', '/' or '\\', ..] ? ReturnUrl : "/";
 
     private sealed class LoginForm
     {

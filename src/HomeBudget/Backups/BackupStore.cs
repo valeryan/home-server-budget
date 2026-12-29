@@ -25,7 +25,7 @@ public class BackupStore(IConfiguration config, HomeClock clock, ILogger<BackupS
             File.Delete(unfinished);
             await QueryAsync(database, "VACUUM INTO $file", ("$file", unfinished));
 
-            if (await QueryAsync(unfinished, "PRAGMA integrity_check") is not "ok")
+            if (!await IsWholeAsync(unfinished))
                 throw new InvalidDataException("The backup was damaged while it was being made.");
             // It holds the logins, so nobody else on the server should be able to read it.
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(unfinished, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -40,6 +40,20 @@ public class BackupStore(IConfiguration config, HomeClock clock, ILogger<BackupS
         {
             File.Delete(unfinished);
             oneAtATime.Release();
+        }
+    }
+
+    /// <summary>Whether a copy can be read from start to end, and has a budget in it.</summary>
+    public static async Task<bool> IsWholeAsync(string file)
+    {
+        try
+        {
+            return await QueryAsync(file, "PRAGMA integrity_check") is "ok"
+                && await QueryAsync(file, "SELECT COUNT(*) FROM __EFMigrationsHistory") is > 0L;
+        }
+        catch (SqliteException)
+        {
+            return false;
         }
     }
 

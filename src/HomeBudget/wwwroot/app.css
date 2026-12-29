@@ -262,6 +262,7 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .hintbox > span { flex: 1 1 220px; }
 .hintbox.amb { background: var(--ambg); }
 .gap { margin-top: 14px; }
+.card > .gap:last-child:not(:has(*)) { display: none; }
 .sug { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--ail); border-radius: 12px; background: var(--aibg); overflow-wrap: anywhere; }
 .sgh { display: flex; align-items: center; gap: 9px; color: var(--ai); font-size: 14px; font-weight: 600; }
 .sgh .lnk { min-height: 32px; color: var(--ai); font-size: 14px; }
@@ -275,6 +276,13 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .ask h3 { font-size: 18px; }
 .lnk.txt { min-height: 0; padding: 0; font-size: inherit; }
 .steps { display: grid; gap: 6px; padding-left: 22px; }
+.copy { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.copy code { padding: 10px 12px; border: 1px solid var(--l1); border-radius: 12px; background: var(--in); font-size: 14px; overflow-wrap: anywhere; }
+.keybox { display: grid; gap: 14px; }
+.keybox .copy { margin: 0; }
+.keybox code, .keybox .in { background: var(--sf); }
+.pill.need { background: var(--ambg); color: var(--amb); }
+.mid { align-items: center; }
 
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .day { display: flex; flex-direction: column; gap: 6px; min-height: 120px; padding: 10px; border: 1px solid var(--l1); border-radius: 14px; }
@@ -512,6 +520,7 @@ h3 { margin: 0; font-size: 17px; }
 /* Log in, reconnecting */
 .login { width: min(22rem, 100%); margin: 8vh auto 0; }
 .login form { display: grid; gap: 16px; margin-top: 20px; }
+.login .or { padding-top: 20px; border-top: 1px solid var(--l1); }
 .reconnect { padding: 20px 32px; border: 1px solid var(--l2); border-radius: 16px; background: var(--sf); color: var(--ink); text-align: center; }
 .reconnect::backdrop { background: rgb(0 0 0 / .5); }
 

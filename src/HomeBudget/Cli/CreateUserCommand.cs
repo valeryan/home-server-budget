@@ -43,7 +43,7 @@ public static class CreateUserCommand
         }
     }
 
-    private static string ReadPassword(string prompt)
+    internal static string ReadPassword(string prompt)
     {
         if (Console.IsInputRedirected) return Console.ReadLine() ?? "";
 

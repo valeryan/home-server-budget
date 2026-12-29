@@ -1,19 +1,22 @@
 @page "/setup/users"
 @inherits SetupPage
 @inject Logins Logins
+@inject Invites Invites
+@inject Mail Mail
+@inject GoogleClients Clients
 
 <SetupHead Title="Users" />
-<Notice Problem="@Problem" Done="@Done" />
+<Notice Problem="@(Problem ?? (Done is null ? GoogleAnswer.Problem(Google) : null))" Done="@(Done ?? GoogleAnswer.Done(Google))" />
 
-@if (names is not null)
+@if (logins is not null)
 {
     <section class="card">
         <ul class="rows">
-            @foreach (var name in names)
+            @foreach (var (name, hasPassword, hasGoogle) in logins)
             {
                 <li @key="name">
                     <button type="button" class="lr" aria-expanded="@(open == name ? "true" : "false")" @onclick="() => Open(name)">
-                        <span class="grow">@name</span><span class="mut sm">Set a new password</span><Icon Name="chevron-down" />
+                        <span class="grow"><span>@name@(name == me ? " (you)" : "")</span><span class="mut sm">@(hasPassword && hasGoogle ? "Password and Google" : hasGoogle ? "Google" : "Password")</span></span><Icon Name="chevron-down" />
                     </button>
                     @if (open == name)
                     {
@@ -23,6 +26,15 @@
                             <button type="submit" class="pri" disabled="@IsSaving">Set password</button>
                             <p class="mut sm">At least 10 characters. Within 5 minutes, @name is signed out everywhere and has to log in with it.</p>
                         </form>
+                        @if (name == me && offersGoogle)
+                        {
+                            <form method="post" action="setup/google/@(hasGoogle ? "remove" : "add")" class="open act" data-enhance="false">
+                                <AntiforgeryToken />
+                                <input type="hidden" name="back" value="users" />
+                                <button type="submit" class="sec">@(hasGoogle ? "Remove my Google account" : "Add my Google account")</button>
+                                <span class="mut sm">@(hasGoogle ? "You'll log in with your password." : "Then you can log in with either one.")</span>
+                            </form>
+                        }
                     }
                 </li>
             }
@@ -30,22 +42,93 @@
     </section>
 
     <section class="card">
-        <div class="ch"><h2>Add a login</h2></div>
+        <div class="ch"><h2>Invite someone</h2></div>
+        <p>They open a link and make their own login. It works once, for 7 days. Everyone with a login can see and change everything.</p>
+        @if (link is null)
+        {
+            <form class="add gap" @onsubmit="() => InviteAsync(hasMail)">
+                @if (hasMail) { <label class="grow"><span class="lb">Their email address</span><input class="in" type="email" autocomplete="off" @bind="inviteEmail" /></label> }
+                <button type="submit" class="pri" disabled="@IsSaving">@(!hasMail ? "Make an invite link" : IsSaving ? "Sending" : "Send invite")</button>
+                @if (hasMail) { <button type="button" class="sec" disabled="@IsSaving" @onclick="() => InviteAsync(false)">Just make a link</button> }
+                else { <p class="mut sm">To have the app email it for you, <a href="setup/connections">set up email</a>.</p> }
+            </form>
+        }
+        else
+        {
+            <p class="gap"><b>Copy this link and send it to them.</b> It isn't shown again.</p>
+            <span class="copy"><code>@link</code><CopyButton Text="@link" /></span>
+            <div class="act gap"><button type="button" class="sec" @onclick="() => link = null">Done</button></div>
+        }
+        @if (invites.Count > 0)
+        {
+            <ul class="rows gap">
+                @foreach (var one in invites)
+                {
+                    <li class="cr mid" @key="one.Id"><span>@(one.Email ?? "Invite link")<span class="mut sm"> until @($"{Clock.AtHome(one.ExpiresAt):MMM d}")</span></span>
+                        <button type="button" class="lnk" disabled="@IsSaving" @onclick="() => CancelAsync(one.Id)">Cancel it</button></li>
+                }
+            </ul>
+        }
+    </section>
+
+    <section class="card">
+        <div class="ch"><h2>Add a login yourself</h2></div>
         <form class="add" @onsubmit="AddAsync">
             <label class="grow"><span class="lb">Name</span><input class="in" autocomplete="off" @bind="newName" /></label>
             <label class="grow"><span class="lb">Password</span><input class="in" type="password" autocomplete="new-password" @bind="newPassword" /></label>
             <label class="grow"><span class="lb">The same password again</span><input class="in" type="password" autocomplete="new-password" @bind="newPasswordAgain" /></label>
             <button type="submit" class="pri" disabled="@IsSaving">Add</button>
-            <p class="mut sm">At least 10 characters. Everyone with a login can see and change everything.</p>
+            <p class="mut sm">At least 10 characters.</p>
         </form>
     </section>
 }
 
 @code {
-    private List<string>? names;
+    [SupplyParameterFromQuery] private string? Google { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Who { get; set; }
+
+    private List<Login>? logins;
+    private List<Invite> invites = [];
+    private bool hasMail, offersGoogle;
+    private string? me, link, inviteEmail;
     private string? open, password, passwordAgain, newName, newPassword, newPasswordAgain;
 
-    protected override async Task OnInitializedAsync() => names = await Logins.NamesAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        me = Who is null ? null : (await Who).User.Identity?.Name;
+        hasMail = await Mail.FindAsync() is not null;
+        offersGoogle = await Clients.WorksAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        invites = await Invites.OpenAsync();
+        logins = await Logins.AllAsync();
+    }
+
+    private async Task InviteAsync(bool byEmail)
+    {
+        string? made = null;
+        var to = inviteEmail?.Trim() ?? "";
+        var isSent = await TryAsync(async () =>
+        {
+            if (byEmail && !to.Contains('@')) throw new SetupProblem("Enter their email address.");
+            made = $"{Navigation.BaseUri}invite/{await Invites.MakeAsync(me ?? "Someone", byEmail ? to : null)}";
+            if (byEmail) await Invites.SendAsync(to, me ?? "Someone", made);
+        }, byEmail ? $"Sent an invite to {to}." : null);
+        // If the email didn't go out, the invite is still good to send some other way.
+        if (!byEmail || !isSent) link = made;
+        if (isSent) inviteEmail = null;
+        await LoadAsync();
+    }
+
+    private async Task CancelAsync(int id)
+    {
+        await TryAsync(() => Invites.CancelAsync(id), "That link doesn't work any more.");
+        link = null;
+        await LoadAsync();
+    }
 
     private void Open(string name)
     {
@@ -55,7 +138,9 @@
 
     private async Task SetPasswordAsync(string name)
     {
-        if (await TryAsync(() => Logins.SetPasswordAsync(name, Same(password, passwordAgain)), $"{name} has a new password.")) open = password = passwordAgain = null;
+        if (!await TryAsync(() => Logins.SetPasswordAsync(name, Same(password, passwordAgain)), $"{name} has a new password.")) return;
+        open = password = passwordAgain = null;
+        await LoadAsync();
     }
 
     private static string Same(string? password, string? again) =>
@@ -65,6 +150,6 @@
     {
         if (!await TryAsync(() => Logins.AddAsync(newName ?? "", Same(newPassword, newPasswordAgain)), $"Added {newName?.Trim()}.")) return;
         newName = newPassword = newPasswordAgain = null;
-        names = await Logins.NamesAsync();
+        await LoadAsync();
     }
 }
