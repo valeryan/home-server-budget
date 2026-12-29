@@ -94,15 +94,18 @@ To use another bank service, write another `IBankConnector` in `src/HomeBudget/B
 ### Trying Plaid
 
 [Plaid](https://plaid.com) may take over from SimpleFIN, so that banks can be connected from inside the app. Until then,
-one command connects a real bank and says how what Plaid sends compares with what the app has:
+one command connects a real bank and says what Plaid can read there. It runs beside the live app, with a volume of its own:
 
 ```sh
-podman exec -it home-budget dotnet HomeBudget.dll try-plaid bank         # or: investments, check, keys
+podman build -t localhost/home-budget-plaid .
+podman run --rm -it -v home-budget-plaid_data:/data localhost/home-budget-plaid try-plaid find "Bank name"
+podman run --rm -it -v home-budget-plaid_data:/data localhost/home-budget-plaid try-plaid bank   # or: investments, check, keys
 ```
 
-- It never changes the budget, and prints no amounts, payees or keys.
-- Each bank uses one of a trial's 10 connections for good, so the access token is kept, encrypted, in `/data/plaid-tryout.key`.
-  Don't delete that file. It isn't part of the backups.
+- It asks for the Plaid keys the first time, and keeps them encrypted in that volume.
+- Below the dashed line it prints no amounts, names or account numbers, so that part can be shared. The sign-in address above it can't.
+- Each bank uses one of a trial's 10 connections for good, and the way back in is only in that volume, in
+  `plaid-tryout.key` and `keys`. Never delete the volume. A clean copy of the app that uses it starts with the same connections.
 - To try it with made-up banks and a Sandbox secret first, add `-e Plaid__Address=https://sandbox.plaid.com` after `-it`.
 
 ## Receipts

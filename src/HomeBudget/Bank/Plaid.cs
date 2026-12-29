@@ -17,8 +17,17 @@ public enum PlaidKind { Bank, Investments }
 /// <param name="Balance">Money owed is negative. Null if the bank didn't say.</param>
 public record PlaidAccount(string Id, string Name, string? LastDigits, string Type, string? Subtype, decimal? Balance);
 
-/// <param name="Kind">For an investment account, what Plaid says it was, such as "contribution".</param>
-public record PlaidTransaction(string AccountId, BankFeedTransaction Transaction, string? Kind = null);
+public record PlaidTransaction(string AccountId, BankFeedTransaction Transaction);
+
+/// <summary>Something that happened in an investment account.</summary>
+/// <param name="Amount">Plaid's own sign: above zero when cash was spent, also when a contribution bought a fund right away. Null if the bank didn't say.</param>
+/// <param name="Kind">What Plaid says it was, such as "contribution".</param>
+public record PlaidInvestment(string AccountId, string Id, DateOnly Date, decimal? Amount, string Name, string Kind);
+
+/// <summary>A bank Plaid knows.</summary>
+/// <param name="Products">What Plaid can read there, such as "transactions".</param>
+/// <param name="CanConnect">False if Plaid only still reads it for people who connected it before.</param>
+public record PlaidBank(string Name, IReadOnlyList<string> Products, bool CanConnect);
 
 /// <summary>What changed since a cursor. Without one it's everything.</summary>
 /// <param name="IsComplete">False while Plaid is still collecting the first history from the bank.</param>
@@ -26,6 +35,9 @@ public record PlaidUpdate(IReadOnlyList<PlaidTransaction> Sent, IReadOnlyList<st
 
 /// <summary>A bank someone signed in to. The public token is traded for the lasting one, within 30 minutes.</summary>
 public record PlaidLinked(string PublicToken, string? Institution);
+
+/// <param name="ItemId">Plaid's own name for the connection. It stays the same, and says nothing about the bank.</param>
+public record PlaidAccess(string Token, string ItemId);
 
 /// <param name="IsOver">Whether someone is done on Plaid's page, even if they left without connecting anything.</param>
 public record PlaidSignIn(IReadOnlyList<PlaidLinked> Linked, bool IsOver, string? Problem);
@@ -63,6 +75,12 @@ public sealed class Plaid : IDisposable
 
     public void Dispose() => http.Dispose();
 
+    /// <summary>Banks with a name like this one. Asking doesn't use up a connection.</summary>
+    public Task<IReadOnlyList<PlaidBank>> FindAsync(PlaidKeys keys, string name, CancellationToken stop = default) =>
+        AskAsync(keys, "/institutions/search", new JsonObject { ["query"] = name, ["products"] = null, ["country_codes"] = new JsonArray("US") },
+            answer => (IReadOnlyList<PlaidBank>)[.. List(answer, "institutions").Select(bank => new PlaidBank(Text(bank, "name", 100) ?? "No name",
+                [.. List(bank, "products").Select(product => product.GetString()).OfType<string>()], Text(bank, "connection_availability") != "NOT_SUPPORTED"))], stop);
+
     /// <summary>Makes a page on Plaid's site where someone can sign in to a bank. It works for 30 minutes.</summary>
     public async Task<(string LinkToken, string Page)> StartAsync(PlaidKeys keys, PlaidKind kind, CancellationToken stop = default)
     {
@@ -89,8 +107,9 @@ public sealed class Plaid : IDisposable
         }, stop);
 
     /// <summary>Trades what the sign-in gave for the access token, which works until someone disconnects.</summary>
-    public Task<string> ExchangeAsync(PlaidKeys keys, string publicToken, CancellationToken stop = default) =>
-        AskAsync(keys, "/item/public_token/exchange", new JsonObject { ["public_token"] = publicToken }, answer => answer.GetProperty("access_token").GetString()!, stop);
+    public Task<PlaidAccess> ExchangeAsync(PlaidKeys keys, string publicToken, CancellationToken stop = default) =>
+        AskAsync(keys, "/item/public_token/exchange", new JsonObject { ["public_token"] = publicToken }, 
+            answer => new PlaidAccess(answer.GetProperty("access_token").GetString()!, answer.GetProperty("item_id").GetString()!), stop);
 
     /// <summary>Every account someone shared, also the ones without transactions.</summary>
     public Task<IReadOnlyList<PlaidAccount>> AccountsAsync(PlaidKeys keys, string accessToken, CancellationToken stop = default) =>
@@ -137,10 +156,10 @@ public sealed class Plaid : IDisposable
         return new([.. sent.Values], removed, cursor ?? "", isComplete);
     }
 
-    /// <summary>What happened in investment accounts, from start through end. Plaid goes back two years.</summary>
-    public async Task<IReadOnlyList<PlaidTransaction>> ReadInvestmentsAsync(PlaidKeys keys, string accessToken, DateOnly start, DateOnly end, CancellationToken stop = default)
+    /// <summary>What happened in investment accounts, from start through end. Plaid goes back two years, but can start with only the last month.</summary>
+    public async Task<IReadOnlyList<PlaidInvestment>> ReadInvestmentsAsync(PlaidKeys keys, string accessToken, DateOnly start, DateOnly end, CancellationToken stop = default)
     {
-        var sent = new List<PlaidTransaction>();
+        var sent = new List<PlaidInvestment>();
         for (var total = 1; sent.Count < total;)
         {
             var ask = new JsonObject
@@ -174,10 +193,9 @@ public sealed class Plaid : IDisposable
         Text(transaction, "original_description", 500) ?? Text(transaction, "name", 500) ?? "No description",
         Text(transaction, "merchant_name", 200), transaction.GetProperty("pending").GetBoolean()));
 
-    private static PlaidTransaction ReadInvestment(JsonElement transaction) => new(transaction.GetProperty("account_id").GetString()!, new(
-        transaction.GetProperty("investment_transaction_id").GetString()!, Day(transaction),
-        -(Number(transaction, "amount") ?? 0), Text(transaction, "name", 500) ?? "No description", null, false),
-        Text(transaction, "subtype") ?? Text(transaction, "type"));
+    private static PlaidInvestment ReadInvestment(JsonElement transaction) => new(transaction.GetProperty("account_id").GetString()!,
+        transaction.GetProperty("investment_transaction_id").GetString()!, Day(transaction), Number(transaction, "amount"),
+        Text(transaction, "name", 500) ?? "No description", Text(transaction, "subtype") ?? Text(transaction, "type") ?? "unknown");
 
     private static IEnumerable<PlaidLinked> LinkedIn(JsonElement session)
     {
@@ -230,6 +248,7 @@ public sealed class Plaid : IDisposable
     {
         "INVALID_API_KEYS" => "Plaid doesn't accept these keys. Copy the client ID and the Production secret again.",
         "ITEM_LOGIN_REQUIRED" => "The bank wants someone to sign in again.",
+        "INVALID_PUBLIC_TOKEN" => "Plaid no longer hands over this connection, because it only does that for 30 minutes after the sign-in. It has to be connected again.",
         "PRODUCT_NOT_READY" => "Plaid is still collecting this from the bank. Try again in a few minutes.",
         var code => $"Plaid said: {Text(error, "display_message", 300) ?? Text(error, "error_message", 300) ?? "something went wrong"} ({code ?? "no code"})",
     };

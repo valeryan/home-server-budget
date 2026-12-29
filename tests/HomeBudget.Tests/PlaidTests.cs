@@ -90,8 +90,13 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     private const string Done = """{"link_sessions":[{"finished_at":"2026-12-28T10:00:00Z","results":{"item_add_results":[{"public_token":"public-1","institution":{"name":"Test Credit Union"}}]}}]}""";
     private const string Accounts = """{"accounts":[{"account_id":"A","name":"Everyday","mask":"1234","type":"depository","subtype":"checking","balances":{"current":100.5}}]}""";
 
+    private const string Access = """{"access_token":"access-1","item_id":"item-1"}""";
+    private const string Left = """{"link_sessions":[{"finished_at":"2026-12-28T10:00:00Z","exit":{"error":null}}]}""";
+
+    private static OpenSignIn Open(string linkToken, PlaidKind kind = PlaidKind.Bank, int hoursAgo = 0) => new(linkToken, kind, DateTimeOffset.UtcNow.AddHours(-hoursAgo));
+
     private FakePlaid Connects() => fake.Says("/link/token/create", Started).Says("/link/token/get", NotDone).Says("/link/token/get", Done)
-        .Says("/item/public_token/exchange", """{"access_token":"access-1"}""").Says("/accounts/get", Accounts);
+        .Says("/item/public_token/exchange", Access).Says("/accounts/get", Accounts);
 
     [Fact]
     public async Task Money_out_and_money_owed_are_negative_and_the_banks_own_wording_is_kept()
@@ -131,11 +136,11 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     [Fact]
     public async Task Investments_are_read_to_the_last_one_with_what_plaid_calls_them()
     {
-        static string One(string id, string subtype) => $$"""{"investment_transaction_id":"{{id}}","account_id":"A","date":"2026-12-18","amount":-100,"name":null,"type":"cash","subtype":{{subtype}}}""";
-        fake.Says("/investments/transactions/get", $$"""{"investment_transactions":[{{One("1", "\"contribution\"")}}],"total_investment_transactions":2}""")
-            .Says("/investments/transactions/get", $$"""{"investment_transactions":[{{One("2", "null")}}],"total_investment_transactions":2}""");
+        static string One(string id, string subtype, string amount) => $$"""{"investment_transaction_id":"{{id}}","account_id":"A","date":"2026-12-18","amount":{{amount}},"name":null,"type":"cash","subtype":{{subtype}}}""";
+        fake.Says("/investments/transactions/get", $$"""{"investment_transactions":[{{One("1", "\"contribution\"", "-100")}}],"total_investment_transactions":2}""")
+            .Says("/investments/transactions/get", $$"""{"investment_transactions":[{{One("2", "null", "null")}}],"total_investment_transactions":2}""");
         var sent = await Plaid.ReadInvestmentsAsync(Keys, "access-1", D("2025-01-01"), D("2026-12-28"));
-        Assert.Equal([("1", 100m, "contribution"), ("2", 100m, "cash")], sent.Select(one => (one.Transaction.Id, one.Transaction.Amount, one.Kind!)));
+        Assert.Equal([("1", -100m, "contribution"), ("2", null, "cash")], sent.Select(one => (one.Id, one.Amount, one.Kind)));
         Assert.Equal([0, 1], fake.Asked.Select(one => (int)one.Body["options"]!["offset"]!));
     }
 
@@ -160,8 +165,9 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal(0, await RunAsync("bank"));
 
         var tryout = Kept.Read()!;
-        Assert.Equal((Keys, null), (tryout.Keys, tryout.LinkToken));
-        Assert.Equal(new("access-1", "Test Credit Union", PlaidKind.Bank), Assert.Single(tryout.Banks));
+        Assert.Equal(Keys, tryout.Keys);
+        Assert.Empty(tryout.SignIns);
+        Assert.Equal(new("access-1", "item-1", "Test Credit Union", PlaidKind.Bank), Assert.Single(tryout.Banks));
         var create = fake.Asked[0].Body;
         Assert.Equal(730, (int)create["transactions"]!["days_requested"]!);
         Assert.Equal("transactions", (string?)Assert.Single(create["products"]!.AsArray()));
@@ -187,7 +193,7 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     [Fact]
     public async Task Changing_the_keys_keeps_what_is_connected()
     {
-        Kept.Save(new(new("old", "old"), [new("access-1", "Test Credit Union", PlaidKind.Bank)]));
+        Kept.Save(new(new("old", "old"), [new("access-1", "item-1", "Test Credit Union", PlaidKind.Bank)], []));
         Assert.Equal(0, await RunAsync("keys"));
         Assert.Equal(Keys, Kept.Read()!.Keys);
         Assert.Single(Kept.Read()!.Banks);
@@ -196,8 +202,8 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     [Fact]
     public async Task A_sign_in_finished_after_it_stopped_waiting_is_picked_up()
     {
-        Kept.Save(new(Keys, [], "link-1"));
-        fake.Says("/link/token/get", Done).Says("/item/public_token/exchange", """{"access_token":"access-1"}""")
+        Kept.Save(new(Keys, [], [Open("link-1")]));
+        fake.Says("/link/token/get", Done).Says("/item/public_token/exchange", Access)
             .Says("/accounts/get", Accounts).Says("/transactions/sync", Page("", "c1"));
         Assert.Equal(0, await RunAsync("check"));
         Assert.Equal("access-1", Assert.Single(Kept.Read()!.Banks).AccessToken);
@@ -208,9 +214,9 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     [InlineData(false)]
     public async Task A_page_someone_left_or_that_is_gone_does_not_get_in_the_way_of_a_new_one(bool isGone)
     {
-        Kept.Save(new(Keys, [], "link-0"));
+        Kept.Save(new(Keys, [], [Open("link-0")]));
         if (isGone) fake.Refuses("/link/token/get", "INVALID_LINK_TOKEN", "INVALID_INPUT");
-        else fake.Says("/link/token/get", """{"link_sessions":[{"finished_at":"2026-12-28T10:00:00Z","exit":{"error":null}}]}""");
+        else fake.Says("/link/token/get", Left);
         Connects().Says("/transactions/sync", Page("", "c1"));
         Assert.Equal(0, await RunAsync("bank"));
         Assert.Single(Kept.Read()!.Banks);
@@ -220,50 +226,99 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task A_short_outage_while_waiting_does_not_lose_the_connection()
     {
         fake.Says("/link/token/create", Started).Says("/link/token/get", "<html>", HttpStatusCode.BadGateway).Refuses("/link/token/get", "RATE_LIMIT", "RATE_LIMIT_EXCEEDED")
-            .Says("/link/token/get", Done).Says("/item/public_token/exchange", """{"access_token":"access-1"}""").Says("/accounts/get", Accounts).Says("/transactions/sync", Page("", "c1"));
+            .Says("/link/token/get", Done).Says("/item/public_token/exchange", Access).Says("/accounts/get", Accounts).Says("/transactions/sync", Page("", "c1"));
         Assert.Equal(0, await RunAsync("bank"));
         Assert.Single(Kept.Read()!.Banks);
     }
 
-    // Comparing
-
-    private static BankTransaction Had(int id, string date, decimal amount, string wording, BankAccount? account = null) =>
-        new() { Id = id, ExternalId = $"S{id}", Date = D(date), Amount = amount, Description = wording, BankAccount = account!, BankAccountId = account?.Id ?? 0 };
-
-    private static BankFeedTransaction New(string id, string date, decimal amount, string wording, bool pending = false) => new(id, D(date), amount, wording, null, pending);
-
     [Fact]
-    public void Histories_pair_by_amount_and_day_and_look_alikes_stay_apart()
+    public async Task A_sign_in_is_only_forgotten_when_plaid_says_the_page_is_gone()
     {
-        var pairs = HistoryMatch.Pair(
-            [Had(1, "2026-12-20", -20, "MARKET"), Had(2, "2026-12-20", -20, "MARKET"), Had(3, "2026-12-10", -5, "KIOSK"), Had(4, "2026-12-01", -7, "FAR"), Had(5, "2026-12-05", 9, "IN")],
-            [New("a", "2026-12-21", -20, "Market"), New("b", "2026-12-20", -20, "other words"), New("c", "2026-12-22", -20, "MARKET"),
-             New("d", "2026-12-13", -5, "Kiosk"), New("e", "2026-12-05", -7, "FAR"), New("f", "2026-12-05", -9, "IN"), New("g", "2026-12-05", 9, "IN", pending: true)]);
-        // The one on the same day goes first, a third look-alike is left over, and money in is never money out.
-        Assert.Equal([("S1", "b"), ("S2", "a"), ("S3", "d")], pairs.Select(pair => (pair.Had.ExternalId, pair.Sent.Id)).Order());
+        Kept.Save(new(Keys, [], [Open("link-1")]));
+        fake.Refuses("/link/token/get", "INVALID_API_KEYS", "INVALID_INPUT").Says("/link/token/get", Done).Says("/item/public_token/exchange", Access)
+            .Says("/accounts/get", Accounts).Says("/transactions/sync", Page("", "c1"));
+        Assert.Equal(1, await RunAsync("check"));
+        Assert.Single(Kept.Read()!.SignIns);
+        Assert.Equal(0, await RunAsync("check"));
+        Assert.Empty(Kept.Read()!.SignIns);
+        Assert.Single(Kept.Read()!.Banks);
     }
 
     [Fact]
-    public void The_comparison_counts_what_is_in_both_and_which_rules_still_fit_without_naming_anyone()
+    public async Task Finishing_on_an_earlier_page_counts_and_makes_no_new_page()
     {
-        var bank = new BankAccount { Id = 7, ExternalId = "S", Name = "Everyday (XXXX1234)", Balance = 100, AccountId = Checking };
-        var ours = Account(Checking, 100, "2026-12-28");
-        (ours.BankAccount, bank.Account) = (bank, ours);
-        var data = new SpendingData
-        {
-            Accounts = [ours],
-            Bank = [Had(1, "2026-12-10", -20, "POS MARKET", bank), Had(2, "2026-12-12", -5, "POS KIOSK", bank), Had(3, "2026-12-14", -6, "ONLY OURS", bank)],
-            Rules = [new() { Name = "Market", Contains = "MARKET" }, new() { Name = "Kiosk", Contains = "POS KIOSK" }, new() { Name = "Unused", Contains = "NOTHING" }],
-        };
-        var lines = TryPlaidCommand.Describe(new("A", "Everyday", "1234", "depository", "checking", 100),
-            [new("A", New("a", "2026-12-10", -20, "POS MARKET")), new("A", New("b", "2026-12-13", -5, "Kiosk")), new("A", New("c", "2026-12-14", -99, "NEW")), new("A", New("d", "2026-01-02", -1, "OLD"))], data).ToList();
+        Kept.Save(new(Keys, [], [Open("link-0"), Open("link-1", PlaidKind.Investments)]));
+        fake.Says("/link/token/get", NotDone).Says("/link/token/get", Done).Says("/item/public_token/exchange", Access)
+            .Says("/accounts/get", Accounts).Says("/investments/transactions/get", """{"investment_transactions":[],"total_investment_transactions":0}""");
+        Assert.Equal(0, await RunAsync("bank"));
+        Assert.DoesNotContain(fake.Asked, one => one.Path == "/link/token/create");
+        Assert.Equal(PlaidKind.Investments, Assert.Single(Kept.Read()!.Banks).Kind);
+        Assert.Equal("link-0", Assert.Single(Kept.Read()!.SignIns).LinkToken);
+    }
+
+    [Fact]
+    public async Task A_page_someone_left_is_checked_again_until_plaid_forgets_it()
+    {
+        fake.Says("/link/token/create", Started).Says("/link/token/get", Left);
+        Assert.Equal(1, await RunAsync("bank"));
+        Assert.Single(Kept.Read()!.SignIns);
+        Kept.Save(new(Keys, [], [Open("link-1", hoursAgo: 8)]));
+        Assert.Equal(1, await RunAsync("check"));
+        Assert.Empty(Kept.Read()!.SignIns);
+    }
+
+    [Fact]
+    public async Task The_same_connection_is_never_kept_twice()
+    {
+        Kept.Save(new(Keys, [new("access-0", "item-1", "Test Credit Union", PlaidKind.Bank)], [Open("link-1")]));
+        fake.Says("/link/token/get", Done).Says("/item/public_token/exchange", Access).Says("/accounts/get", Accounts).Says("/transactions/sync", Page("", "c1"));
+        Assert.Equal(0, await RunAsync("check"));
+        Assert.Equal("access-1", Assert.Single(Kept.Read()!.Banks).AccessToken);
+    }
+
+    [Fact]
+    public async Task Only_one_can_run_at_a_time()
+    {
+        using (Kept.Lock()) Assert.Equal(1, await RunAsync("keys"));
+        Assert.Null(Kept.Read());
+        Assert.Equal(0, await RunAsync("keys"));
+    }
+
+    [Fact]
+    public async Task Finding_a_bank_keeps_the_keys_and_connects_nothing()
+    {
+        fake.Says("/institutions/search", """{"institutions":[{"name":"Test Credit Union","products":["auth","transactions"],"connection_availability":"SUPPORTED"}]}""");
+        Assert.Equal(0, await RunAsync("find", "Test", "Credit"));
+        Assert.Equal("Test Credit", (string?)Assert.Single(fake.Asked).Body["query"]);
+        Assert.Equal(Keys, Kept.Read()!.Keys);
+        Assert.Empty(Kept.Read()!.Banks);
+    }
+
+    [Fact]
+    public async Task Investment_history_that_is_still_loading_is_waited_for()
+    {
+        Kept.Save(new(Keys, [new("access-1", "item-1", "Funds", PlaidKind.Investments)], []));
+        static string Moves(string date) => $$"""{"investment_transactions":[{"investment_transaction_id":"1","account_id":"A","date":"{{date}}","amount":-1,"subtype":"contribution"}],"total_investment_transactions":1}""";
+        fake.Refuses("/investments/transactions/get", "PRODUCT_NOT_READY", "ITEM_ERROR").Says("/investments/transactions/get", Moves($"{DateTime.UtcNow.AddDays(-3):yyyy-MM-dd}"))
+            .Says("/investments/transactions/get", Moves($"{DateTime.UtcNow.AddDays(-300):yyyy-MM-dd}")).Says("/accounts/get", Accounts);
+        Assert.Equal(0, await RunAsync("check"));
+        Assert.Equal(3, fake.Asked.Count(one => one.Path == "/investments/transactions/get"));
+    }
+
+    [Fact]
+    public void What_can_be_shared_has_no_names_numbers_or_amounts()
+    {
+        var account = new PlaidAccount("A", "PAT DOE 401K ...1234", "1234", "investment", "401k", 5000);
         Assert.Equal([
-            "Everyday ending in 1234 (depository, checking)",
-            "  4 transactions back to Jan 2, 2026.",
-            "  Looks like Account 1 in the app. Same balance.",
-            "  From Dec 10 to Dec 14, 2026: 2 are in both, 1 only in the app, 1 only from Plaid.",
-            "  1 of those have the same day, and 1 the same wording.",
-            "  1 of 2 rules used here still fit what Plaid writes.",
-        ], lines);
+            "401k (investment): has a balance",
+            "  4 transactions from Jan 2, 2026 to Dec 18, 2026.",
+            "  contribution: 1 above zero, 1 below, 0 zero, 1 without an amount",
+            "  fee: 0 above zero, 0 below, 1 zero, 0 without an amount",
+        ], TryPlaidCommand.Describe(account, [], [
+            new("A", "1", D("2026-12-18"), 100, "PAT", "contribution"), new("A", "2", D("2026-01-02"), -100, "PAT", "contribution"),
+            new("A", "3", D("2026-06-02"), null, "PAT", "contribution"), new("A", "4", D("2026-06-03"), 0, "PAT", "fee")]));
+        Assert.Equal(["auto (loan): no balance", "  No transactions."], TryPlaidCommand.Describe(new("B", "Car", null, "loan", "auto", null), [], []));
+        Assert.Equal(["checking (depository): has a balance", "  2 transactions from Dec 1, 2026 to Dec 2, 2026, 1 of them pending."],
+            TryPlaidCommand.Describe(new("C", "Everyday", "1234", "depository", "checking", 1), [new("1", D("2026-12-01"), -1, "SHOP", null, false), new("2", D("2026-12-02"), -1, "SHOP", null, true)], []));
     }
 }
