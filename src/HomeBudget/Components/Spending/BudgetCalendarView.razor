@@ -1,0 +1,30 @@
+@* Every day of the budget, with what is due on it. *@
+<section class="card">
+    <div class="cal">
+        @for (var day = View.Period.Start; day <= View.Period.End; day = day.AddDays(1))
+        {
+            var date = day;
+            <div class="day @(date == View.Today ? "t" : date < View.Today ? "past" : "")">
+                <span class="dn"><b>@date.Day</b> <span class="mut sm">@date.ToString("ddd")</span></span>
+                @foreach (var line in View.Budget.Lines.Where(line => line.Item.Kind != ItemKind.SpendingFund && line.Date == date && (line.Planned > 0 || line.Actual is not null)))
+                {
+                    var (look, words) = line.Actual is not null ? ("paid", "recorded") : date < View.Today ? ("late", "past due") : ("", "still to come");
+                    <button type="button" class="ev @look" aria-label="@line.Item.Name, @Show.Money(line.Actual ?? line.Planned), @words" title="@line.Item.Name, @words" @onclick="() => OnOpen.InvokeAsync(line)">
+                        <span>@line.Item.Name</span><b>@((line.Actual ?? line.Planned).ToString("C0"))</b>
+                    </button>
+                }
+                @if (View.Lines.Count(line => line.State == LineState.NeedsReview && line.Date == date) is > 0 and var count)
+                {
+                    <button type="button" class="ev rv" aria-label="@count to review" @onclick="() => OnReview.InvokeAsync()"><span>To review</span><b>@count</b></button>
+                }
+            </div>
+        }
+    </div>
+    <div class="leg"><span><i class="sw paid"></i>Recorded or matched</span><span><i class="sw rv"></i>Needs review</span><span><i class="sw late"></i>Past due</span><span><i class="sw"></i>Still to come</span></div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public EventCallback<BudgetLine> OnOpen { get; set; }
+    [Parameter] public EventCallback OnReview { get; set; }
+}

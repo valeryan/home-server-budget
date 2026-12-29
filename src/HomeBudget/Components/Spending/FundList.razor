@@ -1,0 +1,16 @@
+@* What each spending fund has left. *@
+@foreach (var line in Funds)
+{
+    var spent = line.Actual ?? 0;
+    var isOver = spent > line.Planned;
+    <button type="button" class="cat" @onclick="() => OnOpen.InvokeAsync(line)">
+        <span class="cr"><b>@line.Item.Name</b><span class="@(isOver ? "neg" : "pos")">@Show.Money(Math.Abs(line.Planned - spent)) @(isOver ? "over" : "left")</span></span>
+        <Bar Value="spent" Of="line.Planned" Color="@(isOver ? "over" : "")" />
+        <span class="sm mut">@Show.Money(spent) of @Show.Money(line.Planned)@(line.Added > 0 ? $", with {Show.Money(line.Added)} added to it" : "")</span>
+    </button>
+}
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<BudgetLine> Funds { get; set; } = [];
+    [Parameter] public EventCallback<BudgetLine> OnOpen { get; set; }
+}

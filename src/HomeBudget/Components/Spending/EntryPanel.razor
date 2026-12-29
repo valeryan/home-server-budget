@@ -1,0 +1,116 @@
+@* The side panel that records, sorts and plans, and the message after it with a way to undo. Any page with a budget can use it. *@
+@inject SpendingStore Store
+
+@if (entry is { Plan: { } plan })
+{
+    <PlanDrawer @key="entry" View="View" Line="plan" OnClose="Close" OnDone="Done" OnOpen="t => Show(new Entry(Transaction: t))" />
+}
+else if (entry is { Category: { } category })
+{
+    <CategoryDrawer @key="entry" View="View" Total="category" OnClose="Close" OnOpen="t => Show(new Entry(Transaction: t))" />
+}
+else if (entry is not null)
+{
+    <EntryDrawer @key="entry" Data="Data" View="View" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due" RuleFirst="entry.RuleFirst"
+                 OnPick="pick => Sort(pick.Item1, new Suggester(Data).For(pick.Item1, pick.Item2), ruleFirst: true)"
+                 OnClose="Close" OnDone="Done" OnPlan="() => Show(new Entry(Plan: View.LineFor(entry!.Due!.Item.Id, entry.Due.Scheduled)))" />
+}
+
+@if (toast is not null)
+{
+    <div class="toast" role="status">
+        <span>@toast</span>
+        @if (undo is not null) { <button type="button" disabled="@IsBusy" @onclick="UndoAsync">Undo</button> }
+        <button type="button" class="tx" aria-label="Dismiss" @onclick="() => { toast = null; }"><Icon Name="x" /></button>
+    </div>
+}
+
+@code {
+    /// <summary>What the side panel is showing. With nothing set, it adds something new.</summary>
+    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null, CategoryTotal? Category = null, bool RuleFirst = false)
+    {
+        public Transaction? Transaction { get; } = Transaction;
+        public BankTransaction? Bank { get; } = Bank;
+        public Occurrence? Due { get; } = Due;
+        public BudgetLine? Plan { get; } = Plan;
+        public Suggestion? Suggestion { get; } = Suggestion;
+        public CategoryTotal? Category { get; } = Category;
+        public bool RuleFirst { get; } = RuleFirst;
+    }
+
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+
+    private Entry? entry;
+    private string? toast;
+    private Undo? undo;
+
+    public bool IsBusy { get; private set; }
+
+    public void Add() => Show(new Entry());
+
+    public void Open(LedgerLine line)
+    {
+        if (line.Transaction is { } transaction) Show(new(Transaction: transaction));
+        else if (line.Bank is null) Show(new(Due: line.Due));
+        else if (!line.Bank.IsPending) Show(new(Bank: line.Bank, Suggestion: new Suggester(Data).For(line.Bank)));
+        else Say("The bank hasn't finished this one, so it can still change. You can sort it once it has.", null);
+    }
+
+    public void Open(BudgetLine line)
+    {
+        if (line.Item.Kind == ItemKind.SpendingFund || line.Planned == 0 && line.Actual is null) Show(new(Plan: line));
+        else if (Data.Transactions.Find(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled) is { } paid) Show(new(Transaction: paid));
+        else Show(new(Due: new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, line.Note)));
+    }
+
+    /// <summary>Something from the bank, with what it probably was already filled in.</summary>
+    /// <param name="ruleFirst">Someone wants a rule for it, so that comes before the rest.</param>
+    public void Sort(BankTransaction bank, Suggestion suggestion, bool ruleFirst) => Show(new(Bank: bank, Suggestion: suggestion, RuleFirst: ruleFirst));
+
+    public void Open(CategoryTotal total) => Show(new(Category: total));
+
+    /// <summary>Makes a change without the panel, then says so or says why not.</summary>
+    public async Task RunAsync(Func<Task<Undo?>> change, string message)
+    {
+        if (IsBusy) return;
+        IsBusy = true;
+        StateHasChanged();
+        try
+        {
+            var way = await change();
+            Say(message, way);
+        }
+        catch (SetupProblem problem)
+        {
+            Say(problem.Message, null);
+        }
+        finally
+        {
+            IsBusy = false;
+            StateHasChanged();
+        }
+    }
+
+    private void Show(Entry next)
+    {
+        (entry, toast) = (next, null);
+        StateHasChanged();
+    }
+
+    private void Say(string message, Undo? way)
+    {
+        (toast, undo) = (message, way);
+        StateHasChanged();
+    }
+
+    private void Close() => entry = null;
+
+    private void Done((string Message, Undo Undo) done) => (entry, toast, undo) = (null, done.Message, done.Undo);
+
+    private Task UndoAsync() => RunAsync(async () =>
+    {
+        await Store.UndoAsync(undo!);
+        return null;
+    }, "Undone.");
+}

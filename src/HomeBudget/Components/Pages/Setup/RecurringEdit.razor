@@ -1,0 +1,28 @@
+@page "/setup/recurring/new"
+@page "/setup/recurring/{Id:int}"
+@inherits GuidedPage
+
+<SetupHead Title="@(Id is null ? "Add income or an expense" : item?.Name ?? "Not here any more")" Back="@BackTo("setup/recurring")">
+    @if (item is not null) { <span class="pill">@(item.IsPayment ? "Payment" : Show.Label(item.Kind))</span> }
+</SetupHead>
+<ItemEditor Id="Id" PaysDebt="To" PaidFrom="From" PaidAmount="Amount" OnDone="DoneAsync" />
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "to")] private int? To { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] private int? From { get; set; }
+    [SupplyParameterFromQuery(Name = "amount")] private decimal? Amount { get; set; }
+
+    private RecurringItem? item;
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync() => item = Id is null ? null : (await Store.ItemsAsync()).Find(one => one.Id == Id);
+
+    private async Task DoneAsync()
+    {
+        await LoadAsync();
+        if (item is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/recurring"));
+    }
+}

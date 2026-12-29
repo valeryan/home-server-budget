@@ -1,0 +1,47 @@
+@inject Labeling Labeling
+
+@* What something from the bank probably was, and why. *@
+@{
+    var text = Suggestion.Pattern.Text;
+    var isBusy = Labeling.IsBusyWith(text);
+    var isWaiting = isBusy && Labeling.Problem is not null;
+    var hasAnswer = Suggestion.By != SuggestedBy.Nobody && !isBusy;
+}
+<div class="sug">
+    <div class="sgh">
+        @if (isBusy && !isWaiting) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="sparkles" /> }
+        <span class="grow">@(isWaiting ? Labeling.Problem : isBusy ? "AI is working on this one. You can keep going."
+            : Suggestion.By == SuggestedBy.Ai ? "AI suggestion" : hasAnswer ? "Suggestion" : HasFailed ? "The AI didn't recognize this one" : "No suggestion for this one")</span>
+        @if (Labeling.IsOn && !isBusy && (HasFailed || Suggestion.By == SuggestedBy.Ai))
+        {
+            <button type="button" class="lnk" aria-label="@($"Run the AI again for {text}")" @onclick="() => Labeling.AskAgainAsync(text)"><Icon Name="refresh" />Run again</button>
+        }
+    </div>
+    @if (hasAnswer)
+    {
+        <dl>
+            @if (Suggestion.Type == MoneyType.Transfer)
+            {
+                <div><dt>@(Suggestion.IsPayment ? "Payment" : "Transfer") @(Suggestion.Pattern.IsMoneyIn ? "from" : "to")</dt><dd>@Suggestion.Other!.Name</dd></div>
+            }
+            else
+            {
+                <div><dt>Payee</dt><dd>@(Suggestion.Payee ?? "None")</dd></div>
+                <div><dt>@(Suggestion.IsRefund ? "Refund for" : "Category")</dt><dd>@(Suggestion.Category?.Name ?? "Choose one")</dd></div>
+            }
+            <div>
+                <dt>Counts toward</dt>
+                <dd>@(Suggestion.Due?.Item.Name ?? Suggestion.Fund?.Name ?? Suggestion.Toward?.Name ?? "Nothing")
+                    @if (Suggestion.Due is { } due) { <span>Due @Show.Day(due.Date)</span> } else if (Suggestion.Fund is not null) { <span>Spending fund</span> }</dd>
+            </div>
+        </dl>
+    }
+    @if (!isBusy) { <p class="sm">@Suggestion.Reason</p> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Suggestion Suggestion { get; set; } = null!;
+
+    /// <summary>The AI was asked and gave nothing useful.</summary>
+    [Parameter] public bool HasFailed { get; set; }
+}

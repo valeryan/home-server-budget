@@ -1,0 +1,63 @@
+@page "/setup/rules"
+@inherits SetupPage
+@inject RuleStore RuleBook
+
+<SetupHead Title="Rules"><span class="grow"></span><a class="pri" href="setup/rules/new">Add rule</a></SetupHead>
+
+@if (rules is not null)
+{
+    <p class="mut">Tried from the top down on everything the bank sends. The first one that fits is used.</p>
+    <Notice Problem="@Problem" Done="@Done" />
+    <section class="card">
+        @if (rules.Count == 0)
+        {
+            <p>No rules yet. The easiest way to make one is to choose "Future ones too" when you sort something from the bank.</p>
+        }
+        <ul class="rows">
+            @for (var i = 0; i < rules.Count; i++)
+            {
+                var place = i;
+                var rule = rules[i];
+                <li class="rule @(rule.IsOff ? "off" : "")" @key="rule.Id">
+                    <a class="lr" href="setup/rules/@rule.Id">
+                        <span class="grow"><b>@rule.Name</b><span class="sm mut">@Describe(rule)</span></span>
+                        <span class="sm mut">@(matched.GetValueOrDefault(rule.Id)) matched</span>
+                        @if (rule.IsOff) { <span class="pill">Off</span> }
+                    </a>
+                    <span class="mv">
+                        <button type="button" class="ib" aria-label="Move @rule.Name up" disabled="@(IsSaving || place == 0)" @onclick="() => MoveAsync(rule.Id, -1)"><Icon Name="chevron-up" /></button>
+                        <button type="button" class="ib" aria-label="Move @rule.Name down" disabled="@(IsSaving || place == rules.Count - 1)" @onclick="() => MoveAsync(rule.Id, 1)"><Icon Name="chevron-down" /></button>
+                    </span>
+                </li>
+            }
+        </ul>
+    </section>
+}
+
+@code {
+    private List<Rule>? rules;
+    private Dictionary<int, int> matched = [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync() => (rules, matched) = await Store.ReadAsync(async db => (
+        await db.Rules.Include(r => r.Payee).Include(r => r.Category).Include(r => r.RecurringItem).Include(r => r.SpendingFund).Include(r => r.TowardCategory).Include(r => r.OtherAccount)
+            .OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(),
+        await db.BankTransactions.Where(b => b.RuleId != null).GroupBy(b => b.RuleId!.Value).ToDictionaryAsync(group => group.Key, group => group.Count())));
+
+    private static string Describe(Rule rule)
+    {
+        string?[] results =
+        [
+            rule.Payee?.Name, rule.Type == MoneyType.Transfer ? rule.OtherAccount is { } other ? $"{(other.IsDebt ? "payment or transfer" : "transfer")} with {other.Name}" : rule.RecurringItem?.IsPayment == true ? "payment" : "transfer" : rule.Category?.Name,
+            rule.RecurringItem is { } item ? $"recorded as {item.Name}" : null, rule.SpendingFund is { } fund ? $"counts toward {fund.Name}" : rule.TowardCategory is { } toward ? $"set aside for {toward.Name}" : null,
+        ];
+        return $"{Show.LooksFor(rule.Contains, rule.SmallestAmount, rule.LargestAmount, rule.DaysFromDue)}: {string.Join(", ", results.OfType<string>())}";
+    }
+
+    private async Task MoveAsync(int id, int by)
+    {
+        await TryAsync(() => RuleBook.MoveAsync(id, by));
+        await LoadAsync();
+    }
+}

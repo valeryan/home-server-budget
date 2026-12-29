@@ -1,0 +1,10 @@
+<span class="bar @Class"><i class="@Color" style="width:@(Width)%"></i></span>
+
+@code {
+    [Parameter] public decimal Value { get; set; }
+    [Parameter] public decimal Of { get; set; }
+    [Parameter] public string Color { get; set; } = "";
+    [Parameter] public string Class { get; set; } = "";
+
+    private string Width => (Of > 0 ? Math.Clamp(Value / Of * 100, 0, 100) : Value > 0 ? 100 : 0).ToString("0.#", CultureInfo.InvariantCulture);
+}

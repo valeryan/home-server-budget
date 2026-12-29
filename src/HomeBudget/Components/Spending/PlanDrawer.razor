@@ -1,0 +1,81 @@
+@* Changes what's planned: one time a bill is due, or a spending fund. *@
+@inject SpendingStore Spending
+
+<Drawer Title="@Line.Item.Name" Subtitle="@(IsFund ? $"Spending fund, {Show.Period(View.Period)}" : $"Due {Show.Day(Line.Date)}. {Show.Schedule(Line.Item.TermsOn(Line.Scheduled).Schedule)}.")" OnClose="OnClose">
+    <div class="vs">
+        <div class="fd"><label for="planned">@(IsFund ? "Set aside" : "Budget")</label><MoneyInput Id="planned" @bind-Value="amount" /></div>
+        @if (IsFund)
+        {
+            @if (Line.Added > 0) { <div><span class="lb">Added to it</span><div class="num">@Show.Money(Line.Added)</div></div> }
+            <div><span class="lb">Spent so far</span><div class="num">@Show.Money(Line.Actual ?? 0)</div></div>
+            @if (amount + Line.Added is { } set) { <p class="@(Line.Actual > set ? "neg" : "pos")">@Show.Money(Math.Abs(set - (Line.Actual ?? 0))) @(Line.Actual > set ? "over" : "left to spend")</p> }
+        }
+    </div>
+    @if (amount != Planned)
+    {
+        <div class="fd"><span class="lb">Use this amount</span><Choice Label="Use this amount" T="bool" @bind-Value="fromNowOn" Options="@([(false, IsFund ? "Just this budget" : "Just this time"), (true, "From now on")])" /></div>
+    }
+    @if (!IsFund)
+    {
+        <div class="fd"><label for="due">Due on</label><input id="due" class="in" type="date" @bind="date" /><span class="sm mut">Only for this time. The schedule is under <a href="setup/recurring/@Line.Item.Id">Setup</a>.</span></div>
+        <div class="fd"><label for="note">Note</label><textarea id="note" class="in" maxlength="1000" @bind="note"></textarea></div>
+    }
+    @if (problem is not null) { <p class="notice bad" role="alert">@problem</p> }
+    <div class="act">
+        <button type="button" class="pri" disabled="@isBusy" @onclick="SaveAsync">Save</button>
+        @if (!IsFund)
+        {
+            <button type="button" class="sec" disabled="@isBusy" @onclick="SkipAsync">Skip this time</button>
+        }
+    </div>
+
+    @if (IsFund)
+    {
+        <EntryParts Parts="View.PartsOf(Line.Item)" AccountId="View.Account.Id" Into="Added to it" OutOf="Spent from it" OnOpen="OnOpen" />
+    }
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter, EditorRequired] public BudgetLine Line { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<Transaction> OnOpen { get; set; }
+    [Parameter] public EventCallback<(string Message, Undo Undo)> OnDone { get; set; }
+
+    private decimal? amount;
+    private DateOnly date;
+    private string? note, problem;
+    private bool fromNowOn, isBusy;
+
+    private bool IsFund => Line.Item.Kind == ItemKind.SpendingFund;
+
+    protected override void OnInitialized() => (amount, date, note) = (Planned, Line.Date, Line.Note);
+
+    /// <summary>What someone set, without money moved in on top.</summary>
+    private decimal Planned => Line.Planned - Line.Added;
+
+    private Task SaveAsync() => RunAsync(() => IsFund
+        ? Spending.SetFundAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Planned)
+        : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), date, note, fromNowOn && amount != Planned),
+        fromNowOn && amount is { } now && amount != Planned ? $"{Line.Item.Name} is budgeted at {Show.Money(now)} from {Show.Day(IsFund ? View.Period.Start : Line.Date)} on." : $"{Line.Item.Name} is changed.");
+
+    private Task SkipAsync() => RunAsync(() => Spending.PlanAsync(Line.Item.Id, Line.Scheduled, 0, date, note), $"{Line.Item.Name} is skipped this time.");
+
+    private async Task RunAsync(Func<Task<Undo>> change, string message)
+    {
+        if (isBusy) return;
+        (isBusy, problem) = (true, null);
+        try
+        {
+            await OnDone.InvokeAsync((message, await change()));
+        }
+        catch (SetupProblem reason)
+        {
+            problem = reason.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+}

@@ -1,0 +1,81 @@
+@* The budget by recurring item, planned against real. *@
+@foreach (var (title, kind) in Groups)
+{
+    var lines = View.Budget.Lines.Where(line => GroupOf(line.Item) == kind).ToList();
+    if (lines.Count == 0) continue;
+    lines = byName ? [.. lines.OrderBy(line => line.Item.Name)] : lines;
+    <section class="card">
+        <div class="ch row"><h2>@title</h2><span class="mut sm">@Summary(kind, lines)</span></div>
+        <table class="tb items">
+            <thead><tr><th scope="col">Item</th><th scope="col" class="hp">Due</th><th scope="col">Budget</th><th scope="col">Actual</th><th scope="col" class="hp">Difference</th></tr></thead>
+            <tbody>
+                @foreach (var line in lines)
+                {
+                    var isFund = kind == ItemKind.SpendingFund;
+                    <tr>
+                        <td>
+                            <button type="button" class="de" @onclick="() => OnOpen.InvokeAsync(line)">
+                                <b>@line.Item.Name</b>
+                                <span class="sm @(IsLate(line) ? "amb" : "mut")">@Status(line)</span>
+                                @if (isFund) { <Bar Class="mini" Value="line.Actual ?? 0" Of="line.Planned" Color="@(line.Actual > line.Planned ? "over" : "")" /> }
+                                @if (line.Note is not null) { <span class="note"><Icon Name="note" /><span>@line.Note</span></span> }
+                            </button>
+                        </td>
+                        <td class="hp">@(isFund ? "" : Show.Day(line.Date))</td>
+                        <td>@Show.Money(line.Planned)</td>
+                        <td>
+                            @if (line.Actual is { } actual) { <b>@Show.Money(actual)</b> }
+                            else if (line.Planned > 0) { <button type="button" class="sec rb" aria-label="Record @line.Item.Name" @onclick="() => OnOpen.InvokeAsync(line)">Record</button> }
+                        </td>
+                        <td class="hp">@Difference(line)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </section>
+}
+@if (View.Budget.Lines.Count == 0)
+{
+    <section class="card"><p>Nothing recurring falls in this budget. <a href="setup/recurring/new">Add income, an expense or a spending fund</a></p></section>
+}
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool ByName { get; set; }
+    [Parameter] public EventCallback<BudgetLine> OnOpen { get; set; }
+
+    private bool byName => ByName;
+
+    private (string, ItemKind)[] Groups => View.Account.IsDebt
+        ? [("Recurring", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund), ("Payments", ItemKind.Transfer), ("Income", ItemKind.Income)]
+        : [("Income", ItemKind.Income), ("Recurring", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund)];
+
+    /// <summary>What goes out is listed together, payments on other debts too. Only what pays this debt is apart.</summary>
+    private ItemKind GroupOf(RecurringItem item) => item.Kind == ItemKind.Transfer && !(View.Account.IsDebt && item.ToAccountId == View.Account.Id) ? ItemKind.Bill : item.Kind;
+
+    private static string Summary(ItemKind kind, List<BudgetLine> lines)
+    {
+        if (kind == ItemKind.SpendingFund) return $"{Show.Money(lines.Sum(line => line.Actual ?? 0))} of {Show.Money(lines.Sum(line => line.Planned))}";
+        var left = lines.Count(line => line.Actual is null && line.Planned > 0);
+        return left == 0 ? "All done" : $"{left} of {lines.Count} still to {kind switch { ItemKind.Income => "come in", _ => "pay" }}";
+    }
+
+    private bool IsLate(BudgetLine line) => line.Item.Kind != ItemKind.SpendingFund && line.Actual is null && line.Planned > 0 && line.Date <= View.Today;
+
+    private string Status(BudgetLine line)
+    {
+        if (line.Item.Kind == ItemKind.SpendingFund) return $"{(line.Actual > line.Planned ? $"{Show.Money(line.Actual.Value - line.Planned)} over" : $"{Show.Money(line.Remaining)} left")}";
+        if (line.Actual is not null) return line.Item.Kind switch { ItemKind.Income => "Received", ItemKind.Transfer when !line.Item.IsPayment => "Moved", _ => "Paid" };
+        if (line.Planned == 0) return "Skipped this time";
+        return line.Date == View.Today ? "Due today" : line.Date < View.Today ? $"Was due {Show.Day(line.Date)}" : $"Due {Show.Day(line.Date)}";
+    }
+
+    private static RenderFragment Difference(BudgetLine line) => __builder =>
+    {
+        if (line.Actual is not { } actual) return;
+        var apart = actual - line.Planned;
+        if (line.Item.Kind == ItemKind.SpendingFund) { <span class="@(apart > 0 ? "neg" : "pos")">@Show.Money(Math.Abs(apart)) @(apart > 0 ? "over" : "left")</span> }
+        else if (apart == 0) { <span class="mut">On budget</span> }
+        else { <span class="@((apart > 0) == (line.Item.Kind == ItemKind.Income) ? "pos" : "neg")">@Show.Money(Math.Abs(apart)) @(apart > 0 ? "more" : "less")</span> }
+    };
+}

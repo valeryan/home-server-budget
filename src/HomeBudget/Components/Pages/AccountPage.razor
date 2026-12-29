@@ -1,0 +1,205 @@
+@page "/accounts/{Id:int}"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject HomeClock Clock
+
+<PageTitle>@(account?.Name ?? "Account")</PageTitle>
+
+@if (data is not null && account is null)
+{
+    <div class="head"><h1>Accounts</h1></div>
+    <section class="card"><p>This account isn't here any more. <a href="accounts">See all accounts</a></p></section>
+}
+else if (data is not null && account is not null)
+{
+    <div class="head">
+        <a class="ib" href="accounts" aria-label="Back to accounts"><Icon Name="chevron-left" /></a>
+        <h1>@account.Name</h1>
+        <span class="grow"></span>
+        @if (account.FirstBudgetStart is not null) { <a class="sec" href="spending/@account.Id">See its budget</a> }
+        <button type="button" class="sec" @onclick="() => (isEditing, toast) = (true, null)"><Icon Name="pencil" />Edit account</button>
+    </div>
+    <div class="g21">
+        <section class="card" aria-labelledby="worth">
+            <h2 id="worth" class="lead">@(account.IsDebt ? "Owed now" : "Balance")</h2>
+            <p class="num huge">@Show.Money(Shown(data.BalanceNow(account, Clock.Today)))</p>
+            @if (history.Count > 0)
+            {
+                var change = history[^1].Owed - history[0].Owed;
+                var words = change == 0 ? $"The same as on {Show.Day(history[0].Day)}" : $"{Show.Money(Math.Abs(change))} {((account.IsDebt ? change : -change) > 0 ? "more" : "less")} than on {Show.Day(history[0].Day)}";
+                <p class="@(change == 0 ? "mut" : change > 0 ? "amb" : "pos")">@words</p>
+                <LineChart Label="@($"{(account.IsDebt ? "What was owed" : "The balance")} over time. {words}.")" Height="200" Main="@([.. history.Select(point => account.IsDebt ? point.Owed : -point.Owed)])" Steps="history.Count - 1"
+                           Ticks="@([(0, Show.Day(history[0].Day)), (history.Count - 1, "Today")])" />
+            }
+            else
+            {
+                <p class="mut">A chart shows up here once there's a week of history.</p>
+            }
+            @if (payoff is { Ahead: { Count: > 1 } ahead, Next: { } first })
+            {
+                var steps = Math.Min(ahead.Count - 1, payoff.PaidOff is null ? 24 : int.MaxValue);
+                <h2 class="later">What's ahead</h2>
+                @if (payoff is { PaidOff: not null, HasCharges: false, Payments.Count: 1 } && first.Item.TermsOn(first.Date).Schedule.Repeats == Repeats.Monthly)
+                {
+                    <p class="mut">Of the @Show.Money(first.Amount) due @Show.Day(first.Date), @(payoff.MonthlyInterest is { } part ? $"about {Show.Money(Math.Min(part, first.Amount))} is interest and the rest comes off what you owe." : "all of it comes off what you owe.")</p>
+                }
+                <LineChart Label="@($"What will be owed each month. {Show.Money(ahead[0])} now, {Show.Money(ahead[steps])} in {Show.Months(steps)}.")" Height="200" FromZero="true" Main="@([.. ahead.Take(steps + 1)])" Steps="steps"
+                           Ticks="@([(0, "Now"), (steps, Clock.Today.AddMonths(steps).ToString("MMM yyyy", CultureInfo.InvariantCulture))])" />
+                <div class="eq gap">
+                    @foreach (var months in new[] { 3, 12, 24, 36, 60 }.Where(at => at < steps || at == steps && payoff.PaidOff is null))
+                    {
+                        <div class="cr"><span>In @Show.Months(months)</span><span class="am">@Show.Money(ahead[months])</span></div>
+                    }
+                </div>
+            }
+        </section>
+        <section class="card" aria-labelledby="about">
+            @if (payoff is { Owed: > 0 })
+            {
+                <h2 class="lead">Paid off by</h2>
+                @if (payoff.Next is null)
+                {
+                    <p class="num date">Not known yet</p>
+                    <p class="sm mut">Add the payment below, and the date shows up here.</p>
+                }
+                else if (payoff.PaidOff is { } day)
+                {
+                    <p class="num date">@day.ToString("MMMM yyyy")</p>
+                    <p class="sm pos">@(payoff.HasCharges ? "Counting what's planned to go on it." : "Assuming no new purchases.")@(sooner is { } then && (then.Year, then.Month) != (day.Year, day.Month) ? $" With {Extra:C0} extra a month toward debt, {then:MMMM yyyy}." : "")</p>
+                }
+                else
+                {
+                    <p class="num date neg">Not with this plan</p>
+                    <StuckDebt Monthly="payoff.Monthly!" InTenYears="payoff.InTenYears" PaidLately="activity?.PaidLately ?? 0" Account="account" Owed="payoff.Owed" />
+                }
+                @if (payoff is { Lately: >= 1, Next: not null })
+                {
+                    <p class="sm amb">Lately about <b>@payoff.Lately.ToString("C0")</b> a month of new purchases has gone on it. That isn't counted here.</p>
+                }
+                @if (payoff.Next is not null) { <a class="sec wide gap" href="forecast?extra=@Extra.ToString("0", CultureInfo.InvariantCulture)">Try paying extra</a> }
+
+                <h2 class="later">@(payoff.Payments.Count > 1 ? "Payments" : "Payment")</h2>
+                <div class="eq">
+                    @foreach (var item in payoff.Payments)
+                    {
+                        var terms = item.LatestTerms;
+                        <div class="cr"><span><b>@Show.Money(terms.Amount) @Often(terms.Schedule.Repeats)</b><br /><span class="sm mut">@(NextOf(item) is { } next ? $"Next {Show.Day(next)}, from {item.FromAccount?.Name}" : $"From {item.FromAccount?.Name}")</span></span>
+                            <button type="button" class="lnk" aria-label="Change @item.Name" @onclick="() => (paying, toast) = ((item.Id, item.Name), null)"><Icon Name="pencil" />Change</button></div>
+                    }
+                </div>
+                <button type="button" class="@(payoff.Payments.Count == 0 ? "pri" : "lnk")" @onclick="() => (paying, toast) = ((null, Show.MoveTo(account)), null)"><Icon Name="plus" />@(payoff.Payments.Count == 0 ? "Add the payment" : "Add another payment")</button>
+            }
+            <h2 id="about" class="@(payoff is { Owed: > 0 } ? "later" : "")">About this account</h2>
+            <div class="eq">
+                <div class="cr"><span>Type</span><span>@Show.Label(account.Type)</span></div>
+                @if (account.IsDebt || account.InterestRate is not null)
+                {
+                    <div class="cr"><span>Interest</span>@if (account.InterestRate is { } rate) { <span>@rate.ToString("0.###", CultureInfo.InvariantCulture)%@(payoff?.MonthlyInterest is > 0 and var cost ? $", about {Show.Money(cost)} a month" : "")</span> } else { <button type="button" class="lnk" @onclick="() => (isEditing, toast) = (true, null)">Add the rate</button> }</div>
+                }
+                @if (account.CreditLimit is { } limit)
+                {
+                    var room = limit + data.BalanceNow(account, Clock.Today);
+                    <div class="cr"><span>Credit limit</span><span>@Show.Money(limit)<br /><span class="sm @(room < limit / 20 ? "amb" : "mut")">@(room >= 0 ? $"{Show.Money(room)} left" : $"{Show.Money(-room)} over")</span></span></div>
+                }
+                <div class="cr"><span>Balance from</span><span>@(account.IsConnected ? "The bank" : "You"), @(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))</span></div>
+                <div class="cr"><span>Used for</span><span>@Show.Label(account.Use)<br /><a class="sm" href="@(account.IsConnected ? "setup/accounts" : $"setup/accounts/{account.Id}")">Change in Setup</a></span></div>
+            </div>
+        </section>
+    </div>
+    @if (activity is { Moves.Count: > 0 })
+    {
+        <section class="card" aria-labelledby="moves">
+            <h2 id="moves">Transactions</h2>
+            <div class="eq">
+                @foreach (var (month, went, came) in Months.Take(4))
+                {
+                    <div class="cr"><b>@month.ToString("MMMM")</b><span><span class="mut sm">@(account.IsDebt ? "Went on it" : "Out")</span> <span class="am">@Show.Money(went)</span> <span class="mut sm">@(account.IsDebt ? "Paid" : "In")</span> <span class="am pos">@Show.Money(came)</span></span></div>
+                }
+            </div>
+            <ul class="rows">
+                @foreach (var move in activity.Moves.Take(isAll ? int.MaxValue : Few))
+                {
+                    <li class="cr"><span><b>@move.Name</b><br /><span class="sm mut">@Show.Day(move.Date)@(move.IsPending ? ", pending" : move.IsPayment && account.IsDebt ? ", payment" : "")</span></span><span class="am @(move.Amount > 0 ? "pos" : "")">@(move.Amount > 0 ? "+" : "")@Show.Money(Math.Abs(move.Amount))</span></li>
+                }
+            </ul>
+            @if (activity.Moves.Count > Few) { <button type="button" class="lnk" @onclick="() => isAll = !isAll">@(isAll ? "Show fewer" : $"Show all {activity.Moves.Count}")</button> }
+        </section>
+    }
+    @if (isEditing) { <AccountDrawer Account="account" IsByHand="!account.IsConnected" OnClose="() => { isEditing = false; }" OnDone="@(() => { (isEditing, toast) = (false, "Saved."); })" /> }
+    @if (paying is { } one)
+    {
+        <ItemDrawer @key="one" Title="@(one.Id is null ? "Add a payment" : "Change the payment")" Subtitle="@one.Name" Id="one.Id" Kinds="@([ItemKind.Transfer])" PaysDebt="account.Id"
+                    OnClose="() => { paying = null; }" OnDone="@(message => { (paying, toast) = (null, message); })" />
+    }
+}
+@if (toast is not null)
+{
+    <div class="toast" role="status"><span>@toast</span><button type="button" class="tx" aria-label="Dismiss" @onclick="() => { toast = null; }"><Icon Name="x" /></button></div>
+}
+
+@code {
+    private const decimal Extra = 200;
+    private const int Few = 10;
+
+    [Parameter] public int Id { get; set; }
+
+    private bool isAll, isEditing;
+    private (int? Id, string Name)? paying;
+    private string? toast;
+    private DebtActivity? activity;
+    private SpendingData? data;
+    private Account? account;
+    private Payoff? payoff;
+    private DateOnly? sooner;
+    private IReadOnlyList<(DateOnly Day, decimal Owed)> history = [];
+
+    protected override void OnInitialized() => Changes.Changed += Refresh;
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var read = await Store.LoadAsync();
+        account = read.Accounts.Find(a => a.Id == Id && !a.IsRetired);
+        payoff = null;
+        if (account is not null)
+        {
+            if (account.IsDebt)
+            {
+                payoff = Payoff.Of(read, account, Clock.Today);
+                sooner = Payoff.Of(read, account, Clock.Today, Extra).PaidOff;
+            }
+            activity = new DebtActivity(read, account, Clock.Today);
+            history = Payoff.History(read, account, Clock.Today);
+        }
+        data = read;
+    }
+
+    /// <summary>As people say it: what is there, or what is owed.</summary>
+    private decimal Shown(decimal worth) => account!.IsDebt ? -worth : worth;
+
+    /// <summary>What went out or on it, and what came in or was paid, newest month first.</summary>
+    private IEnumerable<(DateOnly First, decimal Out, decimal In)> Months => account!.IsDebt
+        ? activity!.Months.Select(month => (month.First, month.WentOn, month.Paid))
+        : activity!.Moves.Where(move => !move.IsPending).GroupBy(move => new DateOnly(move.Date.Year, move.Date.Month, 1)).OrderByDescending(month => month.Key)
+            .Select(month => (month.Key, -month.Where(move => move.Amount < 0).Sum(move => move.Amount), month.Where(move => move.Amount > 0).Sum(move => move.Amount)));
+
+    private DateOnly? NextOf(RecurringItem item) => Occurrences.Of(item, data!.Book.CalendarFor(item), Clock.Today, Clock.Today.AddYears(1))
+        .FirstOrDefault(due => due.Amount > 0 && !data.IsSettled(item, due.Scheduled))?.Date;
+
+    private static string Often(Repeats repeats) => repeats switch
+    {
+        Repeats.Monthly => "a month",
+        Repeats.Weekly => "a week",
+        _ => Show.Label(repeats).ToLowerInvariant(),
+    };
+}

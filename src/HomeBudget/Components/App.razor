@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <base href="/" />
+    <meta name="theme-color" content="#eef2ed" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111814" media="(prefers-color-scheme: dark)" />
+    <script src="@Assets["js/theme.js"]"></script>
+    <script src="@Assets["js/drawer.js"]" defer></script>
+    <ResourcePreloader />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="icon" href="@Assets["favicon.svg"]" type="image/svg+xml" />
+    <ImportMap />
+    <HeadOutlet @rendermode="PageRenderMode" />
+</head>
+
+<body>
+    <Routes @rendermode="PageRenderMode" />
+    <ReconnectNotice />
+    @* Blazor looks for this id, and shows it when the page has stopped working. Its button reloads the page. *@
+    <div id="blazor-error-ui" class="toast stop" role="alert" data-nosnippet>
+        <span>This page stopped working. What you saved is still there.</span><button type="button" class="reload">Reload</button>
+    </div>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    <script type="module" src="@Assets["js/reconnect.js"]"></script>
+</body>
+
+</html>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    // Signing in has to set a cookie, which only a normal page request can do.
+    private IComponentRenderMode? PageRenderMode =>
+        HttpContext.AcceptsInteractiveRouting() ? InteractiveServer : null;
+}

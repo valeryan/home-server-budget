@@ -1,0 +1,47 @@
+@* What a rule would match and what it would leave alone, before it's saved. *@
+@{
+    var all = Preview.Waiting.Concat(Preview.Sorted).ToList();
+    var others = all.Where(bank => bank.Id != Except).ToList();
+    var waiting = Preview.Waiting.Count(bank => bank.Id != Except);
+}
+<div class="try">
+    <span class="lb">Tried on your bank history</span>
+    <p class="@(all.Count > 0 ? "y" : "")">
+        @if (all.Count == 0) { <text>Nothing from the bank matches this yet.</text> }
+        else if (others.Count == 0) { <text>Matches only this one, @Show.Money(Math.Abs(all[0].Amount)) on @Show.Day(all[0].Date).</text> }
+        else { <text>Matches @(all.Count > others.Count ? $"this one and {others.Count} more" : $"{others.Count}"). @(waiting == 0 ? "" : waiting == 1 ? "1 of them is waiting for review." : $"{waiting} of them are waiting for review.")</text> }
+    </p>
+    @if (others.Count > 0) { @List("See what it matches", others) }
+    @if (Preview.Left.Count > 0)
+    {
+        <p>Leaves alone @(Preview.Left.Count == 1 ? "1 other" : $"{Preview.Left.Count} others") where the bank says <b>@RuleText.Clean(Text)</b>.</p>
+        @List("See what it leaves", Preview.Left)
+    }
+    @if (NextDue is { } next) { <p class="sm mut">Next due @Show.FullDay(next).</p> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public RulePreview Preview { get; set; } = null!;
+
+    /// <summary>What the rule looks for.</summary>
+    [Parameter, EditorRequired] public string? Text { get; set; }
+
+    /// <summary>The one the rule is being made from.</summary>
+    [Parameter] public int? Except { get; set; }
+
+    /// <summary>For something recurring, when the rule is needed next.</summary>
+    [Parameter] public DateOnly? NextDue { get; set; }
+
+    private static RenderFragment List(string title, IReadOnlyList<BankTransaction> bank) => __builder =>
+    {
+        <details>
+            <summary class="sm">@title</summary>
+            <ul class="rows sm">
+                @foreach (var one in bank.Take(30))
+                {
+                    <li class="cr"><span>@one.Description<span class="mut">, @Show.Day(one.Date)</span></span><span class="am">@Show.Money(Math.Abs(one.Amount))</span></li>
+                }
+            </ul>
+        </details>
+    };
+}

@@ -1,0 +1,37 @@
+@* Keeps exactly what was typed, so a slip can be corrected instead of vanishing. The value is null until it reads as an amount. *@
+<input id="@Id" class="in num" inputmode="decimal" autocomplete="off" placeholder="@Empty" aria-label="@Label" value="@text" @onchange="Read"
+       aria-invalid="@(isWrong ? "true" : null)" />
+@if (isWrong)
+{
+    <span class="sm neg" role="alert">Enter an amount, such as 1250.50.</span>
+}
+
+@code {
+    [Parameter] public string? Id { get; set; }
+    /// <summary>For a field with no label of its own on the page.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter] public string Empty { get; set; } = "0.00";
+    [Parameter] public decimal? Value { get; set; }
+    [Parameter] public EventCallback<decimal?> ValueChanged { get; set; }
+
+    private string? text;
+    private decimal? shown;
+    private bool isWrong;
+
+    protected override void OnParametersSet()
+    {
+        if (Value == shown) return;
+        shown = Value;
+        text = Value?.ToString("0.00");
+        isWrong = false;
+    }
+
+    private Task Read(ChangeEventArgs change)
+    {
+        text = change.Value as string;
+        shown = Show.ReadMoney(text);
+        isWrong = shown is null && !string.IsNullOrWhiteSpace(text);
+        return ValueChanged.InvokeAsync(shown);
+    }
+}

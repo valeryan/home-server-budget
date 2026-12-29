@@ -1,0 +1,680 @@
+@* Records something, changes it, or says what a bank transaction was. *@
+@inject SpendingStore Spending
+@inject RuleStore RuleBook
+@inject AuthenticationStateProvider Logins
+@inject Labeling Labeling
+@implements IDisposable
+
+<Drawer Title="@title" Subtitle="@subtitle" OnClose="OnClose">
+    @if (Bank is not null)
+    {
+        <div class="hintbox"><span>The bank says <b>@Bank.Description</b></span></div>
+        @if (Suggestion is { By: not SuggestedBy.Nobody } filled)
+        {
+            <div class="sug sgh"><Icon Name="sparkles" /><span class="grow">@(filled.By == SuggestedBy.Ai ? "AI filled this in. Change anything that's wrong." : filled.Reason)</span></div>
+        }
+        @if (waiting.Count > 0)
+        {
+            <div class="rcz">
+                <div class="fd grow">
+                    <label for="same">Did someone record this already?</label>
+                    <select id="same" class="in" @bind="sameId">
+                        <option value="">No, it's new</option>
+                        @foreach (var other in waiting) { <option value="@other.Id">@Name(other), @Show.Money(other.Amount) on @Show.Day(other.Date)</option> }
+                    </select>
+                </div>
+                @if (sameId is not null) { <button type="button" class="pri" disabled="@isBusy" @onclick="() => LinkAsync(Bank.Id, sameId.Value)">Match them</button> }
+            </div>
+        }
+    }
+    else if (isOverdue)
+    {
+        <div class="hintbox amb"><span>You recorded this on @Show.Day(Transaction!.RecordedOn ?? Transaction.Date), and the bank hasn't sent it. If it was cash or never will be in the bank, keep it as it is.</span>
+            <button type="button" class="sec" disabled="@isBusy" @onclick="KeepAsync">Keep it</button></div>
+    }
+
+    @if (Due is not null && likely.Count > 0 && (close > 0 || Due.Date <= View.Today))
+    {
+        <div class="pk">
+            <b>Which payment was it?</b>
+            @foreach (var one in likely.Take(showAll ? likely.Count : close))
+            {
+                <div class="pkr">
+                    <span><b>@one.Description</b><span class="sm mut">@Show.Day(one.Date)@(Math.Abs(one.Amount) == Due.Amount ? ", same amount" : "")</span></span>
+                    <span class="am">@Show.Money(Math.Abs(one.Amount))</span>
+                    <button type="button" class="@(one == likely[0] && Math.Abs(one.Amount) == Due.Amount ? "pri" : "sec")" aria-label="@($"This one, {Show.Money(Math.Abs(one.Amount))} on {Show.Day(one.Date)}")" @onclick="() => OnPick.InvokeAsync((one, Due))">This one</button>
+                </div>
+            }
+            @if (close == 0 && !showAll) { <span class="sm mut">Nothing from the bank looks like it yet.</span> }
+            @if (!showAll && likely.Count > close) { <button type="button" class="lnk" @onclick="() => showAll = true">Show @(likely.Count - close) @(close == 0 ? "" : "more ")from the bank</button> }
+        </div>
+        <b>Not there yet? Record it yourself</b>
+    }
+
+    @if (sameId is null)
+    {
+        @if (showDetails && Due is null && settled is null)
+        {
+            <Choice Label="Type" T="(MoneyType, bool)" Value="(type, isRefund)" ValueChanged="ChangeType" Options="Types" />
+        }
+        @if (planned is { } budgeted)
+        {
+            <div class="vs">
+                <div><span class="lb">Budgeted</span><div class="num">@Show.Money(budgeted)</div></div>
+                <div class="fd"><label for="amount">@(isInBank ? "The bank's amount" : type switch { MoneyType.Income => "What came in", MoneyType.Transfer when !IsPayment => "What you moved", _ => "What it really was" })</label>
+                    @if (isInBank) { <div class="num">@Show.Money(amount ?? 0)</div> } else { <MoneyInput Id="amount" @bind-Value="amount" /> }</div>
+                @if (amount is { } real)
+                {
+                    <p class="@(real == budgeted ? "mut" : (real > budgeted) == (type == MoneyType.Income) ? "pos" : "neg")">@(real == budgeted ? "Right on budget" : $"{Show.Money(Math.Abs(real - budgeted))} {(real > budgeted ? "more" : "less")} than budgeted")</p>
+                }
+                @if (Transaction?.RecordedAmount is { } entered) { <p class="sm mut">You entered @Show.Money(entered). The bank's amount replaced it.</p> }
+            </div>
+            @if (HasNewPrice)
+            {
+                <div class="fd"><span class="lb">What to budget for it</span>
+                    <Choice Label="What to budget for it" T="bool" @bind-Value="useNew" Options="@([(false, $"Keep {Show.Money(budgeted)}"), (true, $"Update to {Show.Money(amount!.Value)}")])" />
+                    <span class="sm mut">@(useNew ? "This one and every one after it." : next is { } later && later.Item.TermsOn(later.Scheduled).Amount == amount ? $"It's already {Show.Money(amount.Value)} from {Day(later.Date)} on. Update changes this one too." : "Update changes this one and every one after it.")</span>
+                </div>
+            }
+        }
+        else if (!isInBank)
+        {
+            <div class="fd"><label for="amount">Amount</label><MoneyInput Id="amount" @bind-Value="amount" /></div>
+        }
+
+        @if (showDetails)
+        {
+        @if (Due is null && settled is null)
+        {
+            <div class="two">
+                @if (type != MoneyType.Income) { <div class="fd"><label for="from">From</label>@Accounts("from", fromId, ChangeFrom, type == MoneyType.Transfer)</div> }
+                @if (type != MoneyType.Expense) { <div class="fd"><label for="to">To</label>@Accounts("to", toId, ChangeTo, type == MoneyType.Transfer)</div> }
+            </div>
+            @if (type == MoneyType.Transfer && (fromId is null) != (toId is null))
+            {
+                <p class="amb sm">@(toId is null ? "We don't track where this went, so it counts as a regular expense." : "We don't track where this came from, so it counts as income.")</p>
+            }
+            else if (IsPayment && link.Length == 0) { <p class="sm mut">A payment on @AccountName(toId). It isn't counted as spending.</p> }
+        }
+        else if (type == MoneyType.Transfer)
+        {
+            <p>@(IsPayment ? "Payment from" : "From") <b>@AccountName(fromId)</b> to <b>@AccountName(toId)</b></p>
+        }
+
+        <div class="two">
+            <div class="fd"><label for="date">@(Due is null ? "Date" : type switch { MoneyType.Income => "Received on", MoneyType.Transfer when !IsPayment => "Moved on", _ => "Paid on" })</label><input id="date" class="in" type="date" @bind="date" /></div>
+            @if (!IsTransfer)
+            {
+                <div class="fd">
+                    <label for="payee">Payee</label>
+                    <input id="payee" class="in" list="payees" maxlength="100" autocomplete="off" placeholder="Pick or type a new one" @bind="payee" />
+                    <datalist id="payees">@foreach (var known in Data.Payees.Where(p => !p.IsRetired)) { <option value="@known.Name"></option> }</datalist>
+                    @if (!string.IsNullOrWhiteSpace(payee) && !Data.Payees.Exists(p => string.Equals(p.Name, payee.Trim(), StringComparison.OrdinalIgnoreCase))) { <span class="sm mut">Adds a new payee.</span> }
+                </div>
+            }
+        </div>
+
+        @if (lines is null)
+        {
+            @if (Due is null && funds.Count + intoFunds.Count + aims.Count + due.Count > 0)
+            {
+                <div class="fd">
+                    <label for="link">Counts toward (optional)</label>
+                    <select id="link" class="in" value="@link" @onchange="change => ChangeLink((string?)change.Value ?? string.Empty)">
+                        <option value="">@(IsTransfer ? IsPayment ? "Nothing, just a payment" : "Nothing, just moving money" : "None")</option>
+                        @if (funds.Count > 0) { <optgroup label="@(isRefund ? "Give it back to a spending fund" : IsIncome ? "Put it into a spending fund" : IsTransfer ? "Take it out of a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
+                        @if (intoFunds.Count > 0) { <optgroup label="Add it to a spending fund">@foreach (var fund in intoFunds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
+                        @if (aims.Count > 0) { <optgroup label="Set it aside for an expense category">@foreach (var aim in aims) { <option value="c@(aim.Id)">@aim.Name</option> }</optgroup> }
+                        @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)@(IsElsewhere(one) ? $", planned from {one.Item.FromAccount?.Name}" : "")</option> }</optgroup> }
+                    </select>
+                    @if (link.StartsWith('l') && (IsIncome || intoFunds.Exists(fund => $"l{fund.Id}" == link))) { <span class="sm mut">That fund has this much more to spend in this budget.</span> }
+                    else if (link.StartsWith('c')) { <span class="sm mut">It's set aside to spend on that in this budget@(IsTransfer ? "." : ", so it isn't counted as ordinary income.")</span> }
+                    else if (link.StartsWith('l') && isRefund) { <span class="sm mut">This comes off what you spent from that fund.</span> }
+                </div>
+            }
+            @if (!IsTransfer)
+            {
+                <div class="fd">
+                    <label for="category">@(isRefund ? "Refund for" : "Category")</label>
+                    <select id="category" class="in" value="@categoryId" @onchange="change => ChangeCategory(Id(change.Value))">
+                        <option value="">Choose one</option>
+                        @CategoryOptions(IsIncome)
+                    </select>
+                </div>
+            }
+            @if (type == MoneyType.Expense && Due is null && settled is null && !link.StartsWith('o'))
+            {
+                <div class="rcz"><span class="grow"><b>More than one kind of thing?</b></span><button type="button" class="lnk" @onclick="Split">Split it up</button></div>
+            }
+        }
+        else
+        {
+            <div class="spl">
+                <h3>Split</h3>
+                @foreach (var line in lines)
+                {
+                    <div class="sl" @key="line">
+                        <input class="in" aria-label="What it was" placeholder="What it was" maxlength="100" @bind="line.Name" />
+                        <MoneyInput Label="Amount before tax" @bind-Value="line.Price" />
+                        <select class="in" aria-label="Counts toward" @bind="line.Toward">
+                            <option value="">Counts toward</option>
+                            <optgroup label="Spending funds">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup>
+                            <optgroup label="Not in the budget">@foreach (var category in Data.Categories.Where(c => !c.IsIncome && !c.IsRetired)) { <option value="c@(category.Id)">@category.Name</option> }</optgroup>
+                        </select>
+                        <button type="button" class="ib" aria-label="Remove this line" @onclick="() => Remove(line)"><Icon Name="x" /></button>
+                        <label class="ck"><input type="checkbox" @bind="line.IsTaxed" />Taxed</label>
+                    </div>
+                }
+                <div class="act"><button type="button" class="lnk" @onclick="() => lines.Add(new() { Price = Missing > 0 ? Missing : null })"><Icon Name="plus" />Add a line</button><button type="button" class="lnk" @onclick="() => lines = null">Don't split</button></div>
+                <div class="fd"><label for="tax">Tax, shared across the taxed lines by price</label><MoneyInput Id="tax" @bind-Value="tax" /></div>
+                <p class="@(Missing == 0 ? "pos" : "amb")"><b>@(Missing == 0 ? $"Adds up to {Show.Money(amount ?? 0)}" : Missing > 0 ? $"{Show.Money(Missing)} still to place" : $"{Show.Money(-Missing)} too much")</b></p>
+            </div>
+        }
+
+        <div class="fd"><label for="note">Note</label><textarea id="note" class="in" maxlength="1000" placeholder="Anything you want to remember about this one" @bind="note"></textarea></div>
+        }
+
+        @if (CanBeRule)
+        {
+            <div class="rlb">
+                <div class="row between">
+                    <b>@(RuleFirst ? "Do this every time" : "Save this for")</b>
+                    @if (Labeling.IsOn && !RuleAgrees) { <button type="button" class="sec" disabled="@isAsking" @onclick="AskAsync">@if (isAsking) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="sparkles" /> }Suggest a rule</button> }
+                </div>
+                @if (isAsking || aiSays is not null) { <p class="sm" role="status">@(isAsking ? "The AI on your server is looking. This takes a few seconds." : aiSays)</p> }
+                @if (RuleAgrees)
+                {
+                    <p class="sm">Future ones too. When the bank says <b>@Show.LooksFor(contains ?? "", smallest, largest, days)</b>, it's already saved like this by your rule <a href="setup/rules/@linked!.RuleId">@linked.Rule!.Name</a>.</p>
+                }
+                else
+                {
+                    @if (!RuleFirst) { <Choice Label="Save this for" T="bool" @bind-Value="asRule" Options="Reach" /> }
+                    @if (!asRule)
+                    {
+                        <p class="sm">@(linked?.Rule is { } keeps ? $"Only this one changes. The next ones still go to {Goes(keeps)}, by your rule {keeps.Name}." : "Only this one is saved. You're asked again next time.")</p>
+                    }
+                    else
+                    {
+                        <div class="rrs">
+                            @Row("text", "Bank says", contains, @<input class="in" aria-label="Text to look for" maxlength="200" @bind="contains" @bind:after="PreviewAsync" />)
+                            @Row("amount", "Amount", Show.Amounts(smallest, largest), @<div class="two">
+                                <MoneyInput Label="Smallest amount" Empty="Any" Value="smallest" ValueChanged="value => { smallest = value; return PreviewAsync(); }" />
+                                <MoneyInput Label="Largest amount" Empty="Any" Value="largest" ValueChanged="value => { largest = value; return PreviewAsync(); }" />
+                            </div>)
+                            @if (HasDueDates) { @Row("date", "Date", Show.NearDue(days), @<DaysPicker Id="days" Value="days" ValueChanged="value => { days = value; return PreviewAsync(); }" />) }
+                            <div class="rr"><span class="mut">Then it's</span><b>@Then</b>@if (!showDetails) { <button type="button" class="lnk" aria-label="Change what it is" @onclick="() => showDetails = true">Change</button> }</div>
+                        </div>
+                        @if (linked?.Rule is { } changes)
+                        {
+                            <p class="sm">@(RuleText.Clean(contains) != changes.Contains ? $"You changed the text to look for, so this makes a new rule and keeps {changes.Name} as it is." : AlsoChanges switch
+                            {
+                                0 => $"This changes your rule {changes.Name}.",
+                                1 => $"This changes your rule {changes.Name}, and 1 other it sorted by itself changes too.",
+                                var others => $"This changes your rule {changes.Name}, and {others} others it sorted by itself change too.",
+                            })</p>
+                        }
+                        @if (preview is not null) { <RuleMatches Preview="preview" Text="@contains" Except="linked?.Id" NextDue="next?.Date" /> }
+                    }
+                }
+            </div>
+        }
+
+        @if (problem is not null) { <p class="notice bad" role="alert">@problem</p> }
+        <div class="act">
+            <button type="button" class="pri" disabled="@isBusy" @onclick="() => SaveAsync()">@(Due is null ? "Save" : $"Save as {Done}")</button>
+            @if (RuleFirst && asRule && CanBeRule) { <button type="button" class="sec" disabled="@isBusy" @onclick="() => { asRule = false; return SaveAsync(); }">Just this one</button> }
+            @if (Due is not null) { <button type="button" class="sec" @onclick="OnPlan">Change the plan</button> }
+        </div>
+    }
+
+    @if (Transaction is not null)
+    {
+        @if (!isInBank && unmatched.Count > 0)
+        {
+            <div class="rcz">
+                <div class="fd grow">
+                    <label for="inbank">Is one of these it, in the bank?</label>
+                    <select id="inbank" class="in" @bind="inBankId">
+                        <option value="">Not in yet</option>
+                        @foreach (var one in unmatched) { <option value="@one.Id">@one.Description, @Show.Money(Math.Abs(one.Amount)) on @Show.Day(one.Date)</option> }
+                    </select>
+                </div>
+                @if (inBankId is not null) { <button type="button" class="pri" disabled="@isBusy" @onclick="() => LinkAsync(inBankId.Value, Transaction.Id)">Match them</button> }
+            </div>
+        }
+        <div class="tl">
+            <div><i class="y"><Icon Name="check" /></i><b>Recorded</b><span>@(Transaction.RecordedBy is { } by ? $"By {by}, {Show.Day(Transaction.RecordedOn ?? Transaction.Date)}" : $"By your rule, {Show.Day(Transaction.Date)}")</span></div>
+            <div><i class="@(isInBank ? "y" : "")">@if (isInBank) { <Icon Name="check" /> }</i><b>In the bank</b>
+                <span>@if (isInBank) { foreach (var side in Transaction.BankTransactions) { <span class="side">@side.Description, @Show.Day(side.Date), @side.BankAccount.Account?.Name</span> } } else { @(Transaction.IsKeptWithoutBank ? "It won't be" : "Not in yet") }</span></div>
+            <div><i class="@(linked?.Rule is null ? "" : "y")">@if (linked?.Rule is not null) { <Icon Name="check" /> }</i><b>Rule</b><span>@(linked?.Rule?.Name ?? "None")</span></div>
+            @if (isInBank)
+            {
+                <button type="button" class="lnk" disabled="@isBusy" @onclick="UnlinkAsync">Matched to the wrong one? Unlink it</button>
+            }
+        </div>
+        <div class="rcz">
+            <span class="grow sm">@(isInBank ? $"The bank's transaction goes back to Needs review.{(linked?.Rule is null ? "" : " Your rule stays.")}" : settled is not null ? "It goes back to being due." : "It's only in this app, so nothing at the bank changes.")</span>
+            <button type="button" class="sec" disabled="@isBusy" @onclick="DeleteAsync">@(settled is null ? "Remove this entry" : $"Mark as not {Done}")</button>
+        </div>
+    }
+</Drawer>
+
+@code {
+    private sealed class DraftLine
+    {
+        public string? Name { get; set; }
+        public decimal? Price { get; set; }
+        public bool IsTaxed { get; set; } = true;
+        public string Toward { get; set; } = "";
+    }
+
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+
+    /// <summary>What to change. Null to record something.</summary>
+    [Parameter] public Transaction? Transaction { get; set; }
+
+    /// <summary>The bank transaction to explain.</summary>
+    [Parameter] public BankTransaction? Bank { get; set; }
+
+    /// <summary>What it probably was, to start from.</summary>
+    [Parameter] public Suggestion? Suggestion { get; set; }
+
+    /// <summary>The time a recurring item is due that is being recorded.</summary>
+    [Parameter] public Occurrence? Due { get; set; }
+
+    /// <summary>Someone wants a rule for it, so that comes first and the rest stays folded.</summary>
+    [Parameter] public bool RuleFirst { get; set; }
+
+    /// <summary>For something that is due, the bank transaction that paid it.</summary>
+    [Parameter] public EventCallback<(BankTransaction, Occurrence)> OnPick { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnPlan { get; set; }
+    [Parameter] public EventCallback<(string Message, Undo Undo)> OnDone { get; set; }
+
+    private static readonly ((MoneyType, bool IsRefund), string)[] Types =
+        [((MoneyType.Expense, false), "Expense"), ((MoneyType.Income, false), "Income"), ((MoneyType.Income, true), "Refund"), ((MoneyType.Transfer, false), "Payment or transfer")];
+
+    private string title = "", subtitle = "";
+    private string? problem;
+    private bool isBusy, isInBank, isOverdue;
+    private BankTransaction? linked;
+    private Occurrence? settled;
+
+    private MoneyType type;
+
+    /// <summary>Money back for something that was bought. It has an expense category, which is how it's told from income.</summary>
+    private bool isRefund;
+    private decimal? amount, tax;
+    private DateOnly? date;
+    private int? fromId, toId, categoryId, sameId, inBankId;
+    private string? payee, note;
+    private string link = "";
+
+    /// <summary>The budget changes to what it really was, for this one and the ones after it.</summary>
+    private bool useNew;
+    private List<DraftLine>? lines;
+
+    private List<RecurringItem> funds = [];
+
+    /// <summary>For a transfer, the funds on the account it goes to. Moving money in can give one of them more.</summary>
+    private List<RecurringItem> intoFunds = [];
+
+    /// <summary>For money coming in, the expense categories it can be set aside for. One that has a fund goes through the fund.</summary>
+    private List<Category> aims = [];
+    private List<Occurrence> due = [];
+    private List<Transaction> waiting = [];
+    private List<BankTransaction> unmatched = [];
+
+    /// <summary>What the bank has that could have settled what is due. The likeliest first.</summary>
+    private List<BankTransaction> likely = [];
+    private bool showAll, showDetails = true;
+
+    /// <summary>How many of them are close enough in name or amount to show right away.</summary>
+    private int close;
+
+    private bool asRule, isAsking, touched;
+    private string? editing, aiSays;
+    private int? days;
+    private readonly CancellationTokenSource leaving = new();
+    private string? ruleName, contains;
+    private decimal? smallest, largest;
+    private RulePreview? preview;
+
+    private bool IsTransfer => type == MoneyType.Transfer && fromId is not null && toId is not null;
+    private bool IsIncome => !isRefund && (type == MoneyType.Income || type == MoneyType.Transfer && fromId is null);
+    private bool IsPayment => IsTransfer && Data.Accounts.Find(a => a.Id == toId)?.IsDebt == true;
+    private bool CanBeRule => linked is not null && lines is null && !(chosen?.Item is { FromAccountId: { } on } && on != fromId);
+    private (bool, string)[] Reach => [(false, "Just this one"), (true, "Future ones too")];
+
+    /// <summary>The rule that sorted this already does what is chosen here, so there is nothing to ask.</summary>
+    private bool RuleAgrees => linked?.Rule is { IsOff: false } rule && Rule is var wanted && Transaction is not null && rule.Type == wanted.Type
+        && (IsTransfer || string.IsNullOrWhiteSpace(wanted.Payee) || string.Equals(PayeeOf(rule), wanted.Payee.Trim(), StringComparison.OrdinalIgnoreCase))
+        && (IsTransfer && wanted.SpendingFundId is null || rule.CategoryId == wanted.CategoryId) && rule.SpendingFundId == wanted.SpendingFundId && rule.TowardCategoryId == wanted.TowardCategoryId && rule.RecurringItemId == wanted.RecurringItemId
+        && (rule.RecurringItemId is not null || rule.OtherAccountId == wanted.OtherAccountId)
+        && !touched;
+
+    /// <summary>What else the rule sorted by itself, which a change to it sorts again.</summary>
+    private int AlsoChanges => Data.Bank.Where(b => b.RuleId == linked!.RuleId && b.Id != linked.Id && b.TransactionId is not null)
+        .Count(b => Data.Transactions.Exists(t => t.Id == b.TransactionId && !t.IsByHand));
+
+    private bool HasDueDates => chosen is { } one && one.Item.TermsOn(one.Date).Schedule.DaysFrom(one.Date) is not null;
+    private string Then
+    {
+        get
+        {
+            if (chosen is { } one) return one.Item.Name;
+            string?[] parts =
+            [
+                IsTransfer ? Show.MoveTo(Data.Accounts.Find(a => a.Id == toId)) : payee?.Trim(),
+                IsTransfer ? null : Data.Categories.Find(c => c.Id == categoryId)?.Name,
+                Data.Items.Find(i => $"l{i.Id}" == link) is { } fund ? $"counts toward {fund.Name}" : Data.Categories.Find(c => c.Id == Toward) is { } aim ? $"set aside for {aim.Name}" : null,
+            ];
+            var words = string.Join(", ", parts.Where(part => !string.IsNullOrEmpty(part)));
+            return words.Length > 0 ? words : "Choose a category above";
+        }
+    }
+
+    private string? PayeeOf(Rule rule) => Data.Payees.Find(p => p.Id == rule.PayeeId)?.Name;
+    private string Goes(Rule rule) => Data.Items.Find(i => i.Id == (rule.RecurringItemId ?? rule.SpendingFundId))?.Name
+        ?? Data.Categories.Find(c => c.Id == rule.CategoryId)?.Name ?? AccountName(rule.OtherAccountId) ?? "what it says now";
+    private string Done => type switch { MoneyType.Income => "received", MoneyType.Transfer when !IsPayment => "moved", _ => "paid" };
+    private Occurrence? chosen => Due ?? due.Find(one => Key(one) == link);
+    private decimal? planned => chosen?.Amount;
+
+    /// <summary>The time after this one.</summary>
+    private Occurrence? next => chosen is not { } one ? null
+        : Occurrences.Of(one.Item, Data.Book.CalendarFor(one.Item), one.Scheduled.AddDays(1), one.Scheduled.AddMonths(14)).FirstOrDefault();
+    private bool HasNewPrice => planned is not null && amount is > 0 && amount != planned;
+    private string Day(DateOnly date) => date.Year == View.Today.Year ? Show.Day(date) : Show.FullDay(date);
+    private decimal Missing => (amount ?? 0) - (lines?.Sum(line => line.Price ?? 0) ?? 0) - (tax ?? 0);
+
+    // The page gives each entry its own key, so this only runs for a new one and never over what someone is typing.
+    protected override async Task OnInitializedAsync()
+    {
+        date = View.Today;
+        (type, fromId, toId) = (MoneyType.Expense, View.Account.Id, null);
+
+        if (Transaction is { } t)
+        {
+            (date, amount, payee, note) = (t.Date, t.Amount, t.Payee?.Name, t.Notes);
+            type = t.IsTransfer ? MoneyType.Transfer : t.FromAccountId is null ? MoneyType.Income : MoneyType.Expense;
+            (fromId, toId) = (t.FromAccountId, t.ToAccountId);
+            linked = t.InBank(View.Account.Id) ?? t.BankTransactions.FirstOrDefault();
+            isInBank = linked is not null;
+            isOverdue = SpendingData.IsOverdue(t, View.Account);
+            categoryId = t.Lines.FirstOrDefault()?.CategoryId;
+            if (t is { RecurringItem: { } item, Scheduled: { } scheduled }) settled = Occurrences.At(item, Data.Book.CalendarFor(item), scheduled);
+            isRefund = t.IsRefund;
+            link = settled is not null ? Key(settled) : t.Lines is [{ SpendingFundId: { } fund }] ? $"l{fund}" : t.Lines is [{ TowardCategoryId: { } aim }] ? $"c{aim}" : "";
+            if (t.Lines.Count > 1)
+            {
+                tax = t.Lines.Sum(line => line.Tax ?? 0);
+                lines = [.. t.Lines.Select(line => new DraftLine
+                {
+                    Name = line.Name, Price = line.Amount - (line.Tax ?? 0), IsTaxed = line.Tax is not null,
+                    Toward = line.SpendingFundId is { } id ? $"l{id}" : $"c{line.CategoryId}",
+                })];
+            }
+            unmatched = [.. Data.Bank.Where(b => b.BankAccount.AccountId == View.Account.Id && SpendingData.IsForReview(b)
+                && Math.Sign(b.Amount) == Math.Sign(t.EffectOn(View.Account.Id))).OrderBy(b => SpendingData.Apart(b.Date, t.Date)).Take(25)];
+            title = Name(t);
+            subtitle = $"{Show.Money(t.Amount)} on {Show.FullDay(t.Date)}";
+        }
+        else if (Bank is { } bank)
+        {
+            (linked, isInBank) = (bank, true);
+            (date, amount, payee) = (bank.Date, Math.Abs(bank.Amount), Data.Payees.Find(p => RuleText.Clean(p.Name) == RuleText.Clean(bank.Payee))?.Name ?? bank.Payee);
+            type = bank.IsMoneyIn ? MoneyType.Income : MoneyType.Expense;
+            if (bank.IsMoneyIn) (fromId, toId) = (null, View.Account.Id);
+            if (Suggestion is { By: not SuggestedBy.Nobody } filled)
+            {
+                (type, isRefund, payee, categoryId) = (filled.Type, filled.IsRefund, filled.Payee ?? payee, filled.Category?.Id);
+                link = filled.Due is { } settles ? Key(settles) : filled.Fund is { } fund ? $"l{fund.Id}" : filled.Toward is { } aim ? $"c{aim.Id}" : "";
+                if (type == MoneyType.Transfer) (fromId, toId) = bank.IsMoneyIn ? (filled.Other?.Id, (int?)View.Account.Id) : (View.Account.Id, filled.Other?.Id);
+            }
+            waiting = [.. Data.Waiting(bank, 30)];
+            title = bank.Payee ?? bank.Description;
+            subtitle = $"{Show.Money(amount.Value)} {(bank.IsMoneyIn ? "to" : "from")} {bank.BankAccount.Account!.Name} on {Show.Day(bank.Date)}";
+        }
+        else if (Due is { } occurrence)
+        {
+            var item = occurrence.Item;
+            (amount, payee, note, categoryId) = (occurrence.Amount, item.Payee?.Name, occurrence.Note, item.CategoryId);
+            (fromId, toId) = (item.FromAccountId, item.ToAccountId);
+            FindLikely(occurrence);
+            type = item.Kind switch { ItemKind.Income => MoneyType.Income, ItemKind.Transfer => MoneyType.Transfer, _ => MoneyType.Expense };
+            title = item.Name;
+            subtitle = $"Due {Show.Day(occurrence.Date)}. {Show.Schedule(item.TermsOn(occurrence.Scheduled).Schedule)}.";
+        }
+        else
+        {
+            title = "Add a transaction";
+            subtitle = "For cash, or anything the bank hasn't sent yet";
+        }
+
+        if (linked is not null)
+        {
+            contains = linked.Rule?.Contains ?? RuleText.Suggest(linked.Description, linked.Payee);
+            (ruleName, smallest, largest, days) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount, made.DaysFromDue)
+                : (null, Suggestion?.Rule.SmallestAmount, Suggestion?.Rule.LargestAmount, Suggestion?.Rule.DaysFromDue);
+            (asRule, showDetails) = (RuleFirst, !RuleFirst);
+        }
+        FillLists();
+        await PreviewAsync();
+    }
+
+    private string Name(Transaction t) => t.RecurringItem?.Name ?? (t.IsTransfer ? Show.MoveTo(t.ToAccount) : t.Payee?.Name) ?? t.BankTransactions.FirstOrDefault()?.Description ?? "No payee";
+    private string? AccountName(int? id) => Data.Accounts.Find(a => a.Id == id)?.Name;
+    private bool IsElsewhere(Occurrence one) => one.Item.FromAccountId is { } on && on != fromId;
+    private static string Key(Occurrence one) => $"o{one.Item.Id}:{one.Scheduled:yyyy-MM-dd}";
+    private static int? Id(object? value) => int.TryParse(value as string, out var id) ? id : null;
+
+    /// <summary>What it could count toward, given the type, the accounts and the date.</summary>
+    private void FillLists()
+    {
+        var account = type == MoneyType.Income ? toId : fromId ?? toId;
+        var day = date ?? View.Today;
+        var used = Transaction?.Lines.Select(line => line.SpendingFundId).ToHashSet() ?? [];
+        List<RecurringItem> FundsOn(int? id) => [.. Data.Items.Where(i => i.Kind == ItemKind.SpendingFund && i.FromAccountId == id && (i.EndsOn is null || i.EndsOn >= day || used.Contains(i.Id)))];
+        funds = FundsOn(account);
+        intoFunds = IsTransfer && toId != account ? FundsOn(toId) : [];
+        var receives = (IsIncome || IsTransfer && !IsPayment) && Data.Budgeted.Exists(a => a.Id == toId);
+        aims = !receives ? [] : [.. Data.Categories.Where(c => !c.IsIncome && ($"c{c.Id}" == link || !c.IsRetired && !funds.Concat(intoFunds).Any(fund => fund.FromAccountId == toId && fund.Covers(c.Id))))];
+        due = isRefund ? [] : [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.TakesFrom(type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId))
+            .SelectMany(i => Data.Open(i, day, 35)).OrderBy(one => IsElsewhere(one)).ThenBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
+        if (settled is not null && !due.Exists(one => Key(one) == Key(settled)) && settled.Item.TakesFrom(fromId, toId)) due.Insert(0, settled);
+        if (link.Length > 0 && Due is null && !funds.Concat(intoFunds).Any(fund => $"l{fund.Id}" == link) && !aims.Exists(aim => $"c{aim.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
+        // Income and expenses each have their own categories.
+        if (!IsTransfer && Data.Categories.Find(c => c.Id == categoryId) is { } category && category.IsIncome != IsIncome) categoryId = null;
+    }
+
+    private Task ChangeType((MoneyType, bool) choice)
+    {
+        (type, isRefund) = choice;
+        var next = type;
+        int? account = linked?.BankAccount.AccountId ?? View.Account.Id;
+        (fromId, toId) = next switch
+        {
+            MoneyType.Expense => (account, (int?)null),
+            MoneyType.Income => ((int?)null, account),
+            _ => linked?.IsMoneyIn == true ? (null, account) : (account, (int?)null),
+        };
+        if (next != MoneyType.Expense) lines = null;
+        (link, categoryId) = ("", null);
+        FillLists();
+        return PreviewAsync();
+    }
+
+    private void ChangeFrom(int? id) { fromId = id; FillLists(); }
+    private void ChangeTo(int? id) { toId = id; FillLists(); }
+
+    private Task ChangeLink(string next)
+    {
+        (link, useNew) = (next, false);
+        var item = chosen?.Item ?? funds.Concat(intoFunds).FirstOrDefault(fund => $"l{fund.Id}" == link);
+        if (item is not null)
+        {
+            if (item.Kind != ItemKind.SpendingFund || !IsIncome && !item.Covers(categoryId)) categoryId = item.CategoryId ?? categoryId;
+            if (Bank is null && string.IsNullOrWhiteSpace(payee)) payee = item.Payee?.Name;
+            if (Bank is not null && item.Payee is not null) payee = item.Payee.Name;
+        }
+        // The bank can write the same for other payments, and then only the amount tells them apart.
+        if (linked is { Rule: null } && !touched) FillMarkers();
+        return PreviewAsync();
+    }
+
+    private void FillMarkers() => (smallest, largest, days) = chosen is { } one
+        ? new Suggester(Data).MarkersFor(linked!, one.Item, contains) is var markers ? (markers.Smallest, markers.Largest, markers.Days) : default
+        : (Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest, null);
+
+    /// <summary>What could have paid something: on its account, the same way, around the day it was due.</summary>
+    private void FindLikely(Occurrence due)
+    {
+        var item = due.Item;
+        var isIn = item.FromAccountId != View.Account.Id && item.ToAccountId == View.Account.Id;
+        var names = new[] { item.Name, item.Payee?.Name }.OfType<string>().Select(RuleText.Clean).Where(name => name.Length >= 4)
+            .Concat(Data.Rules.Where(rule => rule.RecurringItemId == item.Id).Select(rule => rule.Contains)).ToList();
+        var found = Data.Bank.Where(b => b.BankAccount.AccountId == View.Account.Id && SpendingData.IsForReview(b) && b.IsMoneyIn == isIn && SpendingData.Apart(b.Date, due.Date) <= 21)
+            .Select(b => (Bank: b, Off: Math.Abs(Math.Abs(b.Amount) - due.Amount), IsNamed: names.Exists(name => Matcher.Says(b, name))))
+            .OrderBy(one => one.Off > 0).ThenBy(one => !one.IsNamed).ThenBy(one => one.Off).ThenBy(one => SpendingData.Apart(one.Bank.Date, due.Date)).Take(25).ToList();
+        likely = [.. found.Select(one => one.Bank)];
+        close = Math.Min(4, found.TakeWhile(one => one.IsNamed || one.Off == 0
+            || item.Kind == ItemKind.Bill && one.Off <= due.Amount * 0.25m && SpendingData.Apart(one.Bank.Date, due.Date) <= 10).Count());
+    }
+
+    /// <summary>The AI picks the bill and the words. The amounts and the date are worked out here, and nothing is saved.</summary>
+    private async Task AskAsync()
+    {
+        (isAsking, aiSays) = (true, null);
+        try
+        {
+            var (found, text) = await Labeling.SuggestRuleAsync(linked!, due, leaving.Token);
+            var named = found is null && chosen is null && type == MoneyType.Expense && categoryId is null ? await Labeling.NameAsync(linked!, Data.Categories, leaving.Token) : null;
+            (contains, editing, asRule, touched) = (text, null, true, linked!.Rule is not null);
+            if (found is not null) await ChangeLink(Key(found));
+            else if (named is { } name)
+            {
+                payee = Data.Payees.Find(p => Suggester.IsSame(p.Name, name.Payee))?.Name ?? name.Payee;
+                ChangeCategory(name.Category.Id);
+            }
+            FillMarkers();
+            await PreviewAsync();
+            aiSays = $"{(found is not null ? $"The AI thinks this is {found.Item.Name}." : named is not null ? "The AI thinks this isn't one of your bills, and named it." : chosen is not null ? $"The AI didn't find a better bill, so it stays {chosen.Item.Name}." : "The AI didn't find a bill this pays, so it stays what you chose.")} Nothing is saved until you press Save.";
+        }
+        catch (LabelerProblem reason)
+        {
+            aiSays = $"{reason.Message} You can still set the rule up yourself.";
+        }
+        catch (OperationCanceledException)
+        {
+            // The panel was closed.
+        }
+        finally
+        {
+            isAsking = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        leaving.Cancel();
+        leaving.Dispose();
+    }
+
+    private RenderFragment Row(string key, string label, string? value, RenderFragment edit) => __builder =>
+    {
+        <div class="rr @(editing == key ? "ed" : "")">
+            <span class="mut">@label</span>
+            @if (editing == key) { @edit } else { <b>@value</b> }
+            <button type="button" class="lnk" aria-label="@($"{(editing == key ? "Done with" : "Change")} {label.ToLowerInvariant()}")" @onclick="() => (editing, touched) = (editing == key ? null : key, true)">@(editing == key ? "Done" : "Change")</button>
+        </div>
+    };
+
+    private void ChangeCategory(int? id)
+    {
+        categoryId = id;
+        // A bill keeps its place. Otherwise the category's own fund is nearly always the right one.
+        if (Due is not null || link.StartsWith('o') || IsIncome) return;
+        link = funds.Where(fund => fund.Covers(id)).ToList() is [var only] ? $"l{only.Id}" : "";
+    }
+
+    private void Split() => lines = [new() { Price = amount, Toward = link.StartsWith('l') ? link : categoryId is null ? "" : $"c{categoryId}" }, new()];
+
+    private void Remove(DraftLine line)
+    {
+        lines!.Remove(line);
+        if (lines.Count == 0) lines = null;
+    }
+
+    private int? Toward => link.StartsWith('c') ? Id(link[1..]) : null;
+
+    private RuleForm Rule
+    {
+        get
+        {
+            var ends = IsTransfer ? MoneyType.Transfer : fromId is null || type == MoneyType.Income ? MoneyType.Income : MoneyType.Expense;
+            return new(ruleName, contains, ends, smallest, largest, IsTransfer ? null : payee, categoryId, chosen?.Item.Id,
+                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, Toward, HasDueDates ? days : null);
+        }
+    }
+
+    private async Task PreviewAsync()
+    {
+        if (CanBeRule) preview = await RuleBook.PreviewAsync(null, Rule);
+    }
+
+    private Task SaveAsync()
+    {
+        var isRule = asRule && CanBeRule && !RuleAgrees;
+        var newAmount = HasNewPrice && useNew ? amount : null;
+        var said = newAmount is { } now ? $" {chosen!.Item.Name} is budgeted at {Show.Money(now)} from {Day(chosen.Date)} on." : "";
+        return RunAsync(async () =>
+        {
+            var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
+            return await Spending.SaveAsync(new(
+                Transaction?.Id, Bank?.Id, type, date, amount, type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId, payee,
+                categoryId, lines is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
+                lines?.Select(line => new LineForm(line.Name, line.Price, line.IsTaxed,
+                    line.Toward.StartsWith('c') ? Id(line.Toward[1..]) : null, line.Toward.StartsWith('l') ? Id(line.Toward[1..]) : null)).ToList(),
+                tax, newAmount, isRule ? Rule : null, lines is null ? Toward : null), user);
+        }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
+    }
+
+    private Task KeepAsync() => RunAsync(() => Spending.KeepWithoutBankAsync(Transaction!.Id), $"{title} is kept.");
+    private Task DeleteAsync() => RunAsync(() => Spending.DeleteAsync(Transaction!.Id), isInBank ? $"{title} was removed. The bank's transaction is under Needs review." : $"{title} was removed.");
+    private Task UnlinkAsync() => RunAsync(() => Spending.UnlinkAsync(Transaction!.Id), $"{title} is unlinked.");
+    private Task LinkAsync(int bankId, int transactionId) => RunAsync(() => Spending.LinkAsync(bankId, transactionId), "Matched.");
+
+    private async Task RunAsync(Func<Task<Undo>> change, string message)
+    {
+        if (isBusy) return;
+        (isBusy, problem) = (true, null);
+        try
+        {
+            await OnDone.InvokeAsync((message, await change()));
+        }
+        catch (SetupProblem reason)
+        {
+            problem = reason.Message;
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private RenderFragment CategoryOptions(bool income) => __builder =>
+    {
+        foreach (var category in Data.Categories.Where(c => c.IsIncome == income && (!c.IsRetired || c.Id == categoryId))) { <option value="@category.Id">@category.Name</option> }
+    };
+
+    private RenderFragment Accounts(string id, int? value, Action<int?> change, bool canBeOther) => __builder =>
+    {
+        <select id="@id" class="in" value="@(value?.ToString() ?? "")" @onchange="picked => change(Id(picked.Value))">
+            @if (canBeOther) { <option value="">An account we don't track</option> }
+            @foreach (var account in Data.Accounts.Where(a => !a.IsRetired || a.Id == value)) { <option value="@account.Id">@account.Name</option> }
+        </select>
+    };
+}

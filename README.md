@@ -1,182 +1,115 @@
-# Home Server Budget
+# Home Budget
 
-A household budgeting app built with Payload CMS, Next.js, and MongoDB.
+A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for browser code, and one
+Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
-This project is intended to run on a home server behind an existing reverse proxy. In your setup, the app is exposed at `https://${HOST}` from `.env`, for example `https://budget.example.com`.
+It has logins, a setup guide, the Overview, Spending, Forecast and Accounts pages, bank sync, rules,
+AI suggestions and nightly backups. An older Next.js app that it replaced is only in the git history.
 
-It depends on the separate home-server proxy stack here:
+## Run it on the server
 
-- https://github.com/valeryan/home-server
-
-The app gives you:
-
-- an admin UI for managing accounts, categories, payees, recurring items, budgets, and transactions
-- a setup wizard for first-run configuration
-- budget planning and ledger views
-- optional Teller sync and optional Ollama-powered transaction insights
-
-## Deployment Model
-
-The primary deployment path for this repo is:
-
-- Docker Compose on your home server
-- attached to the proxy Docker network provided by `valeryan/home-server`
-- publicly routed through the hostname in `HOST`
-
-The proxy-related variables in `.env` are part of the normal setup for this project, not optional extras for a separate deployment mode.
-
-## Requirements
-
-- Node.js `24.x`
-- `npm` `10+`
-- MongoDB
-
-## Environment
-
-Copy the example file and fill in the values you need:
-
-```bash
-cp .env.example .env
+```sh
+cp .env.example .env   # then fill in the address
+podman-compose build
+podman-compose up -d --force-recreate
+podman exec -it home-budget dotnet HomeBudget.dll create-user NAME
 ```
 
-Required for the app:
+`--force-recreate` matters after a rebuild. Without it the old container keeps running.
 
-- `DATABASE_URI`
-- `PAYLOAD_SECRET`
+`create-user` adds the first login. After that, logins are managed under Setup. Running it for a name that
+exists sets a new password.
 
-Required for your home-server proxy deployment:
+## Settings
 
-- `HOST`
-- `PROXY_HOST`
-- `LE_EMAIL`
+- `.env` holds container values only: the address, the proxy network and the certificate email.
+- `src/HomeBudget/appsettings.json` holds everything the app reads. `Proxy:TrustedNetworks` must match
+  the proxy network's subnet, or the app won't know it is being served over HTTPS.
+- `TimeZone` decides when a day starts. The container itself runs in UTC.
+- `appsettings.Development.json` is not tracked. Copy `appsettings.Development.example.json` to start one.
 
-Optional integrations:
+The database and the keys that sign the login cookie live in the `data` volume, mounted at `/data`.
 
-- `NEXT_PUBLIC_TELLER_APP_ID`
-- `NEXT_PUBLIC_TELLER_ENV`
-- `OLLAMA_URL`
-- `OLLAMA_MODEL`
+## Backups
 
-## Run On The Server
+Every night at `Backup:Time` the app copies the database to `Backup:Folder`, checks the copy and keeps the
+newest `Backup:Keep`. It also makes one before an update changes the database, and Setup has a button for it.
+The copies are on the same server, so they don't protect against losing the machine.
 
-1. Copy the example env file:
+To go back to one, pick a file from the list and put its name in place of `FILE`:
 
-```bash
-cp .env.example .env
+```sh
+podman exec home-budget ls /data/backups
+podman stop home-budget
+podman run --rm -v home-budget_data:/data --entrypoint sh localhost/home-budget -c \
+  'rm -f /data/budget.db-wal /data/budget.db-shm && cp /data/backups/FILE /data/budget.db'
+podman start home-budget
 ```
 
-2. Set the public hostname and proxy values in `.env`.
+## Bank sync
 
-3. Make sure the `valeryan/home-server` stack is running and its proxy network matches `PROXY_HOST`.
+Setup, Bank and accounts connects to [SimpleFIN](https://www.simplefin.org) with a setup token. The app trades the token
+for a link, which it keeps only in the database, encrypted, and never shows. The key to it is in `/data/keys` and
+isn't part of a backup, so after a restore without that folder the app asks for a new token.
 
-4. Start the stack:
+- The app checks every `Bank:CheckEvery` and when someone presses "Check now", up to `Bank:MostRequestsPerDay`.
+- What the bank sent is never edited. Money that nobody has explained still counts, and waits for review.
+- Rules run from the top down and the first match wins. Without a rule or a person, nothing gets linked.
+- When the bank's amount differs from what was entered, the bank's amount is used and the line shows both.
+- Something recorded that the bank hasn't sent after 10 days goes to review.
 
-```bash
-docker compose up -d
+To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
+
+## AI suggestions
+
+Setup, Setup guide builds a first budget from the bank's history. Later, whatever no rule sorts gets a suggestion
+in review. Nothing is saved until a person agrees, and what was set up by hand is never changed.
+
+- **Code finds the patterns.** `src/HomeBudget/Suggestions/Patterns.cs` groups what the bank wrote and works out
+  schedules, usual amounts and transfers. It gives the same answer every time.
+- **AI names them.** It is asked once for each payee, for a name, a category from your list, and whether it's a bill.
+- **Spending funds are made of places.** Buying somewhere counts toward the fund it was put in. A store that sells
+  everything is never put in one without a person choosing it, and a place in no fund waits for review.
+- **It runs on this server.** The `ai` container runs [Ollama](https://ollama.com) with `Ai:Model`, reachable only by
+  the app, and the bank's text never leaves the machine. It downloads the model (about 6 GB) the first time.
+- **The app works without it.** Clear `Ai:Address` to turn it off. To use another AI, write another `ILabeler`.
+
+The compose file gives it `/dev/dri`, the built-in graphics chip. On a server without one, remove `devices`.
+
+## How the money math works
+
+`src/HomeBudget/Budgeting` has all of it, with no database or page code, and `tests` covers it.
+
+- **Budgets aren't stored.** `BudgetCalendar` works them out from an account's start date and length.
+- **Changes apply from a date forward.** Amounts, schedules and budget dates each keep their history.
+- **`BudgetBook` adds it all up.** A budget starts with the known balance, or with what the one before it
+  should leave. What was paid replaces what was planned, and overspending a fund counts in full.
+- **Balances are kept each time they're updated.** The bank doesn't send old ones, and interest on a loan doesn't
+  always show up as a transaction, so the payoff chart on Accounts needs them.
+- **Debts are negative** in the database and shown as the amount owed.
+
+## Develop
+
+Needs the .NET 10 SDK, the ASP.NET Core runtime and targeting pack, and Node, which only compiles
+`src/HomeBudget/Scripts` to JavaScript.
+
+```sh
+cd src/HomeBudget
+cp appsettings.Development.example.json appsettings.Development.json
+dotnet run
 ```
 
-5. Open the app at:
+The app applies database migrations when it starts. To add one after changing the model:
 
-`https://${HOST}`
-
-6. Open the admin at:
-
-`https://${HOST}/admin`
-
-7. Create your first admin user from the server. This can only be done from the command line:
-
-```bash
-docker compose exec payload npm run create-admin
+```sh
+dotnet tool restore
+dotnet ef migrations add NAME -o Data/Migrations
 ```
 
-8. Log in and complete the setup wizard. Once logged in, you can add more users under System → Users.
+Run the tests with `dotnet test`. On a machine without the ASP.NET Core runtime, use the SDK image:
 
-## Local Development
-
-Local development is supported, but it is not the primary workflow for this project.
-
-1. Install dependencies:
-
-```bash
-npm install
+```sh
+podman run --rm -v "$PWD":/w -w /w -e SkipTypeScript=true mcr.microsoft.com/dotnet/sdk:10.0 dotnet test
 ```
 
-2. Start the app:
-
-```bash
-npm run dev
-```
-
-3. Open the admin locally:
-
-`http://localhost:3000/admin`
-
-4. Create your admin user with `npm run create-admin`, then log in.
-
-5. Use the setup wizard in the admin dashboard to add or review:
-
-- income categories
-- expense categories
-- payees
-- accounts
-- recurring items
-
-The app seeds default income and expense categories on startup, so you can edit those instead of creating everything from scratch.
-
-## Production Build
-
-```bash
-npm run build
-npm start
-```
-
-## Docker Notes
-
-`docker-compose.yml` assumes the app will join the external proxy network created by:
-
-- https://github.com/valeryan/home-server
-
-Make sure:
-
-- `.env` contains the proxy-related values used by `docker-compose.yml`
-- `DATABASE_URI` points at the `mongo` service
-- the external Docker network referenced by `PROXY_HOST` exists because the home-server stack created it
-
-Start the stack with:
-
-```bash
-docker compose up
-```
-
-## Optional Integrations
-
-### Teller
-
-Teller sync requires:
-
-- `NEXT_PUBLIC_TELLER_APP_ID`
-- optional `NEXT_PUBLIC_TELLER_ENV`
-- client certificates at:
-  - `certs/certificate.pem`
-  - `certs/private_key.pem`
-
-Without those, the rest of the app still works.
-
-### Ollama
-
-Ollama-backed transaction insights are optional.
-
-Defaults used by the app:
-
-- `OLLAMA_URL=http://ollama:11434`
-- `OLLAMA_MODEL=gemma4:e4b`, in code and in `docker-compose.yml`
-
-The Ollama container runs on the graphics chip through `/dev/dri`. On a machine without one, remove `devices` from the `ollama` service in `docker-compose.yml`, or the container will not start.
-
-If you want consistent behavior between local code and Docker, set `OLLAMA_MODEL` explicitly in `.env`.
-
-## Docs
-
-- [Getting Started](./docs/GETTING_STARTED.md)
-- [Budget Model](./docs/BUDGET_MODEL.md)
-- [Future Work](./docs/FUTURE_WORK.md)
+Working plans go in `.scratchpad`, which git ignores, so they stay on the machine they were written on.

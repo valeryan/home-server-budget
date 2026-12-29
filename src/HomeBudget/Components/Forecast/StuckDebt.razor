@@ -1,0 +1,23 @@
+@* Why a debt never gets paid off with the plan as it is, and what would change that. *@
+<div class="hint">
+    <p>@if (Monthly.GoesOn > 0) { <text>Each month about <b>@Monthly.GoesOn.ToString("C0")</b> of bills goes on it, plus <b>@Monthly.Interest.ToString("C0")</b> interest.</text> }
+        else { <text>Interest adds about <b>@Monthly.Interest.ToString("C0")</b> a month.</text> }
+        The planned payments come to <b>@Monthly.Paid.ToString("C0")</b>@(Monthly.Grows >= 1 ? $", so it grows about {Monthly.Grows:C0} a month." : ", which only just holds it where it is.")</p>
+    <p>It takes more than <b>@Monthly.ToHold.ToString("C0")</b> a month to bring it down. About <b>@InTenYears.ToString("C0")</b> a month would pay it off in 10 years.</p>
+    @if (UntilLimit is { } months) { <p class="amb">At this pace it reaches its @((Account!.CreditLimit!.Value).ToString("C0")) limit @(months < 1 ? "within a month" : $"in about {Show.Months(months)}").</p> }
+    @if (PaidLately > Monthly.Paid * 1.1m) { <p>Lately about <b>@PaidLately.ToString("C0")</b> a month has really been paid on it, so the plan may be missing a payment.</p> }
+    @if (HasLink && Account is not null) { <p><a href="accounts/@Account.Id">Change its payment</a></p> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DebtMonthly Monthly { get; set; } = null!;
+    [Parameter] public decimal InTenYears { get; set; }
+    [Parameter] public decimal PaidLately { get; set; }
+    [Parameter] public Account? Account { get; set; }
+    [Parameter] public decimal Owed { get; set; }
+
+    /// <summary>For a page that isn't about the account itself.</summary>
+    [Parameter] public bool HasLink { get; set; }
+
+    private int? UntilLimit => Account?.CreditLimit is { } limit && Monthly.Grows >= 1 && limit > Owed && (limit - Owed) / Monthly.Grows is < 60 and var months ? (int)months : null;
+}

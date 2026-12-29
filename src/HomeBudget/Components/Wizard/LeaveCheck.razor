@@ -1,0 +1,14 @@
+@* Asks before someone leaves with choices they haven't saved. *@
+@inject IJSRuntime Browser
+
+<NavigationLock ConfirmExternalNavigation="IsChanged()" OnBeforeInternalNavigation="AskAsync" />
+
+@code {
+    /// <summary>Asked at the moment someone leaves, because saving and moving on happen in one go.</summary>
+    [Parameter, EditorRequired] public Func<bool> IsChanged { get; set; } = null!;
+
+    private async Task AskAsync(LocationChangingContext leaving)
+    {
+        if (IsChanged() && !await Browser.InvokeAsync<bool>("confirm", "You changed something here that isn't saved yet. Leave without saving it?")) leaving.PreventNavigation();
+    }
+}

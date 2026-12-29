@@ -1,0 +1,14 @@
+@foreach (var total in Totals)
+{
+    var apart = total.Planned - total.Spent;
+    <button type="button" class="cat" @onclick="() => OnOpen.InvokeAsync(total)">
+        <span class="cr"><b>@total.Name</b><span class="@(apart < 0 ? "neg" : "pos")">@(apart == 0 ? "On budget" : $"{Show.Money(Math.Abs(apart))} {(apart < 0 ? "over" : "left")}")</span></span>
+        <Bar Value="total.Spent" Of="total.Planned" Color="@(apart < 0 ? "over" : "")" />
+        <span class="sm mut">@(total.Planned == 0 ? $"{Show.Money(total.Spent)}, not in the plan" : $"{Show.Money(total.Spent)} of {Show.Money(total.Planned)}")@(total.SetAside > 0 ? $", {Show.Money(total.SetAside)} set aside" : "")</span>
+    </button>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CategoryTotal> Totals { get; set; } = [];
+    [Parameter] public EventCallback<CategoryTotal> OnOpen { get; set; }
+}

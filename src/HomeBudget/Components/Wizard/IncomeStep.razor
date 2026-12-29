@@ -1,0 +1,70 @@
+@inherits SetupPage
+@inject WizardStore Wizard
+
+@* All the money that comes in, on every account. *@
+<section class="card col">
+    <div class="cr"><h2>Your income</h2><button type="button" class="sec" @onclick="() => editing = (null, true)"><Icon Name="plus" />Add income</button></div>
+    <p>Every paycheck and anything else that comes in. Add as many as you have.</p>
+    @if (there.Count > 0)
+    {
+        <div>@foreach (var item in there) { <SavedItem @key="item.Id" Item="item" Next="Data.NextDue(item, Clock.Today)" Today="Clock.Today" Account="@($"Into {item.ToAccount?.Name}")" OnEdit="() => editing = (item.Id, true)" /> }</div>
+    }
+    @if (drafts.Count > 0)
+    {
+        <div>
+            <h3>Found in the bank's history</h3>
+            <p class="sm mut">Check the ones that are income. Open one to change it.</p>
+            @foreach (var draft in drafts) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Into="true" Not="Not income" OnNot="() => DismissAsync(draft)" OnChange="() => isChanged = true" /> }
+        </div>
+    }
+    @if (there.Count + drafts.Count == 0) { <p class="hint">No regular deposits showed up in the history. Add your paycheck yourself with the button above.</p> }
+    <Notice Problem="@Problem" Done="@Done" />
+</section>
+<LeaveCheck IsChanged="() => isChanged" />
+<div class="row between">
+    <a class="sec" href="@Back"><Icon Name="chevron-left" />Back</a>
+    <button type="button" class="pri" disabled="@IsSaving" @onclick="SaveAsync">@(IsSaving ? "Saving" : on.Count > 0 ? $"Save {on.Count} and continue" : "Next: Expenses")</button>
+</div>
+@if (editing is (var id, true)) { <ItemDrawer Title="@(id is null ? "Add income" : "Change income")" Id="id" Kinds="[ItemKind.Income]" OnClose="() => { editing = default; }" OnDone="words => { (editing, Done) = (default, words); }" /> }
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<Findings> Found { get; set; } = [];
+    [Parameter] public string Back { get; set; } = "";
+    [Parameter] public EventCallback OnNext { get; set; }
+
+    private List<Draft> drafts = [];
+    private List<RecurringItem> there = [];
+    private (int? Id, bool IsOpen) editing;
+    private bool isChanged;
+    private bool? isFirst;
+
+    private List<Draft> on => [.. drafts.Where(draft => draft.IsOn)];
+
+    protected override void OnParametersSet()
+    {
+        there = [.. Data.Items.Where(item => item.Kind == ItemKind.Income && (item.EndsOn is null || item.EndsOn >= Clock.Today))
+            .OrderByDescending(item => item.TermsOn(Clock.Today).Amount)];
+        // Once there is income, someone has already decided. What they add while they're here doesn't change that.
+        isFirst ??= there.Count == 0;
+        drafts = [.. Draft.Keep(drafts, Found.SelectMany(found => found.Income.Concat(found.MoreIncome)), finding => new Draft(finding)
+            {
+                IsOn = finding.Existing is not null || finding.Suggestion.Category is not null && isFirst == true,
+            }).OrderByDescending(draft => draft.Finding.Pattern.Rhythm is not null).ThenByDescending(draft => draft.Finding.Pattern.Total)];
+    }
+
+    private async Task DismissAsync(Draft draft) => await TryAsync(() => Wizard.AnswerAsync([draft.Key], PatternKind.NotRecurring));
+
+    private async Task SaveAsync()
+    {
+        var chosen = on;
+        if (chosen.Count > 0 && !await TryAsync(async () =>
+        {
+            if (chosen.Find(draft => !draft.IsComplete) is { } missing) { missing.IsOpen = true; throw new SetupProblem($"Choose a category for {missing.Name ?? missing.Finding.Pattern.Text}."); }
+            // A budget can turn out to start with the last paycheck, so it reaches back a little.
+            await Wizard.AcceptAsync([.. chosen.Select(draft => draft.Agree(Clock.Today.AddMonths(-3)))]);
+        })) return;
+        isChanged = false;
+        await OnNext.InvokeAsync();
+    }
+}

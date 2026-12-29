@@ -1,0 +1,112 @@
+@inject Labeling Labeling
+
+@* What the bank sent that no rule matched, and what it never sent. *@
+<section class="card nbc" aria-labelledby="review">
+    <div class="nbh">
+        <Icon Name="landmark" />
+        <h2 id="review" class="grow">@(lines.Count == 1 ? "1 needs review" : $"{lines.Count} need review")</h2>
+        <button type="button" class="sec" aria-expanded="@(IsOpen ? "true" : "false")" @onclick="() => IsOpenChanged.InvokeAsync(!IsOpen)">@(IsOpen ? "Close" : "Review")</button>
+    </div>
+    @if (IsOpen)
+    {
+        <p class="sm mut">Say what each one was and save it. "Every time" and "Future ones too" sort the next ones the same way by themselves.</p>
+        @foreach (var line in lines)
+        {
+            <article class="nb" @key="line">
+                <div class="nbt"><b>@line.Name</b><span class="sm mut">@Show.Day(line.Date)</span><span class="grow"></span><span class="am @(line.Effect > 0 ? "pos" : "")">@(line.Effect > 0 ? "+" : "")@Show.Money(Math.Abs(line.Effect!.Value))</span></div>
+                @if (line.Bank is not { } bank)
+                {
+                    <p class="sm">You recorded this, but the bank hasn't sent it after @SpendingData.DaysToWait days.</p>
+                    <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)">Look at it</button></div>
+                }
+                else if (Data.LooksLike(bank) is { } same)
+                {
+                    <p class="hint">You may have recorded this already: <b>@(same.RecurringItem?.Name ?? same.Payee?.Name ?? Show.MoveTo(same.ToAccount))</b>, @Show.Money(same.Amount) on @Show.Day(same.Date).@(same.Amount != Math.Abs(bank.Amount) ? " The bank's amount would replace yours." : "")</p>
+                    <div class="act">
+                        <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSame.InvokeAsync((bank, same))">It's the same one</button>
+                        <button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)">No, fill it in</button>
+                    </div>
+                }
+                else
+                {
+                    @if (Data.Rules.Find(rule => !rule.IsOff && Matcher.Fits(rule, bank)) is { } rule && !bank.IsLeftToPeople)
+                    {
+                        <p class="hint">Your rule <b>@rule.Name</b> fits, but @(rule.RecurringItem?.Name ?? "it") isn't due around then or is already paid.</p>
+                    }
+                    var suggestion = suggester!.For(bank);
+                    if (suggestion is { IsElsewhere: false, IsComplete: true, Due: { } bill })
+                    {
+                        var more = Others(bank, suggestion);
+                        <div class="sug ask"><h3>Is this @bill.Item.Name?</h3><p>@suggestion.WhyDue</p></div>
+                        <div class="act">
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Yes, every time</button>
+                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Yes, just this one</button>
+                            <button type="button" class="lnk" @onclick="() => OnSort.InvokeAsync((bank, suggester!.For(suggestion.Pattern), false))">Something else</button>
+                        </div>
+                        <p class="sm mut">Every time: the bank says <b>@Show.LooksFor(suggestion.Rule.Contains!, suggestion.Rule.SmallestAmount, suggestion.Rule.LargestAmount, suggestion.Rule.DaysFromDue)</b>.@(more == 0 ? "" : more == 1 ? " It also sorts 1 other that's waiting." : $" It also sorts {more} others that are waiting.")
+                            <button type="button" class="lnk txt" aria-label="Change the rule for @bill.Item.Name" @onclick="() => OnSort.InvokeAsync((bank, suggestion, true))">Change</button></p>
+                    }
+                    else
+                    {
+                    <SuggestionBox Suggestion="suggestion" HasFailed="suggester.LabelFor(suggestion.Pattern)?.Failed == true" />
+                    @if (suggestion.IsElsewhere)
+                    {
+                        <div class="act">
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Yes, it paid this</button>
+                            <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
+                        </div>
+                    }
+                    else if (suggestion.IsComplete && !Labeling.IsBusyWith(suggestion.Pattern.Text))
+                    {
+                        var others = Others(bank, suggestion);
+                        <div class="act">
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Save just this one</button>
+                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Future ones too</button>
+                            <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
+                        </div>
+                        <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? "Nothing else that's waiting fits." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
+                    }
+                    else
+                    {
+                        <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Fill it in</button></div>
+                    }
+                    }
+                }
+            </article>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
+    [Parameter] public EventCallback<LedgerLine> OnOpen { get; set; }
+    /// <summary>Opens one in the side panel with something filled in, with its rule first or not.</summary>
+    [Parameter] public EventCallback<(BankTransaction, Suggestion, bool RuleFirst)> OnSort { get; set; }
+
+    [Parameter] public EventCallback<(BankTransaction, Transaction)> OnSame { get; set; }
+
+    [Parameter] public EventCallback<(BankTransaction, Suggestion, bool AsRule)> OnSave { get; set; }
+
+    /// <summary>How many more a rule would sort now. For a recurring item, each time it's due takes only one.</summary>
+    private int Others(BankTransaction bank, Suggestion suggestion)
+    {
+        var fits = RuleStore.Preview(Data, suggestion.Rule).Waiting.Where(other => other.Id != bank.Id && !other.IsLeftToPeople);
+        return suggestion.Due is not { } due ? fits.Count()
+            : fits.Select(other => Data.OpenNear(due.Item, other.Date, due.Scheduled)?.Scheduled).Where(scheduled => scheduled is not null).Distinct().Count();
+    }
+
+    private List<LedgerLine> lines = [];
+    private Suggester? suggester;
+    private SpendingData? read;
+
+    protected override void OnParametersSet()
+    {
+        lines = [.. View.Lines.Where(line => line.State == LineState.NeedsReview)];
+        if (!IsOpen || read == Data) return;
+        (read, suggester) = (Data, new Suggester(Data));
+    }
+}

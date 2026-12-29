@@ -1,0 +1,13 @@
+.git
+.env
+**/bin
+**/obj
+**/node_modules
+**/App_Data
+**/appsettings.Development*.json
+src/HomeBudget/wwwroot/js
+.claude
+.scratchpad
+legacy
+tmp
+tests

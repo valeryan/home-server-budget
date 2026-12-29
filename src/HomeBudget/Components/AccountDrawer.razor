@@ -1,0 +1,55 @@
+@* What an account is called and what's known about it, without leaving the page. *@
+@inherits SetupPage
+@inject BudgetChanges Changes
+
+<Drawer Title="Edit account" Subtitle="@Account.Name" OnClose="OnClose">
+    <form class="col" @onsubmit="SaveAsync">
+        <div class="fd"><label for="called">Name</label><input id="called" class="in" maxlength="100" @bind="name" /></div>
+        <div class="fd"><label for="kind">Type</label>
+            <select id="kind" class="in" @bind="type">@foreach (var choice in Enum.GetValues<AccountType>()) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+        @if (IsByHand)
+        {
+            <div class="two">
+                <div class="fd"><label for="now">@(IsDebt ? "Amount owed" : "Balance")</label><MoneyInput Id="now" @bind-Value="balance" /></div>
+                <div class="fd"><label for="asof">At the end of</label><input id="asof" class="in" type="date" @bind="day" /></div>
+            </div>
+        }
+        <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
+        @if (type is AccountType.CreditCard or AccountType.LineOfCredit || limit is not null || type == AccountType.Loan && Account.Use == AccountUse.Budgeted)
+        {
+            <div class="fd"><label for="limit">Credit limit (optional)</label><MoneyInput Id="limit" Empty="Not known" @bind-Value="limit" /></div>
+        }
+        <Notice Problem="@Problem" />
+        <div class="act"><button type="submit" class="pri" disabled="@IsSaving">Save</button></div>
+    </form>
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+
+    /// <summary>Nobody updates its balance but the people here, so it can be changed too.</summary>
+    [Parameter] public bool IsByHand { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private string? name;
+    private AccountType type;
+    private decimal? rate, limit, balance;
+    private DateOnly day;
+
+    private bool IsDebt => Account.IsDebtType(type);
+
+    protected override void OnInitialized() => (name, type, rate, limit, balance, day) =
+        (Account.Name, Account.Type, Account.InterestRate, Account.CreditLimit, Account.IsDebt ? -Account.Balance : Account.Balance, Account.BalanceDate);
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(async () =>
+        {
+            if (IsByHand && balance is null) throw new SetupProblem("Enter the balance as an amount, such as 1250.50.");
+            await Store.DescribeAccountAsync(Account.Id, name ?? "", type, rate, limit, IsByHand ? (IsDebt ? -balance!.Value : balance!.Value, day) : null);
+        })) return;
+        Changes.Announce();
+        await OnDone.InvokeAsync();
+    }
+}

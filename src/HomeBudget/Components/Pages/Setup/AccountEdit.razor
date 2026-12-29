@@ -1,0 +1,197 @@
+@page "/setup/accounts/new"
+@page "/setup/accounts/{Id:int}"
+@inherits GuidedPage
+@inject BudgetChanges Changes
+
+<SetupHead Title="@(Id is null ? "Add account" : account?.Name ?? "Account")" Back="@BackTo("setup/accounts")">
+    @if (account?.IsRetired == true)
+    {
+        <span class="pill">Retired</span>
+    }
+</SetupHead>
+
+@if (missing)
+{
+    <p>This account isn't here any more.</p>
+}
+else if (loaded)
+{
+    <form class="card form" @onsubmit="SaveAsync">
+        <div class="two">
+            <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
+            <div class="fd">
+                <label for="type">Type</label>
+                <select id="type" class="in" @bind="type">
+                    @foreach (var choice in Enum.GetValues<AccountType>())
+                    {
+                        <option value="@choice">@Show.Label(choice)</option>
+                    }
+                </select>
+            </div>
+        </div>
+        @if (account?.IsConnected == true)
+        {
+            <p>The bank keeps this one up to date: @Show.Money(balance ?? 0) @(IsDebt ? "owed" : "") on @Show.Day(balanceDate).</p>
+        }
+        else
+        {
+        <div class="two">
+            <div class="fd"><label for="balance">@(IsDebt ? "Amount owed" : "Balance")</label><MoneyInput Id="balance" @bind-Value="balance" /></div>
+            <div class="fd"><label for="asof">At the end of</label><input id="asof" class="in" type="date" @bind="balanceDate" /></div>
+        </div>
+        }
+        <div class="two">
+            <div class="fd">
+                <label for="use">Use it for</label>
+                <select id="use" class="in" @bind="use">
+                    <option value="@AccountUse.Budgeted">Budget</option>
+                    <option value="@AccountUse.Payoff">Payoff</option>
+                    <option value="@AccountUse.BalanceOnly">Balance only</option>
+                </select>
+            </div>
+            <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
+        </div>
+
+        @if (use == AccountUse.Budgeted && !HasDatesLater)
+        {
+            <fieldset>
+                <legend>Budget dates</legend>
+                <div class="two">
+                    <div class="fd"><label for="start">Budgets start on</label><input id="start" class="in" type="date" @bind="start" @bind:after="Preview" /></div>
+                    <div class="fd">
+                        <label for="length">Each one lasts</label>
+                        <select id="length" class="in" @bind="length" @bind:after="Preview">
+                            @foreach (var choice in Enum.GetValues<BudgetLength>())
+                            {
+                                <option value="@choice">@Show.Label(choice)</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+                @if (account?.BudgetDates.Count > 0)
+                {
+                    <p class="mut sm">To change them, enter the day the new dates begin. Budgets before that day keep the dates they had.</p>
+                }
+                @if (preview.Count > 0)
+                {
+                    <p class="sm">Coming budgets: @string.Join(", ", preview.Select(Show.Period))</p>
+                }
+            </fieldset>
+        }
+
+        <Notice Problem="@Problem" Done="@Done" />
+        <div class="act">
+            <button type="submit" class="pri" disabled="@IsSaving">Save</button>
+            @if (account is not null)
+            {
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="RetireAsync">@(account.IsRetired ? "Bring back" : "Retire")</button>
+                <DeleteButton Disabled="@IsSaving" OnDelete="DeleteAsync" />
+            }
+        </div>
+    </form>
+
+    @if (budgets.Count > 0)
+    {
+        <section class="card">
+            <div class="ch"><h2>What the coming budgets look like</h2></div>
+            <table class="tb">
+                <thead><tr><th scope="col">Budget</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">@(account!.IsDebt ? "Owed at the end" : "Left at the end")</th></tr></thead>
+                <tbody>
+                    @foreach (var budget in budgets)
+                    {
+                        <tr>
+                            <td>@Show.Period(budget.Period)</td>
+                            <td>@Show.Money(budget.MoneyIn)</td>
+                            <td>@Show.Money(budget.MoneyOut)</td>
+                            <td class="@(budget.ExpectedLeft < 0 && !account!.IsDebt ? "neg" : "")"><b>@Show.Money(account!.IsDebt ? -budget.ExpectedLeft : budget.ExpectedLeft)</b></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private bool loaded, missing;
+    private Account? account;
+    private List<BudgetPeriod> preview = [];
+    private List<Budget> budgets = [];
+
+    private string? name;
+    private AccountType type;
+    private AccountUse use;
+    private decimal? balance, rate;
+    private DateOnly balanceDate;
+    private DateOnly? start;
+    private BudgetLength length = BudgetLength.TwoWeeks;
+
+    /// <summary>The guide asks for the dates in the next step, once for every account.</summary>
+    private bool HasDatesLater => Guide is not null;
+
+    private bool IsDebt => Account.IsDebtType(type);
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        account = Id is null ? null : (await Store.AccountsAsync()).SingleOrDefault(a => a.Id == Id);
+        missing = Id is not null && account is null;
+        balanceDate = account?.BalanceDate ?? Clock.Today;
+        if (account is not null)
+        {
+            (name, type, use, rate) = (account.Name, account.Type, account.Use, account.InterestRate);
+            // People think of a debt as an amount owed. It's stored as what the account is worth, which is negative.
+            balance = account.IsDebt ? -account.Balance : account.Balance;
+            if (account.BudgetDates.MaxBy(dates => dates.Start) is { } dates) (start, length) = (dates.Start, dates.Length);
+        }
+
+        Preview();
+        budgets = [];
+        if (account is { Use: AccountUse.Budgeted })
+        {
+            var book = await Store.BookAsync();
+            budgets = Coming(account).Select(period => book.On(account.Id, period.Start)!).ToList();
+        }
+        loaded = true;
+    }
+
+    /// <summary>Shows what the dates in the form would do before they're saved.</summary>
+    private void Preview()
+    {
+        preview = [];
+        if (use != AccountUse.Budgeted || start is not { } day) return;
+        var draft = new Account { Name = "", BudgetDates = [.. account?.BudgetDates ?? []] };
+        draft.ChangeBudgetDates(day, length);
+        preview = Coming(draft);
+    }
+
+    private List<BudgetPeriod> Coming(Account from)
+    {
+        if (from.BudgetDates.Count == 0) return [];
+        var today = Clock.Today;
+        return new BudgetCalendar(from.BudgetDates).Overlapping(today, today.AddYears(1)).Take(4).ToList();
+    }
+
+    private async Task SaveAsync()
+    {
+        int id = 0;
+        var form = new AccountForm(name ?? "", type, use, IsDebt ? -balance : balance, balanceDate, rate, start, length, HasDatesLater);
+        if (!await TryAsync(async () => id = await Store.SaveAccountAsync(Id, form), "Saved.")) return;
+        Changes.Announce();
+        if (Id is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/accounts"));
+        else await LoadAsync();
+    }
+
+    private async Task RetireAsync()
+    {
+        if (await TryAsync(() => Store.RetireAccountAsync(account!.Id, !account.IsRetired), account!.IsRetired ? "It's back." : "Retired.")) await LoadAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (await TryAsync(() => Store.DeleteAccountAsync(account!.Id))) Navigation.NavigateTo(BackTo("setup/accounts"));
+    }
+}

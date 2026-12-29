@@ -1,0 +1,111 @@
+@* Up to three lines on one scale. The numbers it draws are always also given in words next to it. *@
+<div class="chart @Class" style="height:@(Height)px" role="@(Marks.Count > 0 ? "group" : "img")" aria-label="@Label">
+    @foreach (var level in marks)
+    {
+        <div class="gl @(level == 0 ? "z" : "")" style="top:@Y(level)%"><span>@level.ToString("C0")</span></div>
+    }
+    <svg class="plot" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        @if (Main.Count > 1)
+        {
+            <path d="@(Path(Main, 0))L@(X(Main.Count - 1)) 100L0 100Z" class="fill"></path>
+        }
+        @if (Plan.Count > 1)
+        {
+            <path d="@Path(Plan, 0)" class="plan"></path>
+        }
+        @if (Main.Count > 1)
+        {
+            <path d="@Path(Main, 0)" class="main"></path>
+        }
+        @if (Ahead.Count > 0 && Main.Count > 0)
+        {
+            <path d="@Path([Main[^1], .. Ahead], Main.Count - 1)" class="main next"></path>
+        }
+    </svg>
+    @foreach (var mark in Marks)
+    {
+        @* A button, so it also opens with a tap or the keyboard. The styles do the showing. *@
+        <button type="button" class="hit mk" style="left:@X(mark.At)%" aria-label="@($"{mark.Title}, {string.Join(", ", mark.Lines)}")">
+            <span class="vl"></span>
+            <i class="dot" style="top:@Y(mark.Value)%"></i>
+            <span class="tip @(mark.At * 2 > Steps ? "l" : "")"><b>@mark.Title</b>@foreach (var line in mark.Lines) { <span class="sm">@line</span> }</span>
+        </button>
+    }
+    @if (Main.Count > 0)
+    {
+        @if (HasNow && Ahead.Count > 0)
+        {
+            <div class="vl" style="left:@X(Main.Count - 1)%"></div>
+            <i class="dot" style="left:@X(Main.Count - 1)%;top:@Y(Main[^1])%"></i>
+        }
+        @if (HasEnd) { <i class="dot" style="left:@X(Main.Count - 1 + Ahead.Count)%;top:@Y(Ahead.Count > 0 ? Ahead[^1] : Main[^1])%"></i> }
+    }
+    @foreach (var (at, text) in Ticks)
+    {
+        <span class="xl @(at == 0 ? "st" : at == Steps ? "en" : "") @(text == "Today" ? "now" : "")" style="left:@X(at)%">@text</span>
+    }
+    @if (Tip is not null)
+    {
+        @* A strip for each step, so pointing at or tapping one shows it without asking the server. *@
+        @for (var i = 1; i <= Steps; i++)
+        {
+            var at = i;
+            <div class="hit" style="left:@Number(100m * (at - 0.5m) / Steps)%;width:@Number(100m / Steps)%">
+                <div class="vl"></div>
+                <div class="tip @(at * 2 > Steps ? "l" : "")">@Tip(at)</div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public int Height { get; set; } = 130;
+    [Parameter] public IReadOnlyList<decimal> Main { get; set; } = [];
+    [Parameter] public IReadOnlyList<decimal> Plan { get; set; } = [];
+
+    /// <summary>Where the main line is headed from its last step.</summary>
+    [Parameter] public IReadOnlyList<decimal> Ahead { get; set; } = [];
+
+    /// <summary>Marks where the main line stops and what's ahead begins.</summary>
+    [Parameter] public bool HasNow { get; set; }
+
+    /// <summary>What to show when someone points at a step.</summary>
+    [Parameter] public RenderFragment<int>? Tip { get; set; }
+
+    /// <summary>A moment on the main line worth a dot, and what to say about it.</summary>
+    public record Mark(int At, decimal Value, string Title, IReadOnlyList<string> Lines);
+
+    [Parameter] public IReadOnlyList<Mark> Marks { get; set; } = [];
+
+    /// <summary>Puts a dot where the line stops. Off when only the marks should have one.</summary>
+    [Parameter] public bool HasEnd { get; set; } = true;
+
+    [Parameter] public string Class { get; set; } = "";
+
+    /// <summary>How many steps wide the chart is.</summary>
+    [Parameter] public int Steps { get; set; }
+
+    [Parameter] public bool FromZero { get; set; }
+    [Parameter] public IReadOnlyList<(int At, string Text)> Ticks { get; set; } = [];
+
+    private decimal low, high;
+    private List<decimal> marks = [];
+
+    protected override void OnParametersSet()
+    {
+        var all = Main.Concat(Plan).Concat(Ahead).DefaultIfEmpty(0).ToList();
+        if (FromZero) all.Add(0);
+        var (min, max) = (all.Min(), all.Max());
+        var step = new decimal[] { 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000 }.First(size => (max - min) / size <= 3 || size == 100000);
+        low = Math.Floor(min / step) * step;
+        high = Math.Max(low + step, Math.Ceiling(max / step) * step);
+        marks = [];
+        for (var mark = low; mark <= high; mark += step) marks.Add(mark);
+    }
+
+    private string X(int at) => Number(Steps == 0 ? 0 : 100m * at / Steps);
+    private string Y(decimal value) => Number(100 - (value - low) / (high - low) * 100);
+    private static string Number(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    private string Path(IReadOnlyList<decimal> values, int from) => "M" + string.Join("L", values.Select((value, i) => $"{X(from + i)} {Y(value)}"));
+}

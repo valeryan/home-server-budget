@@ -1,0 +1,62 @@
+@page "/setup/recurring"
+@inherits SetupPage
+@inject SpendingStore Spending
+
+<SetupHead Title="Income and expenses">
+    <span class="grow"></span>
+    <a class="pri" href="setup/recurring/new"><Icon Name="plus" />Add one</a>
+</SetupHead>
+
+@if (items is not null)
+{
+    @if (items.Count == 0)
+    {
+        <section class="card"><p>Add your income, what you pay on a schedule, and the money you set aside for things like groceries. The <a href="setup/guide">setup guide</a> can find most of it for you.</p></section>
+    }
+    @foreach (var group in items.GroupBy(i => i.EndsOn < Clock.Today ? null : (ItemKind?)(i.Kind == ItemKind.Transfer ? ItemKind.Bill : i.Kind)).OrderBy(g => g.Key is { } kind ? Order(kind) : 9))
+    {
+        <section class="card">
+            <div class="ch"><h2>@(group.Key switch { ItemKind.Bill => "Recurring", ItemKind.SpendingFund => "Spending funds", ItemKind.Income => "Income", _ => "Ended" })</h2></div>
+            @foreach (var item in group.OrderBy(i => data!.NextDue(i, Clock.Today) ?? DateOnly.MaxValue).ThenBy(i => i.Name))
+            {
+                var terms = item.TermsOn(Clock.Today);
+                <a class="lr" href="setup/recurring/@item.Id">
+                    <span class="grow">
+                        <b>@item.Name</b>
+                        <span class="sm mut">@Show.Schedule(terms.Schedule)@(group.Key is not null && terms.Schedule.Repeats > Repeats.Monthly && data!.NextDue(item, Clock.Today) is { } due ? $", next on {Show.FullDay(due)}" : ""), @Where(item)</span>
+                        @if (item.Terms.Where(t => t.From > Clock.Today && t != terms).MinBy(t => t.From) is { } next)
+                        {
+                            <span class="sm amb">@Show.Money(next.Amount), @Show.Schedule(next.Schedule).ToLowerInvariant(), from @Show.FullDay(next.From)</span>
+                        }
+                        @if (item.EndsOn is { } last)
+                        {
+                            <span class="sm mut">@(last < Clock.Today ? "Ended" : "Ends") @Show.FullDay(last)</span>
+                        }
+                    </span>
+                    <span class="am">@(terms.Amount == 0 ? "Varies" : Show.Money(terms.Amount))</span>
+                    <Icon Name="chevron-right" />
+                </a>
+            }
+        </section>
+    }
+}
+
+@code {
+    private List<RecurringItem>? items;
+    private SpendingData? data;
+
+    protected override async Task OnInitializedAsync()
+    {
+        data = await Spending.LoadAsync();
+        items = data.Items;
+    }
+
+    private static int Order(ItemKind kind) => kind == ItemKind.Income ? -1 : (int)kind;
+
+    private static string Where(RecurringItem item) => item.Kind switch
+    {
+        ItemKind.Income => $"into {item.ToAccount!.Name}",
+        ItemKind.Transfer => $"{item.FromAccount!.Name} to {item.ToAccount!.Name}",
+        _ => $"from {item.FromAccount!.Name}",
+    };
+}

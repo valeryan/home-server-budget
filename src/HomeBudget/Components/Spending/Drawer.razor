@@ -1,0 +1,23 @@
+@inject IJSRuntime Browser
+
+<dialog class="dr" @ref="dialog" aria-label="@Title" @onclose="OnClose">
+    <div class="drh">
+        <div class="grow"><h2>@Title</h2><p class="mut">@Subtitle</p></div>
+        <button type="button" class="ib" aria-label="Close" @onclick="OnClose"><Icon Name="x" /></button>
+    </div>
+    @ChildContent
+</dialog>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference dialog;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await Browser.InvokeVoidAsync("openDrawer", dialog);
+    }
+}

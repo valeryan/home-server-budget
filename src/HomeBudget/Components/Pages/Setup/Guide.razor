@@ -1,0 +1,152 @@
+@page "/setup/guide"
+@page "/setup/guide/{Step:int}"
+@implements IDisposable
+@inject SpendingStore Spending
+@inject BudgetChanges Changes
+@inject NavigationManager Navigation
+@inject Labeling Labeling
+@inject BankSync Bank
+
+<SetupHead Title="Setup guide" />
+
+@if (data is not null)
+{
+    <nav class="gst" aria-label="Steps">
+        @for (var i = 1; i <= Titles.Length; i++)
+        {
+            <a class="@(i == step ? "on" : "")" aria-current="@(i == step ? "step" : null)" href="@Link(i)">@if (IsDone(i)) { <Icon Name="check" /> } else { <i>@i</i> }<span>@Titles[i - 1]</span></a>
+        }
+    </nav>
+
+    @if (step == 5 && Labeling.Left > 0)
+    {
+        <p class="sug sgh" role="status">@if (Labeling.Problem is null) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="sparkles" /> }
+            <span class="grow">@(Labeling.Problem ?? $"The AI is still naming {Labeling.Left} of these. They fill in as it goes, and you can start with the rest.")</span></p>
+    }
+
+    @switch (step)
+    {
+        case 1:
+            <p>Everything you spend goes under one of these. Rename, add or delete any of them now, because the suggestions later on choose from this list.</p>
+            <CategoryLists />
+            break;
+        case 2:
+            <p>The app reads up to 90 days of history to find your income, your bills and what you usually spend.</p>
+            <BankPanel @ref="panel" IsGuide="true" />
+            @if (history.Count > 0)
+            {
+                <section class="card">
+                    <h2>What came in</h2>
+                    <ul class="rows">
+                        @foreach (var (name, first, last, count) in history) { <li class="cr"><b>@name</b><span>@Show.Day(first) to @Show.Day(last), @count transactions</span></li> }
+                    </ul>
+                </section>
+            }
+            break;
+        case 6:
+            <FinishStep Data="data" Budgeted="budgeted" />
+            break;
+        default:
+            @if (budgetable.Count == 0)
+            {
+                <section class="card"><p>No account is set to Budget yet. <a href="@Link(2)">Choose one in Bank</a>, usually the checking account your bills are paid from.</p></section>
+            }
+            else if (budgetable.Find(IsWaiting) is { } waiting)
+            {
+                <section class="card"><p>The history of @waiting.Name isn't in yet. <a href="@Link(2)">Bring it in from Bank</a> first, so there's something to go by.</p></section>
+            }
+            else if (step == 3) { <DatesStep Data="data" Accounts="budgetable" Found="findings" Back="@Link(2)" OnNext="() => Navigation.NavigateTo(Link(4))" /> }
+            else if (step == 4) { <IncomeStep Data="data" Found="findings" Back="@Link(3)" OnNext="() => Navigation.NavigateTo(Link(5))" /> }
+            else if (Undated is not null)
+            {
+                <section class="card"><p>@Undated.Name has no budget dates yet. <a href="@Link(3)">Choose them in Budget dates</a> first, so you know how long each fund has to last.</p></section>
+            }
+            else { <ExpensesStep Data="data" Accounts="budgetable" Found="findings" Back="@Link(4)" OnNext="() => Navigation.NavigateTo(Link(6))" /> }
+            break;
+    }
+
+    @if (step is 1 or 2 or 6 || budgetable.Count == 0 || budgetable.Exists(IsWaiting) || step == 5 && Undated is not null)
+    {
+        <div class="row between">
+            @if (step > 1) { <a class="sec" href="@Link(step - 1)"><Icon Name="chevron-left" />Back</a> } else { <span></span> }
+            @if (step == 2) { <button type="button" class="pri" disabled="@isLoading" @onclick="LeaveBankAsync">@(isLoading ? "Bringing in your history" : "Next: Budget dates")</button> }
+            else if (step == 1) { <a class="pri" href="@Link(2)">Next: Bank</a> }
+        </div>
+    }
+}
+
+@code {
+    private static readonly string[] Titles = ["Categories", "Bank", "Budget dates", "Income", "Expenses", "Finish"];
+
+    [Parameter] public int? Step { get; set; }
+
+    private SpendingData? data;
+
+    /// <summary>One for each account set to Budget, in the same order.</summary>
+    private List<Findings> findings = [];
+    private List<Account> budgetable = [], budgeted = [];
+    private List<(string Name, DateOnly First, DateOnly Last, int Count)> history = [];
+    private int step = 1;
+    private BankPanel? panel;
+    private bool isLoading;
+
+    protected override void OnInitialized() => Changes.Changed += Refresh;
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadAsync();
+        // Without a step in the address, it opens where there is still something to do.
+        step = Step is >= 1 and <= 6 ? Step.Value : Enumerable.Range(1, 5).Where(i => !IsDone(i)).FirstOrDefault(6);
+        if (step > 2 && data!.Connection is { AccountsChosen: false } connection && budgetable.Count > 0 && !data.Accounts.Exists(IsWaiting))
+        {
+            await Bank.SetAccountsChosenAsync();
+            connection.AccountsChosen = true;
+        }
+    }
+
+    /// <summary>Moving on brings in the history of whatever was chosen, because every later step reads it.</summary>
+    private async Task LeaveBankAsync()
+    {
+        isLoading = true;
+        var isIn = !data!.Accounts.Exists(IsWaiting) || await panel!.CheckAsync();
+        isLoading = false;
+        if (isIn) Navigation.NavigateTo(Link(3));
+    }
+
+    /// <summary>In use, but its history hasn't been asked for.</summary>
+    private static bool IsWaiting(Account account) => account is { IsRetired: false, BankAccount: { IsMissing: false, LoadedThrough: null } };
+
+    private async Task LoadAsync()
+    {
+        data = await Spending.LoadAsync();
+        budgeted = [.. data.Accounts.Where(a => a is { IsRetired: false, FirstBudgetStart: not null })];
+        budgetable = [.. data.Accounts.Where(a => a is { IsRetired: false, Use: AccountUse.Budgeted })
+            .OrderByDescending(a => a.FirstBudgetStart is not null && !a.IsDebt).ThenBy(a => a.IsDebt).ThenBy(a => a.Type).ThenBy(a => a.Name)];
+        findings = [.. budgetable.Select(account => new Findings(data, account))];
+        history = [.. data.Bank.Where(b => !b.IsPending && b.BankAccount.IsUsed).GroupBy(b => b.BankAccount.Account!)
+            .Select(group => (group.Key.Name, group.Min(b => b.Date), group.Max(b => b.Date), group.Count())).OrderBy(one => one.Name)];
+    }
+
+    /// <summary>The first account set to Budget that nobody chose budget dates for.</summary>
+    private Account? Undated => budgetable.Find(account => account.BudgetDates.Count == 0);
+
+    private bool IsDone(int i) => i switch
+    {
+        1 => data!.Categories.Count > 0,
+        2 => data!.Connection is { } connection ? connection.AccountsChosen : data.Accounts.Exists(a => !a.IsRetired),
+        3 => budgetable.Count > 0 && Undated is null,
+        4 => data!.Items.Exists(item => item.Kind == ItemKind.Income),
+        5 => data!.Items.Exists(item => item.Kind != ItemKind.Income),
+        _ => false,
+    };
+
+    private static string Link(int to) => $"setup/guide/{to}";
+}

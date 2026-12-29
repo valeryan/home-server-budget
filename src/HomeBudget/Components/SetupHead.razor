@@ -1,0 +1,12 @@
+<PageTitle>@Title</PageTitle>
+<div class="head">
+    <a class="ib" href="@Back" aria-label="Back"><Icon Name="chevron-left" /></a>
+    <h1>@Title</h1>
+    @ChildContent
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string Back { get; set; } = "setup";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

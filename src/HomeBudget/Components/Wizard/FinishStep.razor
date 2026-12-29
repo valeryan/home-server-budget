@@ -1,0 +1,28 @@
+@* What there is now, and what is left. *@
+<section class="card col">
+    <h2>@(Budgeted.Count == 0 ? "There's no budget yet" : "Your budget is ready")</h2>
+    @if (Budgeted.Count == 0) { <p>Choose Budget for an account in <a href="setup/guide/2">Bank</a>, then say when its budgets start in <a href="setup/guide/3">Budget dates</a>.</p> }
+    @foreach (var account in Budgeted)
+    {
+        var items = Data.Items.Where(item => item.FromAccountId == account.Id || item.ToAccountId == account.Id).ToList();
+        var waiting = Data.ToReview(account);
+        <div class="cr"><span><b>@account.Name</b><br /><span class="sm mut">@Count(items.Count(i => i.Kind is ItemKind.Bill or ItemKind.Transfer), "recurring expense", "recurring expenses"), @Count(items.Count(i => i.Kind == ItemKind.SpendingFund), "spending fund", "spending funds"), first budget @Show.FullDay(account.FirstBudgetStart!.Value)</span></span>
+            <a href="spending/@account.Id">@(waiting > 0 ? $"{waiting} to review" : "Open it")</a></div>
+    }
+    @if (Budgeted.Count > 0)
+    {
+        @if (Data.Rules.Exists(rule => !rule.IsOff)) { <p>@Count(Data.Rules.Count(rule => !rule.IsOff), "kind of transaction is", "kinds of transactions are") sorted automatically when the bank sends them. Anything else waits on the Spending page, with a suggestion.</p> }
+        <div class="act"><a class="pri" href="">Go to your overview</a></div>
+    }
+</section>
+@if (Budgeted.Count == 1)
+{
+    <p class="sm mut">Are bills paid from another account too, such as a line of credit? Choose Budget for it in <a href="setup/guide/2">Bank</a>.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public List<Account> Budgeted { get; set; } = [];
+
+    private static string Count(int number, string one, string several) => number == 1 ? $"1 {one}" : $"{number} {several}";
+}

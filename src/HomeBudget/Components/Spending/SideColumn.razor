@@ -1,0 +1,61 @@
+<aside class="col">
+    @if (View.Account.IsDebt)
+    {
+        <PaymentPlanner Data="Data" View="View" OnPlan="OnPlan" IsBusy="IsBusy" />
+    }
+    else
+    {
+        var (spent, planned) = View.Pace;
+        var apart = planned[spent.Count - 1] - spent[^1];
+        var words = spent.Count == 1 ? $"{Show.Money(planned[^1])} planned for this budget."
+            : $"{Show.Money(spent[^1])} spent, {(apart == 0 ? "right on plan" : $"{Show.Money(Math.Abs(apart))} {(apart > 0 ? "less" : "more")} than planned")}{(View.IsPast ? "." : " by today.")}";
+        <section class="card">
+            <h2>Spending so far</h2>
+            <p class="sm @(apart < 0 ? "amb" : "mut")">@words</p>
+            <LineChart Label="@($"Spending day by day against the plan. {words}")" Main="spent" Plan="planned" Steps="planned.Count - 1" FromZero="true"
+                       Ticks="[(0, Show.Day(View.Period.Start)), (planned.Count - 1, Show.Day(View.Period.End))]" />
+            <div class="leg"><span><i class="key"></i>Spent</span><span><i class="key p"></i>Your plan</span></div>
+        </section>
+    }
+
+    @if (View.Funds.Any())
+    {
+        <section class="card">
+            <h2>Spending funds</h2>
+            <FundList Funds="View.Funds" OnOpen="OnOpen" />
+        </section>
+    }
+
+    <section class="card">
+        <h2>Upcoming</h2>
+        @foreach (var line in View.Lines.Where(line => line.State == LineState.ToRecord).Take(8))
+        {
+            var due = line.Due!.Date;
+            <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(line.Line!)">
+                <span class="grow"><b>@line.Name</b><span class="sm @(due <= View.Today ? "amb" : "mut")">@Show.Due(due, View.Today)</span></span>
+                <span class="am">@(line.Line!.Item.ToAccountId == View.Account.Id ? "+" : "")@Show.Money(line.Due.Amount)</span>
+            </button>
+        }
+        @if (View.LeftToRecord == 0)
+        {
+            <p class="mut">Everything in this budget is recorded.</p>
+        }
+    </section>
+
+    @if (!View.Account.IsDebt && View.Categories is { Count: > 0 } categories)
+    {
+        <section class="card">
+            <h2>Categories</h2>
+            <CategoryTotals Totals="categories" OnOpen="OnCategory" />
+        </section>
+    }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<BudgetLine> OnOpen { get; set; }
+    [Parameter] public EventCallback<CategoryTotal> OnCategory { get; set; }
+    [Parameter] public EventCallback<(BudgetLine Line, decimal Amount)> OnPlan { get; set; }
+}

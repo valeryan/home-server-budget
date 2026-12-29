@@ -1,0 +1,83 @@
+@page "/accounts"
+@implements IDisposable
+@inject SpendingStore Store
+@inject BudgetChanges Changes
+@inject HomeClock Clock
+
+<PageTitle>Accounts</PageTitle>
+<div class="head"><h1>Accounts</h1></div>
+<p class="mut">What's in each account or owed on it. Open one to change its details, interest rate or payment, and to see its transactions.</p>
+
+@if (data is not null)
+{
+    @foreach (var (title, accounts) in new[] { ("Cash", All(false)), ("Debt", All(true)) })
+    {
+        if (accounts.Count == 0) continue;
+        <section class="card">
+            <div class="ch row"><h2 class="grow">@title</h2><span class="am">@Show.Money(accounts.Sum(Amount))</span></div>
+            @foreach (var account in accounts)
+            {
+                var view = AccountView.On(data, account, Clock.Today, Clock.Today);
+                var count = data.ToReview(account);
+                <div class="acc">
+                    <span class="ico"><Icon Name="@Show.Icon(account.Type)" /></span>
+                    <span><a href="accounts/@account.Id"><b>@account.Name</b></a><br /><span class="sm mut">@Show.Label(account.Type)@(account.InterestRate is { } rate ? $", {rate:0.###}% interest" : "")</span></span>
+                    <span>@if (account.IsDebt)
+                        {
+                            if (planner!.NextPayment(account) is { } next)
+                            {
+                                <b>@planner.Monthly(account).Paid.ToString("C0") a month</b><br /><span class="sm mut">Next payment @Show.Day(next.Date)</span>
+                            }
+                            else { <span class="amb">No payment planned</span> }
+                        }
+                        else if (view is not null) { <b>@Show.Money(view.Budget.ExpectedLeft)</b><br /><span class="sm mut">Left on @Show.Day(view.Period.End)</span> }
+                        @if (count > 0) { <span class="pill warn">@count to review</span> }</span>
+                    <span class="r"><span class="am">@Show.Money(Amount(account))</span>
+                        <span class="sm mut">Updated @(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))</span></span>
+                    <span class="act">
+                        <a class="sec" href="accounts/@account.Id" aria-label="Open @account.Name">Open</a>
+                        @if (view is not null) { <a class="sec" href="spending/@account.Id" aria-label="See the budget for @account.Name">Budget</a> }
+                    </span>
+                </div>
+            }
+        </section>
+    }
+    @if (data.Accounts.All(account => account.IsRetired))
+    {
+        <section class="card"><p>There are no accounts yet. The <a href="setup/guide">setup guide</a> brings them in from the bank, or you can <a href="setup/accounts/new">add one</a> yourself.</p></section>
+    }
+    else
+    {
+        <p class="sm mut">To choose which accounts have a budget, or add one, go to <a href="setup/accounts">Setup, Bank and accounts</a>.</p>
+    }
+}
+
+@code {
+    private SpendingData? data;
+    private DebtPlanner? planner;
+
+    protected override Task OnInitializedAsync()
+    {
+        Changes.Changed += Refresh;
+        return LoadAsync();
+    }
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        var read = await Store.LoadAsync();
+        (planner, data) = (new DebtPlanner(read, Clock.Today), read);
+    }
+
+    private List<Account> All(bool isDebt) => [.. data!.Accounts.Where(a => !a.IsRetired && a.IsDebt == isDebt).OrderBy(a => a.Use).ThenBy(a => a.Type)];
+
+    /// <summary>As people say it: what is there, or what is owed.</summary>
+    private decimal Amount(Account account) => (account.IsDebt ? -1 : 1) * (account.IsConnected ? account.Balance : data!.BalanceNow(account, Clock.Today));
+}

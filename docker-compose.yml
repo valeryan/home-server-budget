@@ -1,79 +1,51 @@
+# A fixed name, so the volumes keep the same names whatever the folder is called.
+name: home-budget
+
 services:
-  payload:
-    image: node:24-alpine
-    container_name: budget-payload
+  web:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/home-budget:latest
+    container_name: home-budget
     restart: unless-stopped
-    working_dir: /home/node/app/
     volumes:
-      - .:/home/node/app
-      - node_modules:/home/node/app/node_modules
-    command: sh -c "npm install && npm run generate:types && npm run build && npm start"
-    depends_on:
-      - mongo
-      - ollama
-    env_file:
-      - .env
+      - data:/data
     environment:
-      # --- Reverse-proxy wiring from the separate valeryan/home-server stack ---
-      - VIRTUAL_HOST=${HOST} # e.g. budget.example.com
-      - VIRTUAL_PATH=/ # serve Payload at root
-      - VIRTUAL_NETWORK=${PROXY_HOST} # network exposed by the home-server proxy stack
-      - VIRTUAL_PORT=3000
+      # Read by the proxy in valeryan/home-server, not by the app.
+      - VIRTUAL_HOST=${HOST}
+      - VIRTUAL_NETWORK=${PROXY_HOST}
+      - VIRTUAL_PORT=8080
       - ACME_HOST=${HOST}
       - ACME_EMAIL=${LE_EMAIL}
-      - SERVER_URL=https://${HOST}
-      # Tell Next.js it's behind a proxy
-      - HOSTNAME=0.0.0.0
-      # Ollama LLM sidecar
-      - OLLAMA_URL=http://ollama:11434
-      - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma4:e4b}
     networks:
       - proxy-net
+      - ai-net
 
-  # Ensure your DATABASE_URI uses 'mongo' as the hostname ie. mongodb://mongo/my-db-name
-  mongo:
-    image: mongo:latest
-    container_name: budget-mongo
-    restart: unless-stopped
-    ports:
-      # MongoDB has no password, so only expose it to this machine.
-      - '127.0.0.1:27017:27017'
-    command:
-      - --storageEngine=wiredTiger
-    volumes:
-      - data:/data/db
-    logging:
-      driver: none
-    networks:
-      - proxy-net
-
-  # Ollama sidecar for local model serving
-  ollama:
-    image: ollama/ollama:latest
-    container_name: budget-ollama
+  # Suggests payees and categories. The app works without it, and downloads the model the first time.
+  ai:
+    image: docker.io/ollama/ollama:latest
+    container_name: home-budget-ai
     restart: unless-stopped
     volumes:
-      - ollama_data:/root/.ollama
-      - ./scripts/ollama-entrypoint.sh:/usr/local/bin/ollama-entrypoint.sh:ro
-    # Run the model on the graphics chip. Remove `devices` on a machine without /dev/dri.
+      - models:/root/.ollama
+    # The server's built-in graphics chip, which Ollama leaves alone unless it's told to use it.
     devices:
-      - /dev/dri:/dev/dri
+      - /dev/dri
     environment:
-      # Ollama ignores integrated graphics unless this is set
       - OLLAMA_IGPU_ENABLE=1
+    # Not on the proxy's network and no ports, so only the app can reach it.
     networks:
-      - proxy-net
-    # Pull the configured model on startup if it is not already cached.
-    entrypoint: ['/bin/sh', '/usr/local/bin/ollama-entrypoint.sh']
+      ai-net:
+        aliases:
+          - ai
 
 volumes:
   data:
-  node_modules:
-  ollama_data:
+  models:
 
 networks:
+  ai-net:
   proxy-net:
-    # This external network is created and managed by:
-    # https://github.com/valeryan/home-server
-    name: proxy-tier
+    name: ${PROXY_HOST}
     external: true

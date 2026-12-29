@@ -1,0 +1,23 @@
+@* Asks once before deleting, because it can't be undone. *@
+@if (asking)
+{
+    <button type="button" class="sec bad" disabled="@Disabled" @onclick="DeleteAsync">Yes, delete it</button>
+    <button type="button" class="sec" @onclick="() => asking = false">Keep it</button>
+}
+else
+{
+    <button type="button" class="sec" disabled="@Disabled" @onclick="() => asking = true">Delete</button>
+}
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter, EditorRequired] public EventCallback OnDelete { get; set; }
+
+    private bool asking;
+
+    private Task DeleteAsync()
+    {
+        asking = false;
+        return OnDelete.InvokeAsync();
+    }
+}
