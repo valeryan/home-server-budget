@@ -64,7 +64,7 @@ public class Place(string name, List<Draft> drafts)
     /// <summary>The fund its purchases count toward.</summary>
     public FundPlan? Fund { get; set; }
 
-    /// <summary>For a transfer that counts toward nothing, but doesn't need a look either.</summary>
+    /// <summary>For a transfer or a payment on a debt that counts toward no fund, but doesn't need a look either.</summary>
     public bool IsJustMoved { get; set; }
 
     public bool IsSorted => Fund is { IsKept: true } || IsJustMoved;
@@ -110,7 +110,7 @@ public class FundBoard
         categories = all;
         Places = [.. everyday.GroupBy(draft => draft.IsTransfer ? draft.Key : draft.Finding.Pattern.Account.Id + "|" + (draft.Payee ?? draft.Finding.Pattern.Text).Trim().ToUpperInvariant())
             .Select(group => group.OrderByDescending(draft => draft.Finding.Pattern.Seen.Count).ToList())
-            .Select(drafts => new Place(drafts[0].IsTransfer ? drafts[0].Finding.Suggestion.Other!.Name : drafts[0].Payee ?? drafts[0].Finding.Pattern.Text, drafts))
+            .Select(drafts => new Place(drafts[0].IsTransfer ? drafts[0].Finding.Suggestion.Other!.Name : drafts[0].Payee ?? RuleText.MoveName(drafts[0].Finding.Pattern.Last.Description, false) ?? drafts[0].Finding.Pattern.Text, drafts))
             .OrderBy(place => place.Drafts.Min(draft => shown.GetValueOrDefault(draft.Key, int.MaxValue))).ThenByDescending(place => place.Total)];
         foreach (var draft in Places.SelectMany(place => place.Drafts)) shown.TryAdd(draft.Key, shown.Count);
 
@@ -177,6 +177,8 @@ public class FundBoard
                 (Choice.Fund, { } fund) when Funds.Contains(fund) => (fund, false),
                 (Choice.JustMoved, _) => (null, true),
                 null when place.IsTransfer => (null, place.Times > 1 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
+                // Recorded under its category. Without one there is nothing to record it as.
+                null when place.IsMove => (null, place.CategoryId is not null && place.Times > 2 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
                 null when IsPlain(place) => (Funds.Find(fund => fund.AccountId == place.AccountId && place.CategoryId is { } id && fund.Categories.Contains(id)), false),
                 _ => (null, false),
             };
@@ -197,7 +199,7 @@ public class FundBoard
         Move(place, fund);
     }
 
-    /// <summary>For a transfer that is only money moving between accounts.</summary>
+    /// <summary>For a transfer that is only money moving between accounts, or a payment on a debt that isn't here.</summary>
     public void JustMove(Place place) => Choose(place, Choice.JustMoved, null);
 
     private void Choose(Place place, Choice choice, FundPlan? fund)
@@ -274,7 +276,7 @@ public class FundBoard
         var suggestion = draft.Finding.Suggestion;
         var fund = place.Fund;
         // Something moved into a fund by hand is what the fund is for, unless the fund covers its own category too.
-        var category = place.IsTransfer ? null : fund!.Categories.Contains(draft.CategoryId ?? 0) ? draft.CategoryId : fund.Categories[0];
+        var category = place.IsTransfer ? null : fund is null ? place.CategoryId : fund.Categories.Contains(draft.CategoryId ?? 0) ? draft.CategoryId : fund.Categories[0];
         return new Agreed(suggestion.Rule with
         {
             Name = place.IsTransfer ? Show.MoveTo(suggestion.To) : draft.Payee, Payee = place.IsTransfer ? null : draft.Payee, CategoryId = category,

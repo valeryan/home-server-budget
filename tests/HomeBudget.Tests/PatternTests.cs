@@ -169,6 +169,18 @@ public class PatternTests
     }
 
     [Fact]
+    public void A_policy_that_ended_with_a_late_payment_stays_in_one_piece()
+    {
+        Sent("ACME INSURANCE", -340, Months(1, 3, 7));
+        Sent("ACME INSURANCE", -350, Months(4, 6, 7));
+        Sent("ACME INSURANCE", -350, "2026-07-20");
+        Sent("ACME INSURANCE", -110, Months(9, 12, 7));
+        Knows("ACME INSURANCE", "Acme Insurance");
+        Assert.Empty(new Findings(History(), checking).Everyday);
+        Assert.Equal([(4, false), (7, true)], Listed().Select(one => (one.Pattern.Seen.Count, one.IsPast)).Order());
+    }
+
+    [Fact]
     public void Extra_visits_do_not_hide_the_price_it_has_now()
     {
         Sent("CLEAN CAR CLUB", -50, Months(1, 8, 12));
@@ -309,6 +321,7 @@ public class PatternTests
         var found = new Findings(History(), checking);
         Assert.Empty(found.Recurring);
         Assert.Equal((true, null), (found.Everyday.Single().IsMove, found.Everyday.Single().Suggestion.Payee));
+        Assert.Equal("Transfer to account ending in 7777", new Draft(found.Everyday.Single()).Name);
     }
 
     [Fact]
@@ -318,7 +331,14 @@ public class PatternTests
         Sent("PLANPAY LOANS 0412", -41, "2026-10-03");
         labels.Add(new() { Text = "PLANPAY", Payee = "Planpay", CategoryId = 1, Category = new() { Id = 1, Name = "Debt Payments" } });
         labels.Add(new() { Text = "PLANPAY LOANS", Payee = "Planpay", CategoryId = 2, Category = new() { Id = 2, Name = "Other" } });
-        Assert.True(new Place("Planpay", [.. new Findings(History(), checking).Everyday.Select(finding => new Draft(finding))]).IsMove);
+        var board = new FundBoard();
+        board.Refresh([.. new Findings(History(), checking).Everyday.Select(finding => new Draft(finding))], [], [.. labels.Select(label => label.Category!)], (_, total) => total, _ => 0);
+        Assert.Empty(board.Funds);
+        // They are recorded as payments on a debt, whichever way the bank writes them.
+        Assert.Equal((true, true), (board.MovedOut.Single().IsMove, board.MovedOut.Single().IsSorted));
+        Assert.Equal([(1, null), (1, null)], board.Sorted().Select(one => (one.Rule.CategoryId!.Value, one.Rule.SpendingFundId)));
+        board.Move(board.MovedOut.Single(), null);
+        Assert.Empty(board.Sorted());
     }
 
     [Fact]

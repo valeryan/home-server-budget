@@ -103,6 +103,10 @@ public static partial class RuleText
     /// <summary>Money that went to a debt or to someone's account at another bank, going by the bank's words.</summary>
     public static bool IsMove(string description) => IsOwnMove(description) || DebtPattern().IsMatch(Clean(description)) && !Clean(description).StartsWith("ATM ") && !Clean(description).Contains(" ATM ");
 
+    /// <summary>What to call such a move, because the bank's own words are hard to read. Null for anything else.</summary>
+    public static string? MoveName(string description, bool isMoneyIn) =>
+        IsOwnMove(description) ? $"Transfer {(isMoneyIn ? "from" : "to")} account ending in {AccountEnding(description)}" : null;
+
     private static bool GapBefore(string text, int index) => index > 1 && text[index - 1] == ' ' && text[index - 2] == ' ';
 
     [GeneratedRegex(@"\s/\s")]

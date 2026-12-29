@@ -107,12 +107,13 @@
 {
     <section class="card col">
         <h2>Paid to debts and accounts that aren't here</h2>
-        <p>The bank's words say these went to a loan, a card or an account at another bank. Add it under Accounts, and payments to it can be matched. Until then they wait on the Spending page.</p>
+        <p>The bank's words say these went to a loan, a card or an account at another bank. Add it under Accounts, and payments to it can be matched. Until then, choose whether to record them under a category or look at each one.</p>
         <ul class="rows">
             @foreach (var place in board.MovedOut)
             {
                 <li class="cr ask" @key="place.Drafts[0].Key"><span><b>@place.Name</b><br /><span class="sm mut">@place.Drafts[0].Finding.Pattern.Reason</span></span>
-                    <select class="in addto" aria-label="What to do with payments to @place.Name" @onchange="change => Put(place, change.Value)">
+                    <select class="in addto" aria-label="@($"What to do with {place.Name}")" value="@(place.IsJustMoved ? "moved" : "")" @onchange="change => Put(place, change.Value)">
+                        @if (place.CategoryId is { } category) { <option value="moved">Record under @board.NameOf(category)</option> }
                         <option value="">Ask me each time</option>
                         @foreach (var (fund, i) in board.Funds.Select((fund, i) => (fund, i)).Where(one => one.fund.IsKept && one.fund.AccountId == place.AccountId)) { <option value="@i">Count it toward @fund.Name</option> }
                         <option value="recurring">It's on a schedule</option>

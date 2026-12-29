@@ -57,7 +57,7 @@ public class Draft
             MoneyType.Transfer => pattern.IsMoneyIn && !suggestion.IsPayment ? $"From {suggestion.Other!.Name}" : Show.MoveTo(suggestion.To),
             MoneyType.Income when suggestion.Category is { } category => category.Name,
             // A fee names nobody, and still needs something to go by.
-            _ => Payee ?? RuleText.Readable(pattern.Text),
+            _ => Payee ?? RuleText.MoveName(pattern.Last.Description, pattern.IsMoneyIn) ?? RuleText.Readable(pattern.Text),
         };
         Suggested = Name;
         CategoryId = suggestion.Category?.Id;

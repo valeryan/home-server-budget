@@ -233,11 +233,16 @@ public static class Patterns
             && Math.Abs(amounts[i] - amounts[i - 1]) > Math.Max(amounts[i], amounts[i - 1]) * MostChange);
     }
 
-    /// <summary>What came before and after another bill took over, when both keep to a schedule. Small changes in the price stay with their own bill.</summary>
+    /// <summary>
+    /// What came before and after another bill took over. The new one has to keep to a schedule. The old one ended, and its last payments can come at odd
+    /// times, so its amounts only have to be close to each other.
+    /// </summary>
     private static List<Pattern>? Halves(Pattern all, int at)
     {
         var (before, after) = (Timed(all with { Seen = [.. all.Seen.Take(at)] }), Timed(all with { Seen = [.. all.Seen.Skip(at)] }));
-        if (before.Rhythm is null || after.Rhythm is null || before.Run < before.Seen.Count || after.Run < after.Seen.Count) return null;
+        if (after.Rhythm is null || after.Run < after.Seen.Count) return null;
+        var old = before.Seen.Select(bank => Math.Abs(bank.Amount)).ToList();
+        if (old.Max() - old.Min() > old.Max() * MostChange) return null;
         static (decimal Low, decimal High) Range(Pattern half, decimal part) => (decimal.Round(half.Seen.Min(b => Math.Abs(b.Amount)) * (1 - part), 2), decimal.Round(half.Seen.Max(b => Math.Abs(b.Amount)) * (1 + part), 2));
         foreach (var part in new[] { 0.1m, 0 })
         {
