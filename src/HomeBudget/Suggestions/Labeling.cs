@@ -37,6 +37,32 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
         changes.Announce();
     }
 
+    /// <summary>
+    /// Which bill a bank transaction was for and the text to look for next time. The AI only picks: a bill far from the
+    /// amount or words the bank didn't write aren't used, and the rest of a rule is worked out from the history.
+    /// </summary>
+    public async Task<(Occurrence? Due, string Text)> SuggestRuleAsync(BankTransaction bank, IReadOnlyList<Occurrence> due, CancellationToken stop)
+    {
+        var usual = RuleText.Suggest(bank.Description, bank.Payee);
+        var amount = Math.Abs(bank.Amount);
+        due = [.. due.Take(25)];
+        var answer = await labeler.AskForRuleAsync(new(bank.Description, amount, bank.Date, [.. due.Select(one => $"{one.Item.Name}, {Show.Money(one.Amount)}, due {Show.Day(one.Date)}")]), stop);
+        var picked = answer?.Bill is { } number ? due[number] : null;
+        if (picked is not null && Math.Abs(picked.Amount - amount) > picked.Amount * 0.5m) picked = null;
+        var words = RuleText.Clean(answer?.Words);
+        var isGood = words.Count(char.IsLetter) >= 3 && RuleText.Clean(bank.Description).Contains(words) && (usual.Contains(words) || words.Contains(usual))
+            && !words.Split(' ').Any(word => word.Count(char.IsDigit) >= 4);
+        return (picked, isGood ? words : usual);
+    }
+
+    /// <summary>What the AI would call something, asked for right away.</summary>
+    public async Task<(string Payee, Category Category)?> NameAsync(BankTransaction bank, IEnumerable<Category> categories, CancellationToken stop)
+    {
+        List<Category> open = [.. categories.Where(c => c is { IsIncome: false, IsRetired: false })];
+        return await labeler.AskAsync(new(bank.Description, "Seen once.", bank.Payee, false), [.. open.Select(c => c.Name)], stop) is { } answer
+            ? (answer.Payee, open.First(c => c.Name == answer.Category)) : null;
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stopping)
     {
         if (!IsOn) return;

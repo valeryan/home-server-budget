@@ -11,7 +11,8 @@ else if (entry is { Category: { } category })
 }
 else if (entry is not null)
 {
-    <EntryDrawer @key="entry" Data="Data" View="View" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due"
+    <EntryDrawer @key="entry" Data="Data" View="View" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due" RuleFirst="entry.RuleFirst"
+                 OnPick="pick => Sort(pick.Item1, new Suggester(Data).For(pick.Item1, pick.Item2), ruleFirst: true)"
                  OnClose="Close" OnDone="Done" OnPlan="() => Show(new Entry(Plan: View.LineFor(entry!.Due!.Item.Id, entry.Due.Scheduled)))" />
 }
 
@@ -26,7 +27,7 @@ else if (entry is not null)
 
 @code {
     /// <summary>What the side panel is showing. With nothing set, it adds something new.</summary>
-    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null, CategoryTotal? Category = null)
+    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null, CategoryTotal? Category = null, bool RuleFirst = false)
     {
         public Transaction? Transaction { get; } = Transaction;
         public BankTransaction? Bank { get; } = Bank;
@@ -34,6 +35,7 @@ else if (entry is not null)
         public BudgetLine? Plan { get; } = Plan;
         public Suggestion? Suggestion { get; } = Suggestion;
         public CategoryTotal? Category { get; } = Category;
+        public bool RuleFirst { get; } = RuleFirst;
     }
 
     [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
@@ -61,6 +63,10 @@ else if (entry is not null)
         else if (Data.Transactions.Find(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled) is { } paid) Show(new(Transaction: paid));
         else Show(new(Due: new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, line.Note)));
     }
+
+    /// <summary>Something from the bank, with what it probably was already filled in.</summary>
+    /// <param name="ruleFirst">Someone wants a rule for it, so that comes before the rest.</param>
+    public void Sort(BankTransaction bank, Suggestion suggestion, bool ruleFirst) => Show(new(Bank: bank, Suggestion: suggestion, RuleFirst: ruleFirst));
 
     public void Open(CategoryTotal total) => Show(new(Category: total));
 

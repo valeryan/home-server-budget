@@ -2,6 +2,8 @@
 @inject SpendingStore Spending
 @inject RuleStore RuleBook
 @inject AuthenticationStateProvider Logins
+@inject Labeling Labeling
+@implements IDisposable
 
 <Drawer Title="@title" Subtitle="@subtitle" OnClose="OnClose">
     @if (Bank is not null)
@@ -31,9 +33,27 @@
             <button type="button" class="sec" disabled="@isBusy" @onclick="KeepAsync">Keep it</button></div>
     }
 
+    @if (Due is not null && likely.Count > 0 && (close > 0 || Due.Date <= View.Today))
+    {
+        <div class="pk">
+            <b>Which payment was it?</b>
+            @foreach (var one in likely.Take(showAll ? likely.Count : close))
+            {
+                <div class="pkr">
+                    <span><b>@one.Description</b><span class="sm mut">@Show.Day(one.Date)@(Math.Abs(one.Amount) == Due.Amount ? ", same amount" : "")</span></span>
+                    <span class="am">@Show.Money(Math.Abs(one.Amount))</span>
+                    <button type="button" class="@(one == likely[0] && Math.Abs(one.Amount) == Due.Amount ? "pri" : "sec")" aria-label="@($"This one, {Show.Money(Math.Abs(one.Amount))} on {Show.Day(one.Date)}")" @onclick="() => OnPick.InvokeAsync((one, Due))">This one</button>
+                </div>
+            }
+            @if (close == 0 && !showAll) { <span class="sm mut">Nothing from the bank looks like it yet.</span> }
+            @if (!showAll && likely.Count > close) { <button type="button" class="lnk" @onclick="() => showAll = true">Show @(likely.Count - close) @(close == 0 ? "" : "more ")from the bank</button> }
+        </div>
+        <b>Not there yet? Record it yourself</b>
+    }
+
     @if (sameId is null)
     {
-        @if (Due is null && settled is null)
+        @if (showDetails && Due is null && settled is null)
         {
             <Choice Label="Type" T="(MoneyType, bool)" Value="(type, isRefund)" ValueChanged="ChangeType" Options="Types" />
         }
@@ -49,12 +69,11 @@
                 }
                 @if (Transaction?.RecordedAmount is { } entered) { <p class="sm mut">You entered @Show.Money(entered). The bank's amount replaced it.</p> }
             </div>
-            @if (amount is > 0 and var now && now != budgeted && next is { } later)
+            @if (HasNewPrice)
             {
                 <div class="fd"><span class="lb">What to budget for it</span>
-                    <Choice Label="What to budget for it" T="NewPrice" Value="Price" ValueChanged="picked => price = picked" Options="@([(NewPrice.Keep, $"Keep {Show.Money(KeptAmount)}"), (NewPrice.NextTime, $"New price from {Show.Day(later.Date)}"), (NewPrice.ThisToo, "This one too")])" />
-                    @if (Price == NewPrice.NextTime) { <span class="sm mut">@(SavedPrice == NewPrice.NextTime ? "This is saved. " : "")It's @Show.Money(now) from @Day(later.Date) on. This one stays at @Show.Money(budgeted), so it still shows as @Show.Money(Math.Abs(now - budgeted)) @(now > budgeted ? "more" : "less").</span> }
-                    else if (Price == NewPrice.ThisToo) { <span class="sm mut">This one is budgeted at @Show.Money(now) too, so it's right on budget.</span> }
+                    <Choice Label="What to budget for it" T="bool" @bind-Value="useNew" Options="@([(false, $"Keep {Show.Money(budgeted)}"), (true, $"Update to {Show.Money(amount!.Value)}")])" />
+                    <span class="sm mut">@(useNew ? "This one and every one after it." : next is { } later && later.Item.TermsOn(later.Scheduled).Amount == amount ? $"It's already {Show.Money(amount.Value)} from {Day(later.Date)} on. Update changes this one too." : "Update changes this one and every one after it.")</span>
                 </div>
             }
         }
@@ -63,6 +82,8 @@
             <div class="fd"><label for="amount">Amount</label><MoneyInput Id="amount" @bind-Value="amount" /></div>
         }
 
+        @if (showDetails)
+        {
         @if (Due is null && settled is null)
         {
             <div class="two">
@@ -151,25 +172,38 @@
         }
 
         <div class="fd"><label for="note">Note</label><textarea id="note" class="in" maxlength="1000" placeholder="Anything you want to remember about this one" @bind="note"></textarea></div>
+        }
 
         @if (CanBeRule)
         {
             <div class="rlb">
-                <b>Save this for</b>
+                <div class="row between">
+                    <b>@(RuleFirst ? "Do this every time" : "Save this for")</b>
+                    @if (Labeling.IsOn && !RuleAgrees) { <button type="button" class="sec" disabled="@isAsking" @onclick="AskAsync">@if (isAsking) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="sparkles" /> }Suggest a rule</button> }
+                </div>
+                @if (isAsking || aiSays is not null) { <p class="sm" role="status">@(isAsking ? "The AI on your server is looking. This takes a few seconds." : aiSays)</p> }
                 @if (RuleAgrees)
                 {
-                    <p class="sm">Future ones too. When the bank says <b>@contains</b>@AmountWords, it's already saved like this by your rule <a href="setup/rules/@linked!.RuleId">@linked.Rule!.Name</a>.</p>
+                    <p class="sm">Future ones too. When the bank says <b>@Show.LooksFor(contains ?? "", smallest, largest, days)</b>, it's already saved like this by your rule <a href="setup/rules/@linked!.RuleId">@linked.Rule!.Name</a>.</p>
                 }
                 else
                 {
-                    <Choice Label="Save this for" T="bool" @bind-Value="asRule" Options="Reach" />
+                    @if (!RuleFirst) { <Choice Label="Save this for" T="bool" @bind-Value="asRule" Options="Reach" /> }
                     @if (!asRule)
                     {
                         <p class="sm">@(linked?.Rule is { } keeps ? $"Only this one changes. The next ones still go to {Goes(keeps)}, by your rule {keeps.Name}." : "Only this one is saved. You're asked again next time.")</p>
                     }
                     else
                     {
-                        <p class="sm">When the bank says <b>@contains</b>@AmountWords, the next ones get the @(IsTransfer ? "accounts and what they count toward" : "payee, category and fund or recurring item") you chose above. The date and note stay with this one.</p>
+                        <div class="rrs">
+                            @Row("text", "Bank says", contains, @<input class="in" aria-label="Text to look for" maxlength="200" @bind="contains" @bind:after="PreviewAsync" />)
+                            @Row("amount", "Amount", Show.Amounts(smallest, largest), @<div class="two">
+                                <MoneyInput Label="Smallest amount" Empty="Any" Value="smallest" ValueChanged="value => { smallest = value; return PreviewAsync(); }" />
+                                <MoneyInput Label="Largest amount" Empty="Any" Value="largest" ValueChanged="value => { largest = value; return PreviewAsync(); }" />
+                            </div>)
+                            @if (HasDueDates) { @Row("date", "Date", Show.NearDue(days), @<DaysPicker Id="days" Value="days" ValueChanged="value => { days = value; return PreviewAsync(); }" />) }
+                            <div class="rr"><span class="mut">Then it's</span><b>@Then</b>@if (!showDetails) { <button type="button" class="lnk" aria-label="Change what it is" @onclick="() => showDetails = true">Change</button> }</div>
+                        </div>
                         @if (linked?.Rule is { } changes)
                         {
                             <p class="sm">@(RuleText.Clean(contains) != changes.Contains ? $"You changed the text to look for, so this makes a new rule and keeps {changes.Name} as it is." : AlsoChanges switch
@@ -179,17 +213,7 @@
                                 var others => $"This changes your rule {changes.Name}, and {others} others it sorted by itself change too.",
                             })</p>
                         }
-                        @if (preview is not null) { <RuleMatches Preview="preview" Except="linked?.Id" /> }
-                        <button type="button" class="lnk" aria-expanded="@(showRule ? "true" : "false")" @onclick="() => showRule = !showRule">@(showRule ? "Hide what it looks for" : "Change what it looks for")</button>
-                        @if (showRule)
-                        {
-                            <div class="fd"><label for="contains">When the bank's text contains</label><input id="contains" class="in" maxlength="200" @bind="contains" @bind:after="PreviewAsync" /></div>
-                            <div class="two">
-                                <div class="fd"><label for="smallest">Smallest amount</label><MoneyInput Id="smallest" Empty="Any" Value="smallest" ValueChanged="value => { smallest = value; return PreviewAsync(); }" /></div>
-                                <div class="fd"><label for="largest">Largest amount</label><MoneyInput Id="largest" Empty="Any" Value="largest" ValueChanged="value => { largest = value; return PreviewAsync(); }" /></div>
-                            </div>
-                            <div class="fd"><label for="rule">Name in your list of rules</label><input id="rule" class="in" maxlength="100" placeholder="@(payee ?? "Name")" @bind="ruleName" /></div>
-                        }
+                        @if (preview is not null) { <RuleMatches Preview="preview" Text="@contains" Except="linked?.Id" NextDue="next?.Date" /> }
                     }
                 }
             </div>
@@ -197,7 +221,8 @@
 
         @if (problem is not null) { <p class="notice bad" role="alert">@problem</p> }
         <div class="act">
-            <button type="button" class="pri" disabled="@isBusy" @onclick="SaveAsync">@(Due is null ? "Save" : $"Save as {Done}")</button>
+            <button type="button" class="pri" disabled="@isBusy" @onclick="() => SaveAsync()">@(Due is null ? "Save" : $"Save as {Done}")</button>
+            @if (RuleFirst && asRule && CanBeRule) { <button type="button" class="sec" disabled="@isBusy" @onclick="() => { asRule = false; return SaveAsync(); }">Just this one</button> }
             @if (Due is not null) { <button type="button" class="sec" @onclick="OnPlan">Change the plan</button> }
         </div>
     }
@@ -258,6 +283,12 @@
     /// <summary>The time a recurring item is due that is being recorded.</summary>
     [Parameter] public Occurrence? Due { get; set; }
 
+    /// <summary>Someone wants a rule for it, so that comes first and the rest stays folded.</summary>
+    [Parameter] public bool RuleFirst { get; set; }
+
+    /// <summary>For something that is due, the bank transaction that paid it.</summary>
+    [Parameter] public EventCallback<(BankTransaction, Occurrence)> OnPick { get; set; }
+
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback OnPlan { get; set; }
     [Parameter] public EventCallback<(string Message, Undo Undo)> OnDone { get; set; }
@@ -281,11 +312,8 @@
     private string? payee, note;
     private string link = "";
 
-    /// <summary>What to do when the price isn't what was budgeted.</summary>
-    private enum NewPrice { Keep, NextTime, ThisToo }
-
-    /// <summary>What someone picked here. Null shows what is saved.</summary>
-    private NewPrice? price;
+    /// <summary>The budget changes to what it really was, for this one and the ones after it.</summary>
+    private bool useNew;
     private List<DraftLine>? lines;
 
     private List<RecurringItem> funds = [];
@@ -299,7 +327,17 @@
     private List<Transaction> waiting = [];
     private List<BankTransaction> unmatched = [];
 
-    private bool showRule, asRule;
+    /// <summary>What the bank has that could have settled what is due. The likeliest first.</summary>
+    private List<BankTransaction> likely = [];
+    private bool showAll, showDetails = true;
+
+    /// <summary>How many of them are close enough in name or amount to show right away.</summary>
+    private int close;
+
+    private bool asRule, isAsking, touched;
+    private string? editing, aiSays;
+    private int? days;
+    private readonly CancellationTokenSource leaving = new();
     private string? ruleName, contains;
     private decimal? smallest, largest;
     private RulePreview? preview;
@@ -315,11 +353,28 @@
         && (IsTransfer || string.IsNullOrWhiteSpace(wanted.Payee) || string.Equals(PayeeOf(rule), wanted.Payee.Trim(), StringComparison.OrdinalIgnoreCase))
         && (IsTransfer && wanted.SpendingFundId is null || rule.CategoryId == wanted.CategoryId) && rule.SpendingFundId == wanted.SpendingFundId && rule.TowardCategoryId == wanted.TowardCategoryId && rule.RecurringItemId == wanted.RecurringItemId
         && (rule.RecurringItemId is not null || rule.OtherAccountId == wanted.OtherAccountId)
-        && !showRule;
+        && !touched;
 
     /// <summary>What else the rule sorted by itself, which a change to it sorts again.</summary>
     private int AlsoChanges => Data.Bank.Where(b => b.RuleId == linked!.RuleId && b.Id != linked.Id && b.TransactionId is not null)
         .Count(b => Data.Transactions.Exists(t => t.Id == b.TransactionId && !t.IsByHand));
+
+    private bool HasDueDates => chosen is { } one && one.Item.TermsOn(one.Date).Schedule.DaysFrom(one.Date) is not null;
+    private string Then
+    {
+        get
+        {
+            if (chosen is { } one) return one.Item.Name;
+            string?[] parts =
+            [
+                IsTransfer ? Show.MoveTo(Data.Accounts.Find(a => a.Id == toId)) : payee?.Trim(),
+                IsTransfer ? null : Data.Categories.Find(c => c.Id == categoryId)?.Name,
+                Data.Items.Find(i => $"l{i.Id}" == link) is { } fund ? $"counts toward {fund.Name}" : Data.Categories.Find(c => c.Id == Toward) is { } aim ? $"set aside for {aim.Name}" : null,
+            ];
+            var words = string.Join(", ", parts.Where(part => !string.IsNullOrEmpty(part)));
+            return words.Length > 0 ? words : "Choose a category above";
+        }
+    }
 
     private string? PayeeOf(Rule rule) => Data.Payees.Find(p => p.Id == rule.PayeeId)?.Name;
     private string Goes(Rule rule) => Data.Items.Find(i => i.Id == (rule.RecurringItemId ?? rule.SpendingFundId))?.Name
@@ -331,10 +386,7 @@
     /// <summary>The time after this one.</summary>
     private Occurrence? next => chosen is not { } one ? null
         : Occurrences.Of(one.Item, Data.Book.CalendarFor(one.Item), one.Scheduled.AddDays(1), one.Scheduled.AddMonths(14)).FirstOrDefault();
-    private decimal? NextAmount => next is { } later ? later.Item.TermsOn(later.Scheduled).Amount : null;
-    private NewPrice SavedPrice => amount == NextAmount && amount != planned ? NewPrice.NextTime : NewPrice.Keep;
-    private NewPrice Price => price ?? SavedPrice;
-    private decimal KeptAmount => (NextAmount == amount ? planned : NextAmount) ?? 0;
+    private bool HasNewPrice => planned is not null && amount is > 0 && amount != planned;
     private string Day(DateOnly date) => date.Year == View.Today.Year ? Show.Day(date) : Show.FullDay(date);
     private decimal Missing => (amount ?? 0) - (lines?.Sum(line => line.Price ?? 0) ?? 0) - (tax ?? 0);
 
@@ -391,6 +443,7 @@
             var item = occurrence.Item;
             (amount, payee, note, categoryId) = (occurrence.Amount, item.Payee?.Name, occurrence.Note, item.CategoryId);
             (fromId, toId) = (item.FromAccountId, item.ToAccountId);
+            FindLikely(occurrence);
             type = item.Kind switch { ItemKind.Income => MoneyType.Income, ItemKind.Transfer => MoneyType.Transfer, _ => MoneyType.Expense };
             title = item.Name;
             subtitle = $"Due {Show.Day(occurrence.Date)}. {Show.Schedule(item.TermsOn(occurrence.Scheduled).Schedule)}.";
@@ -404,7 +457,9 @@
         if (linked is not null)
         {
             contains = linked.Rule?.Contains ?? RuleText.Suggest(linked.Description, linked.Payee);
-            (ruleName, smallest, largest) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount) : (null, Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest);
+            (ruleName, smallest, largest, days) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount, made.DaysFromDue)
+                : (null, Suggestion?.Rule.SmallestAmount, Suggestion?.Rule.LargestAmount, Suggestion?.Rule.DaysFromDue);
+            (asRule, showDetails) = (RuleFirst, !RuleFirst);
         }
         FillLists();
         await PreviewAsync();
@@ -457,7 +512,7 @@
 
     private Task ChangeLink(string next)
     {
-        (link, price) = (next, null);
+        (link, useNew) = (next, false);
         var item = chosen?.Item ?? funds.Concat(intoFunds).FirstOrDefault(fund => $"l{fund.Id}" == link);
         if (item is not null)
         {
@@ -466,9 +521,76 @@
             if (Bank is not null && item.Payee is not null) payee = item.Payee.Name;
         }
         // The bank can write the same for other payments, and then only the amount tells them apart.
-        if (linked is { Rule: null } && !showRule) (smallest, largest) = chosen is { } due ? new Suggester(Data).RangeFor(linked, due.Item) : (Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest);
+        if (linked is { Rule: null } && !touched) FillMarkers();
         return PreviewAsync();
     }
+
+    private void FillMarkers() => (smallest, largest, days) = chosen is { } one
+        ? new Suggester(Data).MarkersFor(linked!, one.Item, contains) is var markers ? (markers.Smallest, markers.Largest, markers.Days) : default
+        : (Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest, null);
+
+    /// <summary>What could have paid something: on its account, the same way, around the day it was due.</summary>
+    private void FindLikely(Occurrence due)
+    {
+        var item = due.Item;
+        var isIn = item.FromAccountId != View.Account.Id && item.ToAccountId == View.Account.Id;
+        var names = new[] { item.Name, item.Payee?.Name }.OfType<string>().Select(RuleText.Clean).Where(name => name.Length >= 4)
+            .Concat(Data.Rules.Where(rule => rule.RecurringItemId == item.Id).Select(rule => rule.Contains)).ToList();
+        var found = Data.Bank.Where(b => b.BankAccount.AccountId == View.Account.Id && SpendingData.IsForReview(b) && b.IsMoneyIn == isIn && SpendingData.Apart(b.Date, due.Date) <= 21)
+            .Select(b => (Bank: b, Off: Math.Abs(Math.Abs(b.Amount) - due.Amount), IsNamed: names.Exists(name => Matcher.Says(b, name))))
+            .OrderBy(one => one.Off > 0).ThenBy(one => !one.IsNamed).ThenBy(one => one.Off).ThenBy(one => SpendingData.Apart(one.Bank.Date, due.Date)).Take(25).ToList();
+        likely = [.. found.Select(one => one.Bank)];
+        close = Math.Min(4, found.TakeWhile(one => one.IsNamed || one.Off == 0
+            || item.Kind == ItemKind.Bill && one.Off <= due.Amount * 0.25m && SpendingData.Apart(one.Bank.Date, due.Date) <= 10).Count());
+    }
+
+    /// <summary>The AI picks the bill and the words. The amounts and the date are worked out here, and nothing is saved.</summary>
+    private async Task AskAsync()
+    {
+        (isAsking, aiSays) = (true, null);
+        try
+        {
+            var (found, text) = await Labeling.SuggestRuleAsync(linked!, due, leaving.Token);
+            var named = found is null && chosen is null && type == MoneyType.Expense && categoryId is null ? await Labeling.NameAsync(linked!, Data.Categories, leaving.Token) : null;
+            (contains, editing, asRule, touched) = (text, null, true, linked!.Rule is not null);
+            if (found is not null) await ChangeLink(Key(found));
+            else if (named is { } name)
+            {
+                payee = Data.Payees.Find(p => Suggester.IsSame(p.Name, name.Payee))?.Name ?? name.Payee;
+                ChangeCategory(name.Category.Id);
+            }
+            FillMarkers();
+            await PreviewAsync();
+            aiSays = $"{(found is not null ? $"The AI thinks this is {found.Item.Name}." : named is not null ? "The AI thinks this isn't one of your bills, and named it." : chosen is not null ? $"The AI didn't find a better bill, so it stays {chosen.Item.Name}." : "The AI didn't find a bill this pays, so it stays what you chose.")} Nothing is saved until you press Save.";
+        }
+        catch (LabelerProblem reason)
+        {
+            aiSays = $"{reason.Message} You can still set the rule up yourself.";
+        }
+        catch (OperationCanceledException)
+        {
+            // The panel was closed.
+        }
+        finally
+        {
+            isAsking = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        leaving.Cancel();
+        leaving.Dispose();
+    }
+
+    private RenderFragment Row(string key, string label, string? value, RenderFragment edit) => __builder =>
+    {
+        <div class="rr @(editing == key ? "ed" : "")">
+            <span class="mut">@label</span>
+            @if (editing == key) { @edit } else { <b>@value</b> }
+            <button type="button" class="lnk" aria-label="@($"{(editing == key ? "Done with" : "Change")} {label.ToLowerInvariant()}")" @onclick="() => (editing, touched) = (editing == key ? null : key, true)">@(editing == key ? "Done" : "Change")</button>
+        </div>
+    };
 
     private void ChangeCategory(int? id)
     {
@@ -486,15 +608,6 @@
         if (lines.Count == 0) lines = null;
     }
 
-    private string AmountWords => (smallest, largest) switch
-    {
-        (null, null) => "",
-        ({ } low, { } high) when low == high => $" for {Show.Money(low)}",
-        ({ } low, { } high) => $", {Show.Money(low)} to {Show.Money(high)}",
-        ({ } low, null) => $", {Show.Money(low)} or more",
-        (null, { } high) => $", up to {Show.Money(high)}",
-    };
-
     private int? Toward => link.StartsWith('c') ? Id(link[1..]) : null;
 
     private RuleForm Rule
@@ -503,7 +616,7 @@
         {
             var ends = IsTransfer ? MoneyType.Transfer : fromId is null || type == MoneyType.Income ? MoneyType.Income : MoneyType.Expense;
             return new(ruleName, contains, ends, smallest, largest, IsTransfer ? null : payee, categoryId, chosen?.Item.Id,
-                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, Toward);
+                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, Toward, HasDueDates ? days : null);
         }
     }
 
@@ -515,11 +628,8 @@
     private Task SaveAsync()
     {
         var isRule = asRule && CanBeRule && !RuleAgrees;
-        // Only a new choice changes the plan. Opening and saving again leaves it alone.
-        var newPrice = planned is not null && amount is > 0 && amount != planned && Price != SavedPrice ? Price : (NewPrice?)null;
-        var later = next;
-        var said = newPrice is null || later is null ? "" : newPrice == NewPrice.Keep ? $" {later.Item.Name} is budgeted at {Show.Money(KeptAmount)} again."
-            : $" {later.Item.Name} is budgeted at {Show.Money(amount!.Value)} from {Day(newPrice == NewPrice.ThisToo ? chosen!.Date : later.Date)} on.";
+        var newAmount = HasNewPrice && useNew ? amount : null;
+        var said = newAmount is { } now ? $" {chosen!.Item.Name} is budgeted at {Show.Money(now)} from {Day(chosen.Date)} on." : "";
         return RunAsync(async () =>
         {
             var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
@@ -528,8 +638,7 @@
                 categoryId, lines is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
                 lines?.Select(line => new LineForm(line.Name, line.Price, line.IsTaxed,
                     line.Toward.StartsWith('c') ? Id(line.Toward[1..]) : null, line.Toward.StartsWith('l') ? Id(line.Toward[1..]) : null)).ToList(),
-                tax, newPrice switch { null => null, NewPrice.Keep => KeptAmount, _ => amount }, isRule ? Rule : null, lines is null ? Toward : null,
-                later?.Scheduled, newPrice == NewPrice.ThisToo), user);
+                tax, newAmount, isRule ? Rule : null, lines is null ? Toward : null), user);
         }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
     }
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomeBudget.Budgeting;
 
 namespace HomeBudget.Suggestions;
 
@@ -89,6 +90,56 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
     public async Task<LabelAnswer?> AskAsync(LabelQuestion question, IReadOnlyList<string> categories, CancellationToken stop)
     {
         var names = new JsonArray([.. categories.Select(name => JsonValue.Create(name))]);
+        return await ChatAsync(new JsonObject
+        {
+            ["payee"] = new JsonObject { ["type"] = "string", ["maxLength"] = 40 },
+            ["category"] = new JsonObject { ["enum"] = names },
+            ["kind"] = new JsonObject { ["enum"] = new JsonArray("bill", "everyday") },
+        }, Messages(question, categories), question.Again ? 0.8 : 0, said =>
+        {
+            var payee = string.Join(' ', ((string?)said?["payee"] ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            var category = (string?)said?["category"];
+            if (payee.Length is 0 or > 100 || !payee.Any(char.IsLetterOrDigit) || category is null || !categories.Contains(category)) return null;
+            return new LabelAnswer(payee, category, (string?)said?["kind"] == "bill");
+        }, stop);
+    }
+
+    public Task<RuleAnswer?> AskForRuleAsync(RuleQuestion question, CancellationToken stop)
+    {
+        const string none = "None of these";
+        // Numbered, because two bills can have one name.
+        var bills = question.Bills.Select((bill, i) => $"{i + 1}. {bill}").ToList();
+        var numbers = new JsonArray([.. bills.Select((_, i) => JsonValue.Create($"{i + 1}")), JsonValue.Create(none)]);
+        var messages = new JsonArray(Say("system", """
+            You match one bank payment to the bill it paid, for a household budget. Reply with JSON only.
+            bill: the number of the one bill from the list that this payment most likely is, or "None of these". Compare the name, the amount and the date. The bank can have it a few days after it was due. A payment service such as PayPal, Venmo or Apple doesn't say which company was paid, so go by the amount and the date there. If the text names another company, or the amount is far off, it's "None of these".
+            words: the part of the bank's text that will be the same next time, which is the name of the company or service. Copy it exactly. Leave out the bank's own wording such as "Electronic Withdrawal", and order numbers, dates, store numbers, cities and card numbers.
+            """));
+        Example($"{Pull}PAYPAL / 260914QX71 - PURCHASE", 24.99m, new(2026, 9, 14), ["Cloud backup, $24.99, due Sep 12", "Water, $61.00, due Sep 15"], "1", "PAYPAL");
+        Example($"{Pull}DUKE ENRGY / WEB PAY 0091", 131.08m, new(2026, 5, 6), ["Rent, $1,200.00, due May 1", "Power, $125.00, due May 5"], "2", "DUKE ENRGY");
+        Example($"{Shop}STARBUCKS / #1182 MAPLETON USUS{Card}", 6.35m, new(2026, 5, 6), ["Netflix, $17.99, due May 7", "Power, $125.00, due May 5"], none, "STARBUCKS");
+        messages.Add(Say("user", Ask(question.Text, question.Amount, question.Date, bills)));
+
+        return ChatAsync(new JsonObject
+        {
+            ["bill"] = new JsonObject { ["enum"] = numbers },
+            ["words"] = new JsonObject { ["type"] = "string", ["maxLength"] = 60 },
+        }, messages, 0, said => said?["bill"] is { } bill && said["words"] is { } words
+            ? new RuleAnswer(int.TryParse((string?)bill, out var number) && number >= 1 && number <= bills.Count ? number - 1 : null, ((string?)words ?? "").Trim()) : null, stop);
+
+        void Example(string text, decimal amount, DateOnly date, string[] due, string bill, string words)
+        {
+            messages.Add(Say("user", Ask(text, amount, date, due.Select((one, i) => $"{i + 1}. {one}"))));
+            messages.Add(Say("assistant", new JsonObject { ["bill"] = bill, ["words"] = words }.ToJsonString()));
+        }
+
+        static string Ask(string text, decimal amount, DateOnly date, IEnumerable<string> due) =>
+            $"Bank text: {text}\nAmount: {Show.Money(amount)}\nDate: {Show.Day(date)}\nBills:\n{string.Join('\n', due)}";
+    }
+
+    /// <summary>Asks for an answer of a certain shape. Null when it isn't one.</summary>
+    private async Task<T?> ChatAsync<T>(JsonObject shape, JsonArray messages, double temperature, Func<JsonNode?, T?> read, CancellationToken stop) where T : class
+    {
         var body = new JsonObject
         {
             ["model"] = model,
@@ -98,27 +149,18 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
             ["format"] = new JsonObject
             {
                 ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["payee"] = new JsonObject { ["type"] = "string", ["maxLength"] = 40 },
-                    ["category"] = new JsonObject { ["enum"] = names },
-                    ["kind"] = new JsonObject { ["enum"] = new JsonArray("bill", "everyday") },
-                },
-                ["required"] = new JsonArray("payee", "category", "kind"),
+                ["required"] = new JsonArray([.. shape.Select(part => JsonValue.Create(part.Key))]),
+                ["properties"] = shape,
                 ["additionalProperties"] = false,
             },
-            ["options"] = new JsonObject { ["temperature"] = question.Again ? 0.8 : 0, ["num_predict"] = 120 },
-            ["messages"] = Messages(question, categories),
+            ["options"] = new JsonObject { ["temperature"] = temperature, ["num_predict"] = 120 },
+            ["messages"] = messages,
         };
         using var answer = await SendAsync("chat", body, TimeSpan.FromMinutes(2), stop);
         if (!answer.IsSuccessStatusCode) throw Trouble(answer.StatusCode);
         try
         {
-            var said = JsonNode.Parse((string?)JsonNode.Parse(await answer.Content.ReadAsStringAsync(stop))?["message"]?["content"] ?? "");
-            var payee = string.Join(' ', ((string?)said?["payee"] ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            var category = (string?)said?["category"];
-            if (payee.Length is 0 or > 100 || !payee.Any(char.IsLetterOrDigit) || category is null || !categories.Contains(category)) return null;
-            return new(payee, category, (string?)said?["kind"] == "bill");
+            return read(JsonNode.Parse((string?)JsonNode.Parse(await answer.Content.ReadAsStringAsync(stop))?["message"]?["content"] ?? ""));
         }
         catch (Exception problem) when (problem is JsonException or InvalidOperationException or FormatException)
         {

@@ -14,16 +14,13 @@ public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? Category
 /// <param name="ToAccountId">For a transfer, null means an account that isn't tracked, which makes it an expense.</param>
 /// <param name="ItemId">The bill, income or transfer it settles, together with <paramref name="Scheduled"/>.</param>
 /// <param name="Lines">How it's split. Null when it isn't.</param>
-/// <param name="NextAmount">What to budget for the item from the next time on. Null to leave it.</param>
-/// <param name="NextFrom">The next time it's due.</param>
-/// <param name="IsForThisToo">Budget the new amount for this time as well.</param>
+/// <param name="NewAmount">What to budget for the item from this time on. Null to leave it.</param>
 /// <param name="TowardId">For money coming in, the expense category it will be spent on.</param>
 /// <param name="Rule">Also save this as a rule.</param>
 public record TransactionForm(
     int? Id, int? BankId, MoneyType Type, DateOnly? Date, decimal? Amount, int? FromAccountId, int? ToAccountId, string? Payee = null,
     int? CategoryId = null, int? FundId = null, int? ItemId = null, DateOnly? Scheduled = null, string? Notes = null,
-    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NextAmount = null, RuleForm? Rule = null, int? TowardId = null,
-    DateOnly? NextFrom = null, bool IsForThisToo = false);
+    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NewAmount = null, RuleForm? Rule = null, int? TowardId = null);
 
 /// <summary>Records and changes spending. Everything it does can be undone with what it returns.</summary>
 public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock clock, BudgetChanges changes)
@@ -84,7 +81,9 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         var linked = bank ?? transaction.BankTransactions.FirstOrDefault();
         var existing = linked?.Rule;
         var isSame = existing is not null && form.Rule.Contains is not null && RuleText.Clean(form.Rule.Contains) == existing.Contains;
-        var rule = await RuleStore.SaveAsync(db, undo, isSame ? existing!.Id : null, form.Rule, before: existing);
+        // One that a person was asked about anyway can still have a rule that would take the next ones first.
+        var before = existing ?? (linked is null ? null : (await SpendingData.LoadAsync(db)).Rules.Find(rule => !rule.IsOff && Matcher.Fits(rule, linked)));
+        var rule = await RuleStore.SaveAsync(db, undo, isSame ? existing!.Id : null, form.Rule, before);
         if (linked is not null) linked.Rule = rule;
         await undo.SaveAsync(db);
         await RuleStore.RunAsync(db, undo);
@@ -105,17 +104,12 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         if (await db.Transactions.AnyAsync(t => t.Id != transaction.Id && t.RecurringItemId == itemId && t.Scheduled == scheduled))
             throw new SetupProblem($"{item.Name} for {Show.Day(scheduled)} is already recorded.");
         (transaction.RecurringItemId, transaction.Scheduled) = (itemId, scheduled);
-        if (form.NextAmount is not (> 0 and var next)) return;
-        if (form.IsForThisToo)
-        {
-            item.ChangeAmount(scheduled, next);
-            if (item.Changes.Find(c => c.Scheduled == scheduled) is { Amount: not null } change)
-            {
-                change.Amount = null;
-                if (change is { Date: null, Note: null }) item.Changes.Remove(change);
-            }
-        }
-        item.ChangeAmount(form.NextFrom ?? scheduled.AddDays(1), next);
+        if (form.NewAmount is not (> 0 and var now)) return;
+        item.ChangeAmount(scheduled, now);
+        foreach (var later in item.Terms.Where(terms => terms.From > scheduled)) later.Amount = now;
+        if (item.Changes.Find(c => c.Scheduled == scheduled) is not { Amount: not null } change) return;
+        change.Amount = null;
+        if (change is { Date: null, Note: null }) item.Changes.Remove(change);
     }
 
     private static async Task SetLinesAsync(BudgetDb db, Transaction transaction, TransactionForm form)

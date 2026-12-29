@@ -7,13 +7,16 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeBudget.Rules;
 
 /// <param name="Payee">A name. A new one is added to the list.</param>
+/// <param name="DaysFromDue">For something recurring, how close to its due date it has to be.</param>
 public record RuleForm(
     string? Name, string? Contains, MoneyType Type, decimal? SmallestAmount = null, decimal? LargestAmount = null, string? Payee = null,
-    int? CategoryId = null, int? RecurringItemId = null, int? SpendingFundId = null, int? OtherAccountId = null, int? TowardCategoryId = null);
+    int? CategoryId = null, int? RecurringItemId = null, int? SpendingFundId = null, int? OtherAccountId = null, int? TowardCategoryId = null,
+    int? DaysFromDue = null);
 
 /// <param name="Waiting">Need review now, so the rule would sort them.</param>
 /// <param name="Sorted">Already sorted, or from before the first budget. Saving leaves them alone.</param>
-public record RulePreview(IReadOnlyList<BankTransaction> Waiting, IReadOnlyList<BankTransaction> Sorted);
+/// <param name="Left">The bank writes the same for these, but the amount or the date isn't right.</param>
+public record RulePreview(IReadOnlyList<BankTransaction> Waiting, IReadOnlyList<BankTransaction> Sorted, IReadOnlyList<BankTransaction> Left);
 
 /// <summary>Saves rules and runs them.</summary>
 public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges changes)
@@ -30,7 +33,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
     /// <summary>What a rule would match, without saving it.</summary>
     public async Task<RulePreview> PreviewAsync(int? id, RuleForm form)
     {
-        if (RuleText.Clean(form.Contains).Length < 3) return new([], []);
+        if (RuleText.Clean(form.Contains).Length < 3) return new([], [], []);
         await using var db = await databases.CreateDbContextAsync();
         return Preview(await SpendingData.LoadAsync(db), form);
     }
@@ -40,11 +43,13 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
     {
         var rule = new Rule
         {
-            Name = "", Contains = form.Contains!, Type = form.Type, SmallestAmount = form.SmallestAmount, LargestAmount = form.LargestAmount,
+            Name = "", Contains = form.Contains!, Type = form.Type, SmallestAmount = form.SmallestAmount, LargestAmount = form.LargestAmount, DaysFromDue = form.DaysFromDue,
             RecurringItem = data.Items.Find(item => item.Id == form.RecurringItemId), OtherAccountId = form.OtherAccountId,
         };
-        var fits = data.Bank.Where(b => !b.IsPending && b.BankAccount.AccountId is not null && Matcher.Fits(rule, b)).Reverse().ToList();
-        return new([.. fits.Where(SpendingData.IsForReview)], [.. fits.Where(b => !SpendingData.IsForReview(b))]);
+        var anything = new Rule { Name = "", Contains = rule.Contains, Type = rule.Type, RecurringItem = rule.RecurringItem, OtherAccountId = rule.OtherAccountId };
+        var same = data.Bank.Where(b => !b.IsPending && b.BankAccount.AccountId is not null && Matcher.Fits(anything, b)).Reverse().ToList();
+        var fits = same.Where(b => Matcher.Fits(rule, b)).ToList();
+        return new([.. fits.Where(SpendingData.IsForReview)], [.. fits.Where(b => !SpendingData.IsForReview(b))], [.. same.Except(fits)]);
     }
 
     public async Task<int> SaveAsync(int? id, RuleForm form)
@@ -68,6 +73,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
         var contains = RuleText.Clean(form.Contains);
         if (contains.Length < 3) throw new SetupProblem("Enter at least 3 letters of what the bank says.");
         if (contains.Length > 200) throw new SetupProblem("That's too long to look for. Use the part that stays the same each time.");
+        if (form.DaysFromDue is < 0 or > 31) throw new SetupProblem("Choose between 0 and 31 days from the due date.");
         if (form.SmallestAmount > form.LargestAmount) throw new SetupProblem("The smallest amount is more than the largest one.");
 
         var item = form.RecurringItemId is { } itemId ? await db.RecurringItems.FindAsync(itemId) ?? throw Gone() : null;
@@ -100,6 +106,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
         rule.CategoryId = category;
         rule.TowardCategoryId = toward;
         rule.RecurringItemId = item?.Id;
+        rule.DaysFromDue = item is null ? null : form.DaysFromDue;
         rule.SpendingFundId = item is null ? form.SpendingFundId : null;
         rule.OtherAccountId = type == MoneyType.Transfer && item is null ? form.OtherAccountId : null;
 

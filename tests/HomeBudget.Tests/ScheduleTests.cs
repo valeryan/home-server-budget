@@ -69,4 +69,16 @@ public class ScheduleTests
             Assert.Equal(whole, pieces);
         }
     }
+
+    [Theory]
+    [InlineData(Repeats.Yearly, "2026-12-20", "2025-12-22", 2)]
+    [InlineData(Repeats.Yearly, "2026-12-30", "2028-01-02", 3)]
+    [InlineData(Repeats.Yearly, "2028-02-29", "2026-02-28", 0)]
+    [InlineData(Repeats.Monthly, "2026-12-30", "2026-11-02", 3)]
+    [InlineData(Repeats.EveryThreeMonths, "2026-12-20", "2026-11-20", 30)]
+    [InlineData(Repeats.EveryTwoWeeks, "2026-12-18", "2026-12-02", 2)]
+    [InlineData(Repeats.EveryBudget, "2026-12-18", "2026-12-18", null)]
+    [InlineData(Repeats.NoSchedule, "2026-12-18", "2026-12-18", null)]
+    public void Knows_how_far_a_day_is_from_the_nearest_due_date(Repeats repeats, string first, string day, int? days) =>
+        Assert.Equal(days, On(repeats, first).DaysFrom(D(day)));
 }

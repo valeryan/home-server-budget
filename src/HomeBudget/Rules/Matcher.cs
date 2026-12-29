@@ -41,8 +41,15 @@ public class Matcher(SpendingData data)
         if (rule.Type == MoneyType.Expense && bank.IsMoneyIn || rule.Type == MoneyType.Income && !bank.IsMoneyIn) return false;
         if (rule.Type == MoneyType.Transfer && rule.OtherAccountId == bank.BankAccount.AccountId) return false;
 
-        return Says(bank, rule.Contains);
+        return Says(bank, rule.Contains) && IsInTime(rule.RecurringItem, rule.DaysFromDue, bank.Date);
     }
+
+    /// <summary>Whether a day is close enough to when something is due. One without due dates can come any day.</summary>
+    public static bool IsInTime(RecurringItem? item, int? days, DateOnly day) => item is null || days is null || !(DaysFromDue(item, day) > days);
+
+    /// <summary>How far a day is from the nearest time an item is due, moved ones too. Null if it has no due dates of its own.</summary>
+    public static int? DaysFromDue(RecurringItem item, DateOnly day) => item.TermsOn(day).Schedule.DaysFrom(day) is not { } usual ? null
+        : item.Changes.Select(change => change.Date).OfType<DateOnly>().Select(moved => SpendingData.Apart(moved, day)).Append(usual).Min();
 
     /// <summary>Whether what the bank sent has some text in it.</summary>
     public static bool Says(BankTransaction bank, string text)

@@ -479,6 +479,9 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("DaysFromDue")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsOff")
                         .HasColumnType("INTEGER");
 

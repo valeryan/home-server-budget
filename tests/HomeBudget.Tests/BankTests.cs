@@ -374,6 +374,15 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
             Asked.Add(question);
             return Task.FromResult(Knows.GetValueOrDefault(question.Name ?? ""));
         }
+
+        public RuleAnswer? Rule { get; set; }
+        public RuleQuestion? AskedForRule { get; private set; }
+
+        public Task<RuleAnswer?> AskForRuleAsync(RuleQuestion question, CancellationToken stop)
+        {
+            AskedForRule = question;
+            return Task.FromResult(Rule);
+        }
     }
 
     private readonly FakeAi ai = new();
@@ -1090,30 +1099,19 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
-    public async Task Next_time_changes_the_budget_from_the_next_due_date_on()
+    public async Task A_new_price_changes_the_budget_from_that_time_on()
     {
         await ConnectAsync();
-        var power = await BillAsync("Power", 140, "2026-12-22");
-        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 150, checking, null, null, utilities, ItemId: power, Scheduled: D("2026-12-22"), NextAmount: 150), "Kat");
-        Assert.Equal(140, (await ViewAsync()).Budget.Lines.Single().Planned);
-        Assert.Equal(150, (await ViewAsync("2027-01-20")).Budget.Lines.Single().Planned);
-    }
-
-    [Fact]
-    public async Task A_new_price_can_be_for_this_time_too_and_can_be_taken_back()
-    {
-        await ConnectAsync();
-        var power = await BillAsync("Power", 140, "2026-12-22");
-        TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-22"), 150, checking, null, null, utilities, ItemId: power, Scheduled: D("2026-12-22"), NextAmount: 150, NextFrom: D("2027-01-22"));
+        var power = await BillAsync("Power", 140, "2026-11-22");
+        // A different price was already planned for later. The newest one replaces it.
+        await spending.PlanAsync(power, D("2027-01-22"), 145, D("2027-01-22"), null, fromNowOn: true);
+        TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-22"), 150, checking, null, null, utilities, ItemId: power, Scheduled: D("2026-12-22"));
         await spending.SaveAsync(form, "Kat");
-        form = form with { Id = (await spending.LoadAsync()).Transactions.Single().Id };
+        Assert.Equal((140m, 145m), await Planned());
 
-        await spending.SaveAsync(form with { NextAmount = null }, "Kat");
-        Assert.Equal((140m, 150m), await Planned());
-        await spending.SaveAsync(form with { NextAmount = 140 }, "Kat");
-        Assert.Equal((140m, 140m), await Planned());
-        await spending.SaveAsync(form with { IsForThisToo = true }, "Kat");
+        await spending.SaveAsync(form with { Id = (await spending.LoadAsync()).Transactions.Single().Id, NewAmount = 150 }, "Kat");
         Assert.Equal((150m, 150m), await Planned());
+        Assert.Equal(140, (await spending.LoadAsync()).Items.Single(item => item.Id == power).TermsOn(D("2026-11-22")).Amount);
 
         async Task<(decimal, decimal)> Planned() => ((await ViewAsync()).Budget.Lines.Single().Planned, (await ViewAsync("2027-01-20")).Budget.Lines.Single().Planned);
     }
@@ -1233,7 +1231,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await BillAsync("Power", 90, "2026-12-21");
 
         var suggestion = await SuggestedAsync("yearly");
-        Assert.Equal((games, "PAYSERVICE", 36m, 44m), (suggestion.Due!.Item.Id, suggestion.Rule.Contains, suggestion.Rule.SmallestAmount!.Value, suggestion.Rule.LargestAmount!.Value));
+        Assert.Equal((games, "PAYSERVICE", 30m, 50m, 5), (suggestion.Due!.Item.Id, suggestion.Rule.Contains, suggestion.Rule.SmallestAmount!.Value, suggestion.Rule.LargestAmount!.Value, suggestion.Rule.DaysFromDue!.Value));
+        Assert.Equal("Same amount, and 2 days after it was due on Dec 20.", suggestion.WhyDue);
         // Nothing else has this text, so it can cost anything.
         Assert.Equal((null, null), ((await SuggestedAsync("power")).Rule.SmallestAmount, (await SuggestedAsync("power")).Rule.LargestAmount));
 
@@ -1255,10 +1254,61 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Null((await BankAsync("new")).TransactionId);
         var suggestion = await SuggestedAsync("new");
         Assert.Equal(games, suggestion.Due?.Item.Id);
-        Assert.Contains("The price is $50.00 this time.", suggestion.Reason);
+        Assert.StartsWith("It's $50.00, and you budgeted $40.00.", suggestion.WhyDue);
         // More than a week from the day it's due, the text alone says too little.
         Assert.Null((await SuggestedAsync("late")).Due);
-        // Another one is so close in price that only the exact amount will do.
-        Assert.Equal((50m, 50m), (suggestion.Rule.SmallestAmount!.Value, suggestion.Rule.LargestAmount!.Value));
+        // Another one is close in price, and the date tells them apart.
+        Assert.Equal((37m, 63m, 5), (suggestion.Rule.SmallestAmount!.Value, suggestion.Rule.LargestAmount!.Value, suggestion.Rule.DaysFromDue!.Value));
+    }
+
+    [Fact]
+    public async Task A_rule_can_look_for_the_date_something_is_due()
+    {
+        const string text = "ELECTRONIC WITHDRAWAL PAYSERVICE / INSTANT TRANSFER - PURCHASE";
+        await ConnectAsync(Sent("before", "2026-11-20", -40, text), Sent("near", "2026-12-24", -40, text), Sent("far", "2026-12-27", -40, text));
+        var games = await YearlyAsync("Games", 40, "2026-12-20");
+        RuleForm form = new("Games", "payservice", MoneyType.Expense, 30, 50, RecurringItemId: games, DaysFromDue: 5);
+
+        var preview = await rules.PreviewAsync(null, form);
+        Assert.Equal(("near", "", "far, before"), (Ids(preview.Waiting), Ids(preview.Sorted), Ids(preview.Left)));
+        await Assert.ThrowsAsync<SetupProblem>(() => rules.SaveAsync(null, form with { DaysFromDue = 40 }));
+        await rules.SaveAsync(null, form);
+        Assert.Equal(games, (await spending.LoadAsync()).Bank.Single(b => b.ExternalId == "near").Transaction?.RecurringItemId);
+        Assert.Null((await BankAsync("far")).TransactionId);
+
+        // One moved to another day is looked for there too, and without anything recurring there is no due date.
+        var item = (await spending.LoadAsync()).Items.Single(i => i.Id == games);
+        Assert.False(Matcher.IsInTime(item, 5, D("2027-01-02")));
+        item.ChangeFor(D("2026-12-20")).Date = D("2027-01-01");
+        Assert.True(Matcher.IsInTime(item, 5, D("2027-01-02")));
+        await rules.SaveAsync(null, new("Other", "elsewhere", MoneyType.Expense, CategoryId: utilities, DaysFromDue: 5));
+        Assert.Null((await spending.LoadAsync()).Rules.Single(rule => rule.Name == "Other").DaysFromDue);
+
+        static string Ids(IEnumerable<BankTransaction> bank) => string.Join(", ", bank.Select(b => b.ExternalId));
+    }
+
+    [Fact]
+    public async Task The_ai_picks_a_bill_and_words_and_nothing_it_makes_up_is_used()
+    {
+        await ConnectAsync(Sent("yearly", "2026-12-22", -40, "ELECTRONIC WITHDRAWAL PAYSERVICE / 261221ABCD1N - PURCHASE"));
+        await YearlyAsync("Games", 40, "2026-12-20");
+        await BillAsync("Rent", 900, "2026-12-21");
+        var data = await spending.LoadAsync();
+        var bank = data.Bank.Single();
+        List<Occurrence> due = [.. data.Items.SelectMany(item => data.Open(item, bank.Date, 35)).OrderBy(one => one.Item.Name)];
+
+        async Task<(string?, string)> Ask(int? bill, string words)
+        {
+            ai.Rule = new(bill, words);
+            var (found, text) = await Labeling().SuggestRuleAsync(bank, due, default);
+            return (found?.Item.Name, text);
+        }
+        Assert.Equal(("Games", "PAYSERVICE"), await Ask(0, "PayService"));
+        Assert.Equal("Games, $40.00, due Dec 20", ai.AskedForRule!.Bills[0]);
+        // A bill for far more, words the bank didn't write, and an order number that is different every time.
+        Assert.Equal((null, "PAYSERVICE"), await Ask(1, "Game Company"));
+        Assert.Equal((null, "PAYSERVICE"), await Ask(null, "PAYSERVICE / 261221ABCD1N"));
+        ai.Rule = null;
+        Assert.Equal((null, "PAYSERVICE"), await Labeling().SuggestRuleAsync(bank, due, default));
     }
 }

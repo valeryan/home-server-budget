@@ -1,0 +1,13 @@
+@* How close to its due date something recurring has to be, for a rule. *@
+<select id="@Id" class="in" value="@Value" @onchange="change => ValueChanged.InvokeAsync(int.TryParse(change.Value as string, out var days) ? days : null)">
+    <option value="">@Show.NearDue(null)</option>
+    @foreach (var days in Choices.Append(Value ?? 5).Distinct().Order()) { <option value="@days">@Show.NearDue(days)</option> }
+</select>
+
+@code {
+    private static readonly int[] Choices = [0, 1, 2, 3, 5, 7, 10, 14];
+
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public int? Value { get; set; }
+    [Parameter] public EventCallback<int?> ValueChanged { get; set; }
+}

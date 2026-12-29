@@ -31,8 +31,7 @@ else if (loaded)
                     <option value="@MoneyType.Transfer">Payment or transfer: money between your accounts</option>
                 </select>
             </div>
-            @if (preview is not null) { <RuleMatches Preview="preview" /> }
-        </fieldset>
+            </fieldset>
         <fieldset>
             <legend>Then</legend>
             <div class="fd">
@@ -42,6 +41,10 @@ else if (loaded)
                     @foreach (var item in items.Where(i => i.Kind == Kind && (i.EndsOn is null || i.EndsOn >= Clock.Today || i.Id == rule?.RecurringItemId))) { <option value="@item.Id">@item.Name</option> }
                 </select>
             </div>
+            @if (HasDueDates)
+            {
+                <div class="fd"><label for="days">The bank's date</label><DaysPicker Id="days" Value="days" ValueChanged="value => { days = value; return PreviewAsync(); }" /></div>
+            }
             @if (type == MoneyType.Transfer && itemId is null)
             {
                 <div class="fd">
@@ -85,6 +88,7 @@ else if (loaded)
                 </div>
             }
         </fieldset>
+        @if (preview is not null) { <RuleMatches Preview="preview" Text="@contains" /> }
         @if (rule is not null) { <p class="sm mut">Saving sorts again what this rule sorted by itself. Anything someone changed stays as it is.</p> }
         <Notice Problem="@Problem" Done="@Done" />
         <div class="act">
@@ -130,10 +134,11 @@ else if (loaded)
     private bool isRefund;
     private bool IsIncome => type == MoneyType.Income && !isRefund;
     private decimal? smallest, largest;
-    private int? itemId, fundId, otherId, categoryId, towardId;
+    private int? itemId, fundId, otherId, categoryId, towardId, days;
+    private bool HasDueDates => items.Find(i => i.Id == itemId) is { } item && item.LatestTerms.Schedule.DaysFrom(Clock.Today) is not null;
 
     private ItemKind Kind => type switch { MoneyType.Income => ItemKind.Income, MoneyType.Transfer => ItemKind.Transfer, _ => ItemKind.Bill };
-    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId, towardId);
+    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId, towardId, HasDueDates ? days : null);
 
     protected override Task OnParametersSetAsync() => LoadAsync();
 
@@ -148,6 +153,7 @@ else if (loaded)
         {
             (name, contains, type, smallest, largest, payee) = (rule.Name, rule.Contains, rule.Type, rule.SmallestAmount, rule.LargestAmount, rule.Payee?.Name);
             (itemId, fundId, otherId, categoryId, towardId) = (rule.RecurringItemId, rule.SpendingFundId, rule.OtherAccountId, rule.CategoryId, rule.TowardCategoryId);
+            days = rule.DaysFromDue;
             isRefund = type == MoneyType.Income && categories.Find(c => c.Id == categoryId) is { IsIncome: false };
             await PreviewAsync();
         }

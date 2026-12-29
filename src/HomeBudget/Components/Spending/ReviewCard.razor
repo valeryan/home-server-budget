@@ -9,7 +9,7 @@
     </div>
     @if (IsOpen)
     {
-        <p class="sm mut">Say what each one was and save it. Choose "Future ones too" when the next ones should be sorted the same way.</p>
+        <p class="sm mut">Say what each one was and save it. "Every time" and "Future ones too" sort the next ones the same way by themselves.</p>
         @foreach (var line in lines)
         {
             <article class="nb" @key="line">
@@ -34,6 +34,20 @@
                         <p class="hint">Your rule <b>@rule.Name</b> fits, but @(rule.RecurringItem?.Name ?? "it") isn't due around then or is already paid.</p>
                     }
                     var suggestion = suggester!.For(bank);
+                    if (suggestion is { IsElsewhere: false, IsComplete: true, Due: { } bill })
+                    {
+                        var more = Others(bank, suggestion);
+                        <div class="sug ask"><h3>Is this @bill.Item.Name?</h3><p>@suggestion.WhyDue</p></div>
+                        <div class="act">
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Yes, every time</button>
+                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Yes, just this one</button>
+                            <button type="button" class="lnk" @onclick="() => OnSort.InvokeAsync((bank, suggester!.For(suggestion.Pattern), false))">Something else</button>
+                        </div>
+                        <p class="sm mut">Every time: the bank says <b>@Show.LooksFor(suggestion.Rule.Contains!, suggestion.Rule.SmallestAmount, suggestion.Rule.LargestAmount, suggestion.Rule.DaysFromDue)</b>.@(more == 0 ? "" : more == 1 ? " It also sorts 1 other that's waiting." : $" It also sorts {more} others that are waiting.")
+                            <button type="button" class="lnk txt" aria-label="Change the rule for @bill.Item.Name" @onclick="() => OnSort.InvokeAsync((bank, suggestion, true))">Change</button></p>
+                    }
+                    else
+                    {
                     <SuggestionBox Suggestion="suggestion" HasFailed="suggester.LabelFor(suggestion.Pattern)?.Failed == true" />
                     @if (suggestion.IsElsewhere)
                     {
@@ -50,11 +64,12 @@
                             <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Future ones too</button>
                             <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
                         </div>
-                        <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? suggestion.Due is null ? "Nothing else that's waiting fits." : "It sorts nothing else that's waiting." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
+                        <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? "Nothing else that's waiting fits." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
                     }
                     else
                     {
                         <div class="act"><button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Fill it in</button></div>
+                    }
                     }
                 }
             </article>
@@ -69,6 +84,9 @@
     [Parameter] public bool IsBusy { get; set; }
     [Parameter] public EventCallback<bool> IsOpenChanged { get; set; }
     [Parameter] public EventCallback<LedgerLine> OnOpen { get; set; }
+    /// <summary>Opens one in the side panel with something filled in, with its rule first or not.</summary>
+    [Parameter] public EventCallback<(BankTransaction, Suggestion, bool RuleFirst)> OnSort { get; set; }
+
     [Parameter] public EventCallback<(BankTransaction, Transaction)> OnSame { get; set; }
 
     [Parameter] public EventCallback<(BankTransaction, Suggestion, bool AsRule)> OnSave { get; set; }

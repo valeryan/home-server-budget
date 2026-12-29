@@ -8,6 +8,32 @@ public static class Show
 {
     public static string Money(decimal amount) => amount < 0 ? $"-{-amount:C2}" : amount.ToString("C2");
 
+    /// <summary>The amounts a rule looks for.</summary>
+    public static string Amounts(decimal? smallest, decimal? largest) => (smallest, largest) switch
+    {
+        (null, null) => "Any amount",
+        ({ } low, { } high) when low == high => $"Exactly {Money(low)}",
+        ({ } low, { } high) => $"{Money(low)} to {Money(high)}",
+        ({ } low, null) => $"{Money(low)} or more",
+        (null, { } high) => $"Up to {Money(high)}",
+    };
+
+    /// <summary>The days a rule for something recurring looks for.</summary>
+    public static string NearDue(int? days) => days switch
+    {
+        null => "Any day",
+        0 => "On the due date",
+        1 => "Within 1 day of the due date",
+        _ => $"Within {days} days of the due date",
+    };
+
+    /// <summary>What a rule looks for, inside a sentence. Leaves out what can be anything.</summary>
+    public static string LooksFor(string text, decimal? smallest, decimal? largest, int? days)
+    {
+        static string Lower(string words) => char.ToLowerInvariant(words[0]) + words[1..];
+        return text + (smallest is null && largest is null ? "" : $", {Lower(Amounts(smallest, largest))}") + (days is null ? "" : $", {Lower(NearDue(days))}");
+    }
+
     public static string Day(DateOnly date) => date.ToString("MMM d");
 
     public static string FullDay(DateOnly date) => date.ToString("MMM d, yyyy");

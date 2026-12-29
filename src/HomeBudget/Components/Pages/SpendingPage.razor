@@ -84,7 +84,7 @@ else if (view is not null)
             }
             @if (view.Lines.Any(line => line.State == LineState.NeedsReview))
             {
-                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="@(panel?.IsBusy == true)" OnOpen="line => panel!.Open(line)" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
+                <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="@(panel?.IsBusy == true)" OnOpen="line => panel!.Open(line)" OnSort="one => panel!.Sort(one.Item1, one.Item2, one.RuleFirst)" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
             }
 
             <div class="row between">

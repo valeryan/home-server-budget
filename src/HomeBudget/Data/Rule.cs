@@ -20,6 +20,9 @@ public class Rule
     public decimal? SmallestAmount { get; set; }
     public decimal? LargestAmount { get; set; }
 
+    /// <summary>For something recurring, how many days from its due date the bank can have it. Null for any day.</summary>
+    public int? DaysFromDue { get; set; }
+
     public int? PayeeId { get; set; }
     public Payee? Payee { get; set; }
 

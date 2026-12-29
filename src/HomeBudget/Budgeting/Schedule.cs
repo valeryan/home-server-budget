@@ -53,6 +53,16 @@ public record Schedule
         };
     }
 
+    /// <summary>How far a day is from the nearest one it falls on, as if it had always been going. Null if it has no days of its own.</summary>
+    public int? DaysFrom(DateOnly day)
+    {
+        if (Repeats is Repeats.EveryBudget or Repeats.NoSchedule) return null;
+        // Whole steps of 28 days or 4 years back, which every schedule lands on.
+        var back = this;
+        while (back.First > day.AddDays(-370)) back = back with { First = IsByMonth ? back.First.AddYears(-4) : back.First.AddDays(-28 * 14) };
+        return back.Between(day.AddDays(-370), day.AddDays(370)).Min(due => Math.Abs(due.DayNumber - day.DayNumber));
+    }
+
     private int FirstDay => OnLastDay ? 31 : First.Day;
 
     private IEnumerable<DateOnly> ByDays(int every, DateOnly start, DateOnly end)

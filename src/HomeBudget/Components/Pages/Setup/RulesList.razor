@@ -47,19 +47,12 @@
 
     private static string Describe(Rule rule)
     {
-        var amount = (rule.SmallestAmount, rule.LargestAmount) switch
-        {
-            (null, null) => "",
-            ({ } low, null) => $", {Show.Money(low)} or more",
-            (null, { } high) => $", up to {Show.Money(high)}",
-            ({ } low, { } high) => low == high ? $" for {Show.Money(low)}" : $", {Show.Money(low)} to {Show.Money(high)}",
-        };
         string?[] results =
         [
             rule.Payee?.Name, rule.Type == MoneyType.Transfer ? rule.OtherAccount is { } other ? $"{(other.IsDebt ? "payment or transfer" : "transfer")} with {other.Name}" : rule.RecurringItem?.IsPayment == true ? "payment" : "transfer" : rule.Category?.Name,
             rule.RecurringItem is { } item ? $"recorded as {item.Name}" : null, rule.SpendingFund is { } fund ? $"counts toward {fund.Name}" : rule.TowardCategory is { } toward ? $"set aside for {toward.Name}" : null,
         ];
-        return $"{rule.Contains}{amount}: {string.Join(", ", results.OfType<string>())}";
+        return $"{Show.LooksFor(rule.Contains, rule.SmallestAmount, rule.LargestAmount, rule.DaysFromDue)}: {string.Join(", ", results.OfType<string>())}";
     }
 
     private async Task MoveAsync(int id, int by)

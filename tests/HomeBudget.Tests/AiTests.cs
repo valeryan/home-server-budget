@@ -46,6 +46,22 @@ public class AiTests
     }
 
     [Theory]
+    [InlineData("""{"bill":"2","words":" CORNER "}""", 1, "CORNER")]
+    [InlineData("""{"bill":"None of these","words":"CORNER"}""", null, "CORNER")]
+    [InlineData("""{"bill":"9","words":"CORNER"}""", null, "CORNER")]
+    [InlineData("""{"bill":"1"}""", null, null)]
+    [InlineData("not json", null, null)]
+    public async Task Picks_a_bill_by_its_number(string said, int? bill, string? words)
+    {
+        var answers = Says(said);
+        var answer = await With(answers).AskForRuleAsync(new("CORNER 0412", 12.5m, new(2026, 12, 20), ["Rent, $900.00, due Dec 21", "Rent, $12.50, due Dec 19"]), default);
+        Assert.Equal(words is null ? null : new RuleAnswer(bill, words), answer);
+        var body = answers.Asked.Single().Body;
+        Assert.Equal(["1", "2", "None of these"], body["format"]!["properties"]!["bill"]!["enum"]!.AsArray().Select(one => (string)one!));
+        Assert.Equal("Bank text: CORNER 0412\nAmount: $12.50\nDate: Dec 20\nBills:\n1. Rent, $900.00, due Dec 21\n2. Rent, $12.50, due Dec 19", ((string)body["messages"]!.AsArray()[^1]!["content"]!).Replace('¤', '$'));
+    }
+
+    [Theory]
     [InlineData("not json")]
     [InlineData("")]
     [InlineData("[]")]
