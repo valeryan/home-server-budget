@@ -1,4 +1,5 @@
 using HomeBudget.Budgeting;
+using HomeBudget.Components.Wizard;
 using HomeBudget.Data;
 using HomeBudget.Rules;
 using HomeBudget.Spending;
@@ -80,6 +81,160 @@ public class PatternTests
         Assert.Equal([(72m, 88m, "2027-01-05"), (130.5m, 159.5m, "2027-01-20")],
             found.Select(pattern => (pattern.Smallest!.Value, pattern.Largest!.Value, pattern.Rhythm!.Next.ToString("yyyy-MM-dd"))));
         Assert.Equal("Seen 3 times, about a month apart, always about the same amount.", found[0].Reason);
+    }
+
+    private Finding Only(Func<Finding, bool>? which = null) => Listed().Single(which ?? (_ => true));
+
+    private List<Finding> Listed(Account? on = null) => new Findings(History(), on ?? checking).Recurring;
+
+    private readonly List<Label> labels = [];
+
+    private SpendingData History() => new() { Accounts = [checking, savings], Bank = [.. sent], Labels = labels };
+
+    private void Knows(string text, string payee, bool isBill = true) => labels.Add(new() { Text = text, Payee = payee, IsBill = isBill });
+
+    private static string[] Months(int from, int to, int day) => [.. Enumerable.Range(from, to - from + 1).Select(month => $"2026-{month:00}-{day:00}")];
+
+    /// <summary>Something new, so that what stopped shows.</summary>
+    private void Newest() => Sent("CORNER MARKET", -12.34m, "2026-12-28");
+
+    [Fact]
+    public void A_bill_is_found_by_its_last_payments()
+    {
+        // The first one came at an odd time, and one month was skipped.
+        Sent("CITY POWER", -120, "2026-01-29");
+        Sent("CITY POWER", -120, [.. Months(3, 6, 15), .. Months(8, 12, 15)]);
+        var bill = Only();
+        Assert.Equal((Repeats.Monthly, D("2027-01-15"), 9, true), (bill.Pattern.Rhythm!.Repeats, bill.Pattern.Rhythm.Next, bill.Pattern.Times, bill.IsLikely));
+    }
+
+    [Fact]
+    public void A_new_price_is_the_same_bill()
+    {
+        Sent("CLEAN CAR CLUB", -50, Months(1, 8, 12));
+        Sent("CLEAN CAR CLUB", -70, Months(9, 12, 12));
+        var bill = Only();
+        Assert.Equal((70m, 12, true), (bill.Pattern.Usual, bill.Pattern.Times, bill.IsLikely));
+        Assert.Contains($"{Show.Money(70)} now and {Show.Money(50)} before", bill.Pattern.Reason);
+    }
+
+    [Fact]
+    public void A_new_price_is_found_among_other_payments_to_one_service()
+    {
+        Sent("PAYSERVICE", -19.99m, Months(6, 10, 5));
+        Sent("PAYSERVICE", -21.99m, Months(11, 12, 5));
+        Sent("PAYSERVICE", -88, "2026-07-19");
+        Sent("PAYSERVICE", -7.5m, "2026-09-02", "2026-09-20");
+        var bill = Only();
+        Assert.Equal((21.99m, 7, true), (bill.Pattern.Usual, bill.Pattern.Times, bill.IsLikely));
+        // The old price can't be what the rule looks for.
+        Assert.Equal((21.99m, 21.99m), (bill.Suggestion.Rule.SmallestAmount!.Value, bill.Suggestion.Rule.LargestAmount!.Value));
+    }
+
+    [Fact]
+    public void New_wording_is_the_same_bill_when_the_payee_and_the_schedule_agree()
+    {
+        Sent("PARENT HOLDINGS 4411 DEBIT", -60, Months(1, 5, 14));
+        Sent("FASTNET WEB 88", -60, Months(6, 12, 14));
+        Knows("PARENT HOLDINGS", "Fast Fiber");
+        Knows("FASTNET WEB", "Fast Fiber");
+        var bill = Only();
+        Assert.Equal(("FASTNET WEB", 12, true, false), (bill.Pattern.Text, bill.Pattern.Times, bill.IsLikely, bill.IsPast));
+    }
+
+    [Fact]
+    public void A_bill_that_moved_is_only_listed_where_it_is_paid_now()
+    {
+        Sent("ACME INSURANCE", -100, Months(4, 10, 20));
+        Sent(other, "ACME INSURANCE", -80, Months(11, 12, 20));
+        Newest();
+        Assert.Empty(Listed());
+        var bill = Listed(savings).Single();
+        Assert.Equal((80m, 9, true), (bill.Pattern.Usual, bill.Pattern.Times, bill.IsLikely));
+        Assert.Contains($"7 times from {checking.Name}", bill.Pattern.Reason);
+    }
+
+    [Fact]
+    public void Two_bills_with_one_payee_at_the_same_time_stay_apart()
+    {
+        Sent("ACME INSURANCE", -100, Months(4, 12, 20));
+        Sent("ACME INSURANCE INC", -80, Months(4, 12, 22));
+        var found = Listed();
+        Assert.Equal(2, found.Count);
+        // "ACME INSURANCE" is in both, so only the amount says which one it is.
+        var first = found.Single(finding => finding.Pattern.Text == "ACME INSURANCE").Suggestion.Rule;
+        Assert.True(first.SmallestAmount > 80 && first.LargestAmount >= 100);
+        Assert.Null(found.Single(finding => finding.Pattern.Text == "ACME INSURANCE INC").Suggestion.Rule.SmallestAmount);
+    }
+
+    [Fact]
+    public void One_payment_is_not_a_monthly_bill()
+    {
+        Sent("HOME LENDER", -750, "2026-07-10");
+        Sent(other, "HOME LENDER", -1400, Months(3, 12, 1));
+        Knows("HOME LENDER", "Home Lender");
+        Newest();
+        var once = Only();
+        Assert.Equal((true, false, "It only came once, on Jul 10, 2026."), (once.IsPast, once.IsLikely, once.Doubt));
+        Assert.Equal((true, false), (Listed(savings).Single().IsLikely, Listed(savings).Single().IsPast));
+    }
+
+    [Fact]
+    public void A_bill_that_stopped_says_so()
+    {
+        Sent("OLD GYM", -40, Months(2, 8, 10));
+        Knows("OLD GYM", "Old Gym");
+        Newest();
+        var gone = Only();
+        Assert.Equal((true, false, "The last one was on Aug 10, 2026."), (gone.IsPast, gone.IsLikely, gone.Doubt));
+        Assert.Equal(D("2027-01-10"), new Draft(gone).Next);
+    }
+
+    [Fact]
+    public void A_donation_that_is_sometimes_skipped_is_still_recurring()
+    {
+        Sent("TOWN CHARITY", -30, "2026-05-01", "2026-05-16", "2026-06-25", "2026-07-10", "2026-07-26", "2026-08-09", "2026-09-05", "2026-09-29", "2026-10-13");
+        Knows("TOWN CHARITY", "Town Charity");
+        Newest();
+        Assert.Equal((true, false), (Only().IsLikely, Only().IsPast));
+        Assert.Equal((Repeats.Monthly, D("2027-01-13")), (new Draft(Only()).Repeats, new Draft(Only()).Next));
+    }
+
+    [Fact]
+    public void The_same_amount_on_schedule_is_a_bill_even_if_the_AI_says_no()
+    {
+        Sent("PLAIN BOX", -25, Months(9, 12, 18));
+        Sent("SOME CAFE", -9, Months(10, 12, 18));
+        Knows("PLAIN BOX", "Plain Box", isBill: false);
+        Knows("SOME CAFE", "Some Cafe", isBill: false);
+        Assert.Equal([("PLAIN BOX", true), ("SOME CAFE", false)], Listed().Select(finding => (finding.Pattern.Text, finding.IsLikely)).Order());
+    }
+
+    [Fact]
+    public void A_payment_on_a_debt_here_needs_only_two()
+    {
+        savings.Type = AccountType.Loan;
+        Sent("PAYMENT TO XXXX2222", -300, Months(11, 12, 17));
+        Assert.True(Only().IsLikely);
+    }
+
+    [Fact]
+    public void A_transfer_with_every_paycheck_comes_every_budget()
+    {
+        checking.BudgetDates = [new() { Start = D("2026-01-02"), Length = BudgetLength.TwoWeeks }];
+        var day = D("2026-07-03");
+        foreach (var gap in new[] { 0, 12, 15, 14, 11, 17, 14, 13, 16, 14 }) Sent("INTERNET TRANSFER TO XXXX2222", -100 - gap, (day = day.AddDays(gap)).ToString("yyyy-MM-dd"));
+        Assert.Equal((true, true, false), (Only().IsLikely, Only().IsHabit, Only().IsPast));
+        var draft = new Draft(Only());
+        Assert.Equal((Repeats.EveryBudget, 114m), (draft.Repeats, draft.Amount!.Value));
+    }
+
+    [Fact]
+    public void A_payment_to_another_bank_is_not_shopping()
+    {
+        Sent("ELECTRONIC WITHDRAWAL RIVERSIDE FCU 0412", -210, "2026-10-03", "2026-11-19");
+        Sent("CORNER MARKET 0412", -21, "2026-10-04", "2026-11-19");
+        Assert.Equal([("CORNER MARKET", false), ("RIVERSIDE FCU", true)], new Findings(History(), checking).Everyday.Select(finding => (finding.Pattern.Text, finding.IsMove)).Order());
     }
 
     [Fact]

@@ -46,6 +46,9 @@ public class Place(string name, List<Draft> drafts)
     public int AccountId => drafts[0].Finding.Pattern.Account.Id;
     public int Times => drafts.Sum(draft => draft.Finding.Pattern.Seen.Count);
     public decimal Total => drafts.Sum(draft => draft.Finding.Pattern.Total);
+
+    /// <summary>A debt or an account that isn't connected here, so it isn't shopping. It only goes in a fund if someone says so.</summary>
+    public bool IsMove => !IsTransfer && drafts.TrueForAll(draft => draft.Finding.IsMove);
     public bool SellsManyThings => !IsTransfer && drafts.Exists(draft => draft.Finding.Suggestion.SellsManyThings);
 
     /// <summary>The category of most of what was bought there.</summary>
@@ -84,7 +87,10 @@ public class FundBoard
     public IEnumerable<FundPlan> Possible => Funds.Where(fund => !fund.IsKept && fund.Places.Count > 0);
 
     /// <summary>What someone looks at each time it comes up.</summary>
-    public IEnumerable<Place> Asked => Places.Where(place => place is { IsTransfer: false, Fund: null });
+    public IEnumerable<Place> Asked => Places.Where(place => place is { IsTransfer: false, IsMove: false, Fund: null });
+
+    /// <summary>What went to a debt or an account the app doesn't know.</summary>
+    public IEnumerable<Place> MovedOut => Places.Where(place => place is { IsMove: true, Fund: null });
     public IEnumerable<Place> Transfers => Places.Where(place => place.IsTransfer);
 
     /// <summary>Works everything out again from what is there now.</summary>
@@ -150,7 +156,7 @@ public class FundBoard
     public static decimal? Rounded(decimal average) => average > 0 ? Math.Ceiling(average / 5) * 5 : null;
 
     /// <summary>Clear enough from the history that its category says where it goes.</summary>
-    private static bool IsPlain(Place place) => !place.IsTransfer && !place.SellsManyThings && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime);
+    private static bool IsPlain(Place place) => !place.IsTransfer && !place.IsMove && !place.SellsManyThings && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime);
 
     /// <summary>Puts each place where someone chose, or where its category says.</summary>
     private void Settle()

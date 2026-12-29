@@ -109,6 +109,7 @@ public class InvestmentTests
     [InlineData("EXCESS CONTRIBUTION WITHDRAWAL", InvestmentMoveKind.TakenOut)]
     [InlineData("RETURN OF EXCESS CONTRIBUTION", InvestmentMoveKind.TakenOut)]
     [InlineData("PARTIC CONTR CURRENT PARTICIPANT CUR YR (Cash)", InvestmentMoveKind.PutIn)]
+    [InlineData("realizedGainLoss", InvestmentMoveKind.Inside)]
     [InlineData("SOMETHING ELSE", InvestmentMoveKind.Unknown)]
     [InlineData("NORMAL DISTRIBUTION", InvestmentMoveKind.TakenOut)]
     [InlineData("LONG-TERM CAP GAIN DISTRIBUTION", InvestmentMoveKind.Inside)]

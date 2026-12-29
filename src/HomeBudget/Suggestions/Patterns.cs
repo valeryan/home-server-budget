@@ -40,19 +40,41 @@ public record Rhythm(Repeats Repeats, DateOnly Next, int? SecondDay = null)
 /// <param name="Smallest">Set when the text alone also covers something else, so the amount has to tell them apart.</param>
 /// <param name="Other">The account on the other side, when they are transfers.</param>
 /// <param name="AlsoTexts">What else the bank writes for the same transfer, because a note someone typed can take the place of its own words.</param>
+/// <param name="Run">How many of the last ones the schedule was read from. What came before them didn't keep to it.</param>
+/// <param name="Before">The same bill while it was still paid from another account.</param>
 public record Pattern(
     Account Account, bool IsMoneyIn, string Text, IReadOnlyList<BankTransaction> Seen, Rhythm? Rhythm = null,
-    decimal? Smallest = null, decimal? Largest = null, Account? Other = null, IReadOnlyList<string>? AlsoTexts = null)
+    decimal? Smallest = null, decimal? Largest = null, Account? Other = null, IReadOnlyList<string>? AlsoTexts = null, int Run = 0, Pattern? Before = null)
 {
     /// <summary>Tells one pattern from another on a page, and when an answer about it is saved.</summary>
     public string Key => AlsoTexts is null ? $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|{Text}|{Smallest}" : $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|account {Other!.Id}|";
 
     public BankTransaction Last => Seen[^1];
     public decimal Total => Seen.Sum(bank => Math.Abs(bank.Amount));
-    public bool IsSteady => Patterns.AreAlike(Seen.Select(bank => Math.Abs(bank.Amount)));
+
+    /// <summary>The ones that keep to the schedule, or all of them without one.</summary>
+    public IReadOnlyList<BankTransaction> Recent => Run == 0 || Run >= Seen.Count ? Seen : [.. Seen.Skip(Seen.Count - Run)];
+
+    /// <summary>How often it came on schedule, wherever it was paid from.</summary>
+    public int Times => Recent.Count + (Before?.Times ?? 0);
+
+    /// <summary>Each amount it had, in order. A bill that got a new price has two.</summary>
+    private List<decimal> Prices
+    {
+        get
+        {
+            var prices = new List<decimal>();
+            foreach (var amount in Recent.Select(bank => Math.Abs(bank.Amount)))
+                if (prices.Count == 0 || !Patterns.AreAlike([prices[^1], amount])) prices.Add(amount);
+            return prices;
+        }
+    }
+
+    /// <summary>Always about the same amount, apart from a new price now and then.</summary>
+    public bool IsSteady => Prices.Count <= 1 + Recent.Count / 6;
 
     /// <summary>The amount to expect: the last one if it hardly changes, or the middle one.</summary>
-    public decimal Usual => IsSteady ? Math.Abs(Last.Amount) : Seen.Select(bank => Math.Abs(bank.Amount)).Order().ElementAt(Seen.Count / 2);
+    public decimal Usual => IsSteady ? Math.Abs(Last.Amount) : Recent.Select(bank => Math.Abs(bank.Amount)).Order().ElementAt(Recent.Count / 2);
 
     public string Reason
     {
@@ -70,8 +92,10 @@ public record Pattern(
                 _ => ", about 3 months apart",
             };
             var amounts = Seen.Select(bank => Math.Abs(bank.Amount)).ToList();
-            var how = Seen.Count == 1 ? "" : IsSteady ? ", always about the same amount" : $", {Show.Money(amounts.Min())} to {Show.Money(amounts.Max())}";
-            return $"{times}{often}{how}.";
+            var how = Seen.Count == 1 ? "" : Patterns.AreAlike(amounts) ? ", always about the same amount" : IsSteady && Prices.Count > 1 ? $", {Show.Money(Usual)} now and {Show.Money(Prices[^2])} before" : IsSteady && Run < Seen.Count ? ", always about the same amount" : $", {Show.Money(amounts.Min())} to {Show.Money(amounts.Max())}";
+            if (Run > 0 && Run < Seen.Count) often = often.Replace(", ", ", lately ");
+            var before = Before is null ? "" : $" Before that, {(Before.Seen.Count == 1 ? "once" : $"{Before.Seen.Count} times")} from {Before.Account.Name}.";
+            return $"{times}{often}{how}.{before}";
         }
     }
 }
@@ -79,8 +103,11 @@ public record Pattern(
 /// <summary>Finds what repeats in the bank's history. Only counts and compares, so it gives the same answer every time.</summary>
 public static class Patterns
 {
-    /// <summary>Enough to see something that comes every 3 months, without an old habit hiding a new one.</summary>
-    private const int DaysToLookAt = 200;
+    /// <summary>A little over a year. Schedules go by the last payments, so an old habit doesn't hide a new one.</summary>
+    public const int DaysToLookAt = 400;
+
+    /// <summary>The largest part of a price that can change at once for it to still be the same bill.</summary>
+    private const decimal MostChange = 0.35m;
 
     public static List<Pattern> Find(SpendingData data)
     {
@@ -98,10 +125,14 @@ public static class Patterns
     private static IEnumerable<Pattern> Split(Pattern all)
     {
         if (all.Seen.Count == 1) return [all];
-        var groups = ByAmount(all.Seen).Where(group => group.Count > 2 && FindRhythm(all with { Seen = group }) is not null).ToList();
-        // Two monthly bills to one company can look like one that comes twice a month.
-        var isSeveral = groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count;
-        if (!isSeveral && FindRhythm(all) is { } rhythm) return [all with { Rhythm = rhythm }];
+        var steady = ByAmount(all.Seen).Select(group => Timed(all with { Seen = group })).Where(part => part.Rhythm is not null).ToList();
+        var groups = steady.Where(part => part.Seen.Count > 2).Select(part => part.Seen.ToList()).ToList();
+        // Two monthly bills to one company can look like one that comes twice a month. One after the other, it's one bill with a new price.
+        var isSeveral = groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count
+            && groups.Exists(one => groups.Exists(two => one != two && one[0].Date <= two[^1].Date && two[0].Date <= one[^1].Date));
+        if (!isSeveral && Timed(all) is { Rhythm: not null } timed) return [timed];
+        // Two at a new price are enough when they go on where the old price stopped.
+        groups.AddRange(steady.Where(part => part.Seen.Count == 2 && steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null)).Select(part => part.Seen.ToList()));
 
         var found = new List<Pattern>();
         var rest = all.Seen.ToList();
@@ -113,7 +144,7 @@ public static class Patterns
             var others = all.Seen.Except(amounts).Select(b => Math.Abs(b.Amount)).ToList();
             var (low, high) = (decimal.Round(usual * 0.9m, 2), decimal.Round(usual * 1.1m, 2));
             if (others.Any(amount => amount >= low && amount <= high)) (low, high) = (amounts.Min(b => Math.Abs(b.Amount)), amounts.Max(b => Math.Abs(b.Amount)));
-            found.Add(part with { Rhythm = FindRhythm(part), Smallest = low, Largest = high });
+            found.Add(Timed(part) with { Smallest = low, Largest = high });
             rest.RemoveAll(amounts.Contains);
         }
         if (rest.Count > 0) found.Add(all with { Seen = rest });
@@ -133,7 +164,7 @@ public static class Patterns
                 AlsoTexts = [.. group.Select(pattern => pattern.Text).Distinct().Where(text => text != last.Text)],
             };
             all.RemoveAll(group.Contains);
-            all.Add(one with { Rhythm = FindRhythm(one) });
+            all.Add(Timed(one with { Rhythm = null, Run = 0 }));
         }
         return all;
     }
@@ -155,6 +186,38 @@ public static class Patterns
     {
         var all = amounts.ToList();
         return all.Max() - all.Min() <= Math.Max(0.02m, all.Max() * 0.01m);
+    }
+
+    /// <summary>
+    /// The bill that <paramref name="now"/> goes on from: it stopped, and the next payment came when this one was due. The name is for the caller to
+    /// compare. A new price or account can't also skip a payment. Null if they don't fit, or how often they come together.
+    /// </summary>
+    public static Rhythm? Follows(Pattern old, Pattern now)
+    {
+        if (old.IsMoneyIn != now.IsMoneyIn || old.Other != now.Other || old.Last.Date >= now.Seen[0].Date || old.Recent.Count + now.Seen.Count < 3) return null;
+        // Everything new has to be part of it.
+        if (now.Recent.Count != now.Seen.Count || now is { Rhythm: null, Seen.Count: > 1 } || old is { Rhythm: null, Seen.Count: > 1 }) return null;
+        var (was, first) = (Math.Abs(old.Last.Amount), Math.Abs(now.Seen[0].Amount));
+        var isSame = AreAlike([was, first]);
+        if (!isSame && (Math.Abs(was - first) > Math.Max(was, first) * MostChange || old.Seen.Count == 1 || now.Seen.Count == 1)) return null;
+        if (FindRhythm([.. old.Recent.TakeLast(4).Concat(now.Seen.Take(4)).Select(bank => bank.Date)]) is not { } both) return null;
+        if (old.Rhythm is { } one && one.Repeats != both.Repeats || now.Rhythm is { } two && two.Repeats != both.Repeats) return null;
+        var isOnTime = SpendingData.Apart(old.Last.Date, now.Seen[0].Date) <= (both.Repeats switch { Repeats.Weekly => 9, Repeats.EveryTwoWeeks => 16, Repeats.EveryFourWeeks => 28, Repeats.TwiceAMonth => 20, Repeats.Monthly => 36, _ => 97 });
+        return isSame && old.Account == now.Account || isOnTime ? now.Rhythm ?? both : null;
+    }
+
+    /// <summary>With its schedule, going by the last payments if the earlier ones didn't keep to it.</summary>
+    private static Pattern Timed(Pattern pattern)
+    {
+        if (FindRhythm(pattern) is { } all) return pattern with { Rhythm = all, Run = pattern.Seen.Count };
+        for (var left = pattern.Seen.Count - 1; left > 2; left--)
+        {
+            var run = pattern with { Seen = [.. pattern.Seen.Skip(pattern.Seen.Count - left)] };
+            if (FindRhythm(run) is not { } rhythm) continue;
+            // A few trips to a shop can be a week apart by chance, so a short run needs more to go by.
+            if (rhythm.Repeats == Repeats.EveryThreeMonths || left > 3 && (rhythm.Repeats >= Repeats.Monthly || run.IsSteady)) return pattern with { Rhythm = rhythm, Run = left };
+        }
+        return pattern;
     }
 
     private static Rhythm? FindRhythm(Pattern pattern)
@@ -194,7 +257,8 @@ public static class Patterns
             }
         }
 
-        if (gaps.All(gap => gap is >= 26 and <= 36) && DueDay(days) is { } day) return new Rhythm(Repeats.Monthly, On(last, day, 1));
+        // One month in five can be missing, such as when it was paid some other way.
+        if (gaps.All(gap => gap is >= 26 and <= 36 or >= 56 and <= 67) && gaps.Count(gap => gap > 36) * 4 <= gaps.Count && DueDay(days) is { } day) return new Rhythm(Repeats.Monthly, On(last, day, 1));
         if (gaps.All(gap => gap is >= 85 and <= 97) && DueDay(days) is { } quarter) return new Rhythm(Repeats.EveryThreeMonths, On(last, quarter, 3));
         return null;
     }

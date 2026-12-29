@@ -243,7 +243,7 @@ public partial class InvestmentActivity
     private static partial Regex Withdrawal();
 
     /// <summary>Funds pay these out into the account itself.</summary>
-    [GeneratedRegex(@"dividend|\bgains?\b|reinvest|\binterest\b|market value", AnyCase)]
+    [GeneratedRegex(@"dividend|(\b|realized)gains?(\b|loss)|reinvest|\binterest\b|market value", AnyCase)]
     private static partial Regex Payout();
 
     [GeneratedRegex(@"\b(you bought|bought|you sold|sold|exchanges?|purchase into|redemption from|core account|fund transfer|rebalanc\w*)\b", AnyCase)]

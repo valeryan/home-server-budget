@@ -64,6 +64,11 @@ public class Draft
         Amount = pattern.Usual;
         Repeats = pattern.Rhythm?.Repeats ?? (suggestion.Type switch { MoneyType.Income => Repeats.NoSchedule, MoneyType.Transfer when pattern.Seen.Count > 2 => Repeats.EveryBudget, _ => Repeats.Monthly });
         Next = pattern.Rhythm?.Next ?? pattern.Last.Date.AddMonths(1);
+        // Something that came once in the history can only be expected a year later.
+        if (finding.IsPast && pattern is { Seen.Count: 1, IsMoneyIn: false }) (Repeats, Next) = (Repeats.Yearly, pattern.Last.Date.AddYears(1));
+        // One that stopped or was skipped would still be due in the past.
+        else if (Next <= finding.Newest && (finding.IsPast || pattern.Rhythm is null) && Repeats is not (Repeats.NoSchedule or Repeats.EveryBudget))
+            Next = (pattern.Rhythm ?? new Rhythm(Repeats, Next.Value, OtherDay(Repeats, Next.Value))).From(finding.Newest.AddDays(1)).First;
         AccountId = pattern.Account.Id;
         ItemId = finding.Existing?.Id;
     }

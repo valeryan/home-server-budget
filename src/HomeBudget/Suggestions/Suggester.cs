@@ -92,6 +92,58 @@ public class Suggester
 
     public IReadOnlyList<Pattern> All { get; }
 
+    private IReadOnlyList<Pattern>? bills;
+
+    /// <summary>The same, with a bill that got a new price, new wording or another account put back together. The latest one stands for all of it.</summary>
+    public IReadOnlyList<Pattern> Bills => bills ??= Join();
+
+    private List<Pattern> Join()
+    {
+        var all = All.OrderBy(pattern => pattern.Seen[0].Date).ToList();
+        var names = new Dictionary<Pattern, string?>(ReferenceEqualityComparer.Instance);
+        string? NameOf(Pattern pattern) => names.TryGetValue(pattern, out var name) ? name : names[pattern] = For(pattern).Payee;
+        bool IsOne(Pattern old, Pattern now) => old.Account == now.Account && old.Text == now.Text || now.Other is not null
+            || NameOf(old) is { } was && NameOf(now) is { } name && IsSame(was, name);
+        static decimal Change(Pattern old, Pattern now) => Math.Abs(Math.Abs(old.Last.Amount) - Math.Abs(now.Seen[0].Amount));
+
+        for (var i = 0; i < all.Count; i++)
+        {
+            var now = all[i];
+            var fits = all.Where(old => old != now && Patterns.Follows(old, now) is not null && IsOne(old, now)).OrderBy(old => Change(old, now)).ThenByDescending(old => old.Last.Date).ToList();
+            // One service takes many payments, so each old one goes with whatever is closest to it.
+            if (fits.Find(old => !all.Exists(other => other != now && other != old && Change(old, other) < Change(old, now) && Patterns.Follows(old, other) is not null && IsOne(old, other))) is not { } before) continue;
+            var rhythm = Patterns.Follows(before, now);
+            var one = before.Account == now.Account
+                ? now with { Seen = [.. before.Seen, .. now.Seen], Rhythm = rhythm, Run = before.Recent.Count + now.Seen.Count, Before = before.Before }
+                : now with { Rhythm = rhythm, Run = now.Seen.Count, Before = before };
+            names[one] = NameOf(now);
+            all[i] = one;
+            all.Remove(before);
+            // Everything after the one that left moved up, and this one may go back further.
+            i = -1;
+        }
+        return [.. all.OrderBy(pattern => pattern.Text)];
+    }
+
+    /// <summary>
+    /// The amounts a rule needs when its text is also part of what the bank writes for another bill on the account, such as two policies with
+    /// one insurer. Null when the text is enough.
+    /// </summary>
+    public Markers? Apart(Pattern pattern)
+    {
+        if (pattern is not { Smallest: null, Other: null, IsMoneyIn: false }) return null;
+        var others = Bills.Where(other => other != pattern && other is { IsMoneyIn: false, Rhythm: not null } && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
+            && Matcher.Says(other.Last, pattern.Text)).SelectMany(other => other.Recent).Select(bank => Math.Abs(bank.Amount)).ToList();
+        if (others.Count == 0) return null;
+        var amounts = pattern.IsSteady ? [pattern.Usual] : pattern.Recent.Select(bank => Math.Abs(bank.Amount)).ToList();
+        foreach (var part in new[] { 0.25m, 0.1m, 0 })
+        {
+            var (low, high) = (decimal.Round(amounts.Min() * (1 - part), 2), decimal.Round(amounts.Max() * (1 + part), 2));
+            if (!others.Exists(other => other >= low && other <= high)) return new(low, high);
+        }
+        return null;
+    }
+
     public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn ? null : labels.GetValueOrDefault(pattern.Text);
 
     public Suggestion For(BankTransaction bank)

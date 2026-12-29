@@ -521,6 +521,7 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .pkr span { display: block; }
 .pkr b { font-weight: 600; font-size: 15px; }
 summary { min-height: 32px; cursor: pointer; }
+details > p + .fnd { margin-top: 10px; }
 .rows .cr { padding: 8px 0; overflow-wrap: anywhere; }
 .tl { display: grid; gap: 9px; padding: 12px 14px; border: 1px solid var(--l1); border-radius: 12px; font-size: 14.5px; overflow-wrap: anywhere; }
 .tl > div { display: grid; grid-template-columns: 20px 88px minmax(0, 1fr); gap: 8px; align-items: start; }

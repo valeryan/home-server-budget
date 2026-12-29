@@ -49,7 +49,7 @@
         isFirst ??= there.Count == 0;
         drafts = [.. Draft.Keep(drafts, Found.SelectMany(found => found.Income.Concat(found.MoreIncome)), finding => new Draft(finding)
             {
-                IsOn = finding.Existing is not null || finding.Suggestion.Category is not null && isFirst == true,
+                IsOn = finding.Existing is not null || finding is { IsPast: false, Suggestion.Category: not null } && isFirst == true,
             }).OrderByDescending(draft => draft.Finding.Pattern.Rhythm is not null).ThenByDescending(draft => draft.Finding.Pattern.Total)];
     }
 
