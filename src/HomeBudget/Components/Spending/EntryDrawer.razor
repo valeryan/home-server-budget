@@ -153,7 +153,7 @@
             <div class="rcz"><span class="grow"><b>More than one kind of thing?</b></span><button type="button" class="lnk" @onclick="Split">Split by hand</button></div>
         }
 
-        @if (split is not null && !split.IsFromReceipt && CanSplit && receipt is { State: ReceiptState.Read })
+        @if (split is not null && !split.IsFromReceipt && CanSplit && !isRefused && receipt is { State: ReceiptState.Read })
         {
             <div class="hintbox"><span>The receipt has been read. Your own split stays unless you change it.</span>
                 <button type="button" class="sec" @onclick="() => FillFromReceipt(receipt)">Use the receipt's</button>
@@ -164,8 +164,7 @@
             var shares = split.Shares;
             <div class="spl">
                 <h3>@(split.IsFromReceipt ? "From the receipt" : "Split")</h3>
-                @if (split.IsFromReceipt && receipt?.Total is { } total && total != amount) { <p class="notice warn">The receipt comes to @Show.Money(total), and @(isInBank ? "the bank has" : "you have") @Show.Money(amount ?? 0).</p> }
-                else if (split.IsFromReceipt && Missing != 0) { <p class="notice warn">The items don't add up to the total. Compare them with the photo.</p> }
+                @if (split.IsFromReceipt && Missing != 0 && (receipt?.Total ?? amount) == amount) { <p class="notice warn">The items don't add up to the total. Compare them with the photo.</p> }
                 <div class="rrs">
                     @foreach (var part in split.Lines.Select((line, i) => (line.Toward, Amount: (line.Price ?? 0) + shares[i])).GroupBy(line => line.Toward).OrderBy(group => !group.Key.IsChosen).ThenByDescending(group => group.Sum(line => line.Amount)))
                     {
@@ -345,6 +344,10 @@
     private Receipt? receipt;
     private List<Receipt> others = [];
 
+    /// <summary>It's surely for something else, so nothing is filled in from it unless someone says to.</summary>
+    private bool isRefused, isAccepted;
+    private ReceiptMatch Match => ReceiptMatch.Of(receipt!, amount, date, linked?.Payee ?? payee, isInBank);
+
     /// <summary>Someone asked for it to be read, so what comes out takes the place of the split there is.</summary>
     private bool isWanted;
 
@@ -509,8 +512,11 @@
 
     private async Task UseReceiptAsync(int id)
     {
+        if (receipt?.Id != id) isAccepted = false;
         receipt = await ReceiptBook.FindAsync(id);
         if (receipt is null) return;
+        isRefused = !isAccepted && receipt.State == ReceiptState.Read && Match.Fit == Fit.Wrong;
+        if (isRefused) return;
         // A split someone made themselves stays until they say otherwise.
         if (receipt.State == ReceiptState.Read && CanSplit && (split is null || isWanted)) FillFromReceipt(receipt);
         else split?.Compare(receipt);
@@ -524,7 +530,7 @@
             if (await ReceiptBook.RemoveAsync(id) is not { } undo) return;
             removed = (id, undo);
             others.RemoveAll(other => other.Id == id);
-            if (receipt?.Id == id) receipt = null;
+            if (receipt?.Id == id) (receipt, isRefused) = (null, false);
         }
         catch (SetupProblem reason)
         {
@@ -545,6 +551,13 @@
         {
             receiptProblem = reason.Message;
         }
+    }
+
+    /// <summary>Someone knows better, so it's used like any other.</summary>
+    private Task UseAnywayAsync()
+    {
+        isAccepted = true;
+        return UseReceiptAsync(receipt!.Id);
     }
 
     private async Task KeepMineAsync()
@@ -733,6 +746,12 @@
 
     private RenderFragment Box => @<text>
         <ReceiptBox Receipt="receipt" Others="@(others.Where(other => other.Id != receipt?.Id))" BankId="linked?.Id" TransactionId="Transaction?.Id" CanSplit="CanSplit" IsSplit="split is not null" IsNew="IsNew" OnSplit="Split" OnChanged="UseReceiptAsync" OnRemove="RemoveReceiptAsync" OnAgain="() => { isWanted = true; }" />
+        @if (isRefused && receipt is not null)
+        {
+            <div class="notice warn" role="status"><b>This looks like the wrong receipt, so nothing was filled in from it.</b> @string.Join(' ', Match.Reasons)
+                <span class="act"><button type="button" class="sec" @onclick="UseAnywayAsync">Use it anyway</button><button type="button" class="sec" @onclick="() => RemoveReceiptAsync(receipt.Id)">Remove it</button></span></div>
+        }
+        else if (receipt?.State == ReceiptState.Read && Match is { Fit: not Fit.Good } doubt) { <p class="notice warn" role="status">@if (!isAccepted) { <b>This may not be the right receipt. </b> }@string.Join(' ', doubt.Reasons)</p> }
         @if (receiptProblem is not null) { <p class="notice bad" role="alert">@receiptProblem</p> }
         @if (removed is not null) { <div class="hintbox"><span>The @(receipt is null ? "" : "old ")photo was removed.</span><button type="button" class="lnk" @onclick="PutBackAsync">Undo</button></div> }
     </text>;
@@ -767,7 +786,7 @@
             return await Spending.SaveAsync(new(
                 Transaction?.Id, Bank?.Id, type, date, amount, type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId, payee,
                 categoryId, split is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
-                split?.Forms, split?.Tax, newAmount, isRule ? Rule : null, split is null ? TowardId : null, receipt?.Id), user);
+                split?.Forms, split?.Tax, newAmount, isRule ? Rule : null, split is null ? TowardId : null, isRefused ? null : receipt?.Id), user);
         }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
     }
 

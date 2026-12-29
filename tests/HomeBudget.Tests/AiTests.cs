@@ -87,6 +87,18 @@ public class AiTests
         Assert.Null(await With(Says("not json")).ReadAsync([1], false, default));
     }
 
+    [Theory]
+    [InlineData("""{"paid":"Corner Market","answer":"same"}""", true)]
+    [InlineData("""{"paid":"Pho House","answer":"different"}""", false)]
+    [InlineData("""{"paid":"","answer":"unclear"}""", null)]
+    [InlineData("not json", null)]
+    public async Task Says_whether_a_receipt_is_from_the_store_that_was_paid(string content, bool? isSame)
+    {
+        var answers = Says(content);
+        Assert.Equal(isSame, await With(answers).IsSameStoreAsync("Corner Market", "PHO HOUSE 12", default));
+        Assert.Equal("Bank's text: PHO HOUSE 12\nReceipt from: Corner Market", (string)answers.Asked.Single().Body["messages"]!.AsArray()[^1]!["content"]!);
+    }
+
     [Fact]
     public async Task Sorts_the_items_of_a_receipt_by_their_numbers()
     {

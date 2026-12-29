@@ -110,6 +110,7 @@ main > p { max-width: 70ch; }
 .notice.ok { background: var(--okb); color: var(--okt); }
 .notice.warn { background: var(--ambg); color: var(--amb); }
 .notice.bad { background: var(--negb); color: var(--neg); }
+.notice .act { margin-top: 10px; }
 
 /* Buttons */
 .pri, .sec { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid transparent; border-radius: 14px; font-weight: 700; white-space: nowrap; text-decoration: none; }

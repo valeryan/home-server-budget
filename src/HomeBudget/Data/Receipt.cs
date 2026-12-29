@@ -45,6 +45,9 @@ public class Receipt
     [MaxLength(100)]
     public string? Store { get; set; }
 
+    /// <summary>The AI is certain that this store isn't the one that was paid. Null when it can't tell.</summary>
+    public bool? IsOtherStore { get; set; }
+
     public DateOnly? Date { get; set; }
     public decimal? Total { get; set; }
 

@@ -13,7 +13,7 @@
                     <span class="sm @(receipt.State is ReceiptState.Read or ReceiptState.Failed ? "amb" : "mut")">@(receipt.State switch
                     {
                         ReceiptState.Waiting when isReading => Reading.Problem ?? "Being read",
-                        ReceiptState.Read => "Ready to check",
+                        ReceiptState.Read => ReceiptMatch.IsWrong(receipt) ? "May be the wrong receipt" : "Ready to check",
                         ReceiptState.Failed => "Couldn't be read",
                         _ => "Not used yet",
                     }), added @Show.Day(receipt.AddedOn)</span></span>

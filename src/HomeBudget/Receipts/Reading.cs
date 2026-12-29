@@ -120,10 +120,16 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
     {
         List<Category> open;
         Dictionary<string, int> before;
+        List<string> paid;
         await using (var db = await databases.CreateDbContextAsync(stop))
         {
             open = await db.Categories.Where(c => !c.IsIncome && !c.IsRetired).OrderBy(c => c.Name).ToListAsync(stop);
             before = read is null ? [] : await BeforeAsync(db, [.. read.Items.Select(item => item.Name)], stop);
+            var names = await db.Receipts.Where(r => r.Id == id).Select(r => new
+            {
+                r.BankTransaction!.Description, r.BankTransaction.Payee, r.BankTransaction.Transaction!.Payee!.Name, Entered = r.Transaction!.Payee!.Name,
+            }).SingleOrDefaultAsync(stop);
+            paid = [.. new[] { names?.Description, names?.Payee, names?.Name, names?.Entered }.OfType<string>()];
         }
 
         // What someone chose for it last time is better than any guess.
@@ -143,6 +149,7 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
             }
         }
 
+        var isSame = read?.Store is { } store && paid.Count > 0 ? await IsSameStoreAsync(store, paid, stop) : null;
         await using (var db = await databases.CreateDbContextAsync(stop))
         {
             var receipt = await db.Receipts.Include(r => r.Lines).SingleOrDefaultAsync(r => r.Id == id, stop);
@@ -154,7 +161,7 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
             {
                 receipt.Lines.Clear();
                 var rates = ReceiptMath.Rates(read.Items, read.Taxes, read.Tax);
-                (receipt.Store, receipt.Total, receipt.Tax) = (read.Store, read.Total, read.Tax);
+                (receipt.Store, receipt.IsOtherStore, receipt.Total, receipt.Tax) = (read.Store, !isSame, read.Total, read.Tax);
                 receipt.Date = read.Date is { } date && date <= clock.Today.AddDays(1) && date > clock.Today.AddYears(-3) ? date : null;
                 // One may have been deleted or merged while the AI was reading.
                 var there = await db.Categories.Select(c => c.Id).ToListAsync(stop);
@@ -164,6 +171,22 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
                 }));
             }
             await db.SaveChangesAsync(stop);
+        }
+    }
+
+    /// <param name="paid">What is known about who was paid. What the bank says comes first.</param>
+    private async Task<bool?> IsSameStoreAsync(string store, List<string> paid, CancellationToken stop)
+    {
+        if (paid.Exists(name => Suggester.IsSame(name, store))) return true;
+        try
+        {
+            return await reader.IsSameStoreAsync(store, paid[0], stop);
+        }
+        catch (LabelerProblem problem)
+        {
+            // The total and the date can still tell.
+            log.LogWarning("The store of a receipt couldn't be compared: {Problem}", problem.Message);
+            return null;
         }
     }
 

@@ -196,6 +196,38 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
         return sorted;
     }
 
+    private static readonly (string Paid, string Store, string Name, string Answer)[] Stores =
+    [
+        ($"{Pull}PAYPAL / 260914QX71 - PURCHASE", "Old Navy", "", "unclear"),
+        ($"{Shop}WALGREENS / #5521 MAPLETON USUS{Card}", "Rite Aid", "Walgreens", "different"),
+        ($"{Shop}MCDONALDS F1182 / MAPLETON USUS{Card}", "McDonald's", "McDonald's", "same"),
+        ($"{Shop}KLM HOLDINGS LLC / MAPLETON USUS{Card}", "Sunny Side Cafe", "KLM Holdings", "unclear"),
+        ($"{Shop}COSTCO WHSE #0733 / MAPLETON USUS{Card}", "Target", "Costco", "different"),
+        ($"{Shop}SQ *RIVER ST BOOK / MAPLETON USUS{Card}", "River Street Books", "River Street Books", "same"),
+        ("HAPPY NAILS 22", "Kroger", "Happy Nails", "different"),
+        ("Check 2207", "Goodwill", "", "unclear"),
+    ];
+
+    public async Task<bool?> IsSameStoreAsync(string store, string paid, CancellationToken stop)
+    {
+        var messages = new JsonArray(Say("system", """
+            Someone added a store receipt to a bank transaction. Say whether both are from the same business. Reply with JSON only.
+            paid: the business that the bank's text names, written the everyday way. Go only by the bank's text here, not by the receipt. Banks shorten names and add store numbers, cities and prefixes such as "SQ *" or "TST*". Write "" if it names none, such as a check, or only a payment service such as PayPal or Venmo.
+            answer: "same" when the two names are one business, also when one is a short form of the other. "different" when the bank's text names a store, restaurant or service that clearly isn't the one on the receipt, even when you know neither. "unclear" for anything else, such as a payment service, a check, or the name of a company that could own the store.
+            """));
+        foreach (var (text, from, name, answer) in Stores)
+        {
+            messages.Add(Say("user", Ask(text, from)));
+            messages.Add(Say("assistant", new JsonObject { ["paid"] = name, ["answer"] = answer }.ToJsonString()));
+        }
+        messages.Add(Say("user", Ask(paid, store)));
+        // Naming the business first keeps it from going by the receipt alone.
+        return await ChatAsync(new JsonObject { ["paid"] = Text(60), ["answer"] = new JsonObject { ["enum"] = new JsonArray("same", "different", "unclear") } },
+            messages, 0, said => (string?)said?["answer"], stop) switch { "same" => true, "different" => false, _ => null };
+
+        static string Ask(string text, string from) => $"Bank's text: {text}\nReceipt from: {from}";
+    }
+
     private static JsonObject Text(int longest) => new() { ["type"] = "string", ["maxLength"] = longest };
     private static JsonObject Number() => new() { ["type"] = "number" };
     private static JsonObject Many(JsonObject shape, int most, int least = 0) => new() { ["type"] = "array", ["minItems"] = least, ["maxItems"] = most, ["items"] = Shape(shape) };

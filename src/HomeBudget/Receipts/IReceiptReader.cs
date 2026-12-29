@@ -46,4 +46,8 @@ public interface IReceiptReader
 
     /// <summary>The category that fits each item best, in the same order. Null for one it has no answer for.</summary>
     Task<IReadOnlyList<string?>> SortAsync(string? store, IReadOnlyList<(string Name, decimal Price)> items, IReadOnlyList<string> categories, CancellationToken stop);
+
+    /// <summary>Whether the store on a receipt is the one that was paid. Null when it can't tell.</summary>
+    /// <param name="paid">What the bank says, or the payee someone typed.</param>
+    Task<bool?> IsSameStoreAsync(string store, string paid, CancellationToken stop);
 }

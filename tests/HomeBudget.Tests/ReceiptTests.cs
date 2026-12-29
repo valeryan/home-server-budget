@@ -31,6 +31,14 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
             return Breaks ? throw new LabelerProblem("Broken.") : Task.FromResult(Says.Dequeue());
         }
 
+        public bool? IsSame { get; set; }
+        public List<(string Store, string Paid)> Compared { get; } = [];
+        public Task<bool?> IsSameStoreAsync(string store, string paid, CancellationToken stop)
+        {
+            Compared.Add((store, paid));
+            return CannotSort ? throw new LabelerProblem("Broken.") : Task.FromResult(IsSame);
+        }
+
         public Task<IReadOnlyList<string?>> SortAsync(string? store, IReadOnlyList<(string Name, decimal Price)> items, IReadOnlyList<string> categories, CancellationToken stop)
         {
             if (CannotSort) throw new LabelerProblem("Broken.");
@@ -267,6 +275,59 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
         await reading.RunAsync(default);
         receipt = (await receipts.FindAsync(receipt.Id))!;
         Assert.Equal((ReceiptState.Read, 4, 32.60m), (receipt.State, receipt.Lines.Count, receipt.Total));
+    }
+
+    // Whether it's the right receipt
+
+    [Theory]
+    [InlineData(32.60, "2026-12-20", null, Fit.Good)]
+    // The bank took a few days.
+    [InlineData(32.60, "2026-12-14", false, Fit.Good)]
+    [InlineData(32.60, "2026-12-01", false, Fit.Doubtful)]
+    // The exact total says more than a name does.
+    [InlineData(32.60, "2026-12-20", true, Fit.Doubtful)]
+    // It could be a tip or cash back.
+    [InlineData(28.60, "2026-12-20", false, Fit.Doubtful)]
+    [InlineData(28.60, "2026-12-20", null, Fit.Doubtful)]
+    [InlineData(84.12, "2026-12-20", true, Fit.Wrong)]
+    [InlineData(84.12, "2026-12-01", false, Fit.Wrong)]
+    [InlineData(84.12, "2026-12-23", null, Fit.Wrong)]
+    [InlineData(null, "2026-12-01", true, Fit.Doubtful)]
+    public void Only_one_that_surely_belongs_elsewhere_is_wrong(double? total, string day, bool? isOther, Fit fit)
+    {
+        var receipt = new Receipt { State = ReceiptState.Read, Store = "Corner Market", Total = (decimal?)total, Date = D(day), IsOtherStore = isOther, BankTransactionId = 1 };
+        Assert.Equal(fit, ReceiptMatch.Of(receipt, 32.60m, D("2026-12-20"), "Pho House", true).Fit);
+        // Something new is made from the receipt.
+        receipt.BankTransactionId = null;
+        Assert.NotEqual(Fit.Wrong, ReceiptMatch.Of(receipt, 32.60m, D("2026-12-20"), "Pho House", true).Fit);
+    }
+
+    [Fact]
+    public async Task A_receipt_from_another_store_is_noticed()
+    {
+        // The names agree, so the AI isn't needed.
+        Assert.False((await ReadAsync(Shopping(), bank: bankId)).IsOtherStore);
+        Assert.Empty(reader.Compared);
+
+        reader.IsSame = false;
+        var other = await ReadAsync(Shopping() with { Store = "Shoe Barn", Total = 32.61m, Subtotal = 30.01m }, bank: bankId, again: Shopping() with { Store = "Shoe Barn", Total = 32.61m });
+        Assert.True(other.IsOtherStore);
+        Assert.Equal([("Shoe Barn", "CORNER MARKET")], reader.Compared);
+        Assert.Equal([false, true], (await spending.LoadAsync()).Bank.Single().Receipts.Select(ReceiptMatch.IsWrong));
+
+        // With nothing to compare it to, or no answer, it isn't known.
+        Assert.Null((await ReadAsync(Shopping())).IsOtherStore);
+        reader.CannotSort = true;
+        Assert.Null((await ReadAsync(Shopping() with { Store = "Shoe Barn" }, bank: bankId)).IsOtherStore);
+        Assert.Equal(2, reader.Compared.Count);
+    }
+
+    [Fact]
+    public async Task Saving_without_a_wrong_receipt_leaves_it_to_check()
+    {
+        var receipt = await ReadAsync(Shopping(), bank: bankId);
+        await spending.SaveAsync(new(null, bankId, MoneyType.Expense, D("2026-12-20"), 32.60m, checking, null, "Corner Market", groceries), "Robin");
+        Assert.Equal((receipt.Id, ReceiptState.Read), (await spending.LoadAsync()).Transactions.Single().Receipts.Single() is var left ? (left.Id, left.State) : default);
     }
 
     // The split on the page
