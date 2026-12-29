@@ -90,6 +90,7 @@ public partial class InvestmentActivity
 
     /// <summary>
     /// Goes by the words, not the sign: Fidelity sends contributions as money going out, because cash buys the funds.
+    /// It also runs words together, such as "Loanrepayment", so these match inside a longer word.
     /// </summary>
     private static InvestmentMoveKind KindOf(BankTransaction bank)
     {
@@ -99,19 +100,19 @@ public partial class InvestmentActivity
             : Withdrawal().IsMatch(text) && !FundPayout().IsMatch(text) ? InvestmentMoveKind.TakenOut : InvestmentMoveKind.Other;
     }
 
-    [GeneratedRegex(@"\bcontributions?\b|\bcontrib\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"contrib", RegexOptions.IgnoreCase)]
     private static partial Regex Contribution();
 
-    [GeneratedRegex(@"\bloans?\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bloan", RegexOptions.IgnoreCase)]
     private static partial Regex Loan();
 
-    [GeneratedRegex(@"\b(new|issued?|withdrawals?|distributions?|disburse\w*|proceeds)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bnew\b|issue|withdraw|distribution|disburse|proceeds", RegexOptions.IgnoreCase)]
     private static partial Regex Borrowed();
 
-    [GeneratedRegex(@"\b(withdrawals?|distributions?|debit card|bill payment)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"withdraw|distribution|debit card|bill payment", RegexOptions.IgnoreCase)]
     private static partial Regex Withdrawal();
 
     /// <summary>Funds pay these out into the account itself.</summary>
-    [GeneratedRegex(@"\b(dividends?|gains?|reinvest\w*)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"dividend|gain|reinvest", RegexOptions.IgnoreCase)]
     private static partial Regex FundPayout();
 }
