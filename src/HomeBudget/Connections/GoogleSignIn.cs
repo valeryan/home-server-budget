@@ -192,10 +192,7 @@ public static class GoogleSignIn
             if (info is null) return Results.LocalRedirect($"{page}failed");
             await clients.ItWorkedAsync();
             if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is { } owner)
-            {
-                if (owner.Id == user!.Id) await pictures.KeepAsync(user.Id, info);
-                return Results.LocalRedirect(page + (owner.Id == user.Id ? "added" : "taken"));
-            }
+                return Results.LocalRedirect(page + (owner.Id == user!.Id ? "added" : "taken"));
             // One each, so a new one takes the place of the old.
             foreach (var old in await users.GetLoginsAsync(user!)) await users.RemoveLoginAsync(user!, old.LoginProvider, old.ProviderKey);
             if (!(await users.AddLoginAsync(user!, info)).Succeeded) return Results.LocalRedirect($"{page}failed");

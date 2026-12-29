@@ -3,7 +3,6 @@
 @inject SignInManager<IdentityUser> SignIn
 @inject UserManager<IdentityUser> Users
 @inject GoogleClients Clients
-@inject Pictures Pictures
 @inject NavigationManager Navigation
 
 @* A normal page with forms, because changing a name or password also has to renew the login cookie. *@
@@ -38,14 +37,13 @@
     <section class="card">
         <h2>Google</h2>
         <p class="gap">@(!hasGoogle ? "Add your Google account to log in with it. Your password keeps working."
-            : hasPicture ? "Your Google account is added, and your picture comes from it. Logging in with Google brings in a new one if you changed it."
-            : "Your Google account is added.")</p>
+            : "Your Google account is added. Your picture is updated each time you log in with it.")</p>
         <div class="act gap">
-            @if (!hasGoogle || !hasPicture)
+            @if (!hasGoogle)
             {
-                <form method="post" action="setup/google/add"><AntiforgeryToken /><input type="hidden" name="back" value="profile" /><button type="submit" class="pri">@(hasGoogle ? "Get my Google picture" : "Add my Google account")</button></form>
+                <form method="post" action="setup/google/add"><AntiforgeryToken /><input type="hidden" name="back" value="profile" /><button type="submit" class="pri">Add my Google account</button></form>
             }
-            @if (hasGoogle)
+            else
             {
                 <form method="post" action="setup/google/remove"><AntiforgeryToken /><button type="submit" class="sec">Remove my Google account</button></form>
             }
@@ -61,7 +59,7 @@
     [SupplyParameterFromQuery] private string? Saved { get; set; }
 
     private IdentityUser user = new();
-    private bool hasPassword, hasGoogle, hasPicture, offersGoogle;
+    private bool hasPassword, hasGoogle, offersGoogle;
     private string? error;
 
     protected override async Task OnInitializedAsync()
@@ -71,7 +69,6 @@
         user = (await Users.GetUserAsync(Http.User))!;
         hasPassword = await Users.HasPasswordAsync(user);
         hasGoogle = (await Users.GetLoginsAsync(user)).Count > 0;
-        hasPicture = await Pictures.VersionAsync(user.Id) is not null;
         offersGoogle = await Clients.WorksAsync();
     }
 

@@ -294,9 +294,8 @@ public sealed class ConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await robin.GetAsync("/profile/picture")).StatusCode);
 
         google.Picture = "https://lh3.googleusercontent.com/a/robin";
-        Assert.Contains("Get my Google picture", await robin.GetStringAsync("/profile"));
-        Assert.Equal("/profile?google=added",
-            await ThroughGoogleAsync(robin, await PostAsync(robin, "/profile", "/setup/google/add", ("back", "profile")), GoogleSignIn.Callback));
+        robin = NewVisitor();
+        Assert.Equal("/", await ThroughGoogleAsync(robin, await PostAsync(robin, "/login", "/login/google"), GoogleSignIn.Callback));
         var picture = await robin.GetAsync("/profile/picture");
         Assert.Equal("image/png", picture.Content.Headers.ContentType!.MediaType);
         Assert.Equal([1, 2, 3], await picture.Content.ReadAsByteArrayAsync());
