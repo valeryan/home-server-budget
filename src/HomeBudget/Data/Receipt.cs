@@ -10,6 +10,9 @@ public enum ReceiptState
     /// <summary>The AI hasn't read it yet.</summary>
     Waiting,
 
+    /// <summary>It was used before, and someone wants it read again.</summary>
+    Again,
+
     /// <summary>It has been read, and nobody has checked it.</summary>
     Read,
 
@@ -61,8 +64,10 @@ public class Receipt
 
     public bool IsLoose => BankTransactionId is null && TransactionId is null;
 
+    public bool IsWaiting => State is ReceiptState.Waiting or ReceiptState.Again;
+
     /// <summary>Someone still has to do something with it.</summary>
-    public bool IsOpen => IsLoose || State is ReceiptState.Waiting or ReceiptState.Read or ReceiptState.Failed;
+    public bool IsOpen => IsLoose || IsWaiting || State is ReceiptState.Read or ReceiptState.Failed;
 }
 
 /// <summary>A JPEG, made smaller by the browser before it was sent.</summary>

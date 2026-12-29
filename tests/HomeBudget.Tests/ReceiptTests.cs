@@ -330,6 +330,205 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal((receipt.Id, ReceiptState.Read), (await spending.LoadAsync()).Transactions.Single().Receipts.Single() is var left ? (left.Id, left.State) : default);
     }
 
+    // What happens on the page while someone works on an entry
+
+    private Purchase entry = new(32.60m, D("2026-12-20"), "CORNER MARKET", "Corner Market", true, true);
+
+    private ReceiptDesk Desk() => new(receipts, () => entry, receipt => SplitDraft.From(receipt, []));
+
+    private static SplitDraft Mine(string name = "Mine") => new() { Lines = [new() { Name = name, Price = 32.60m, Toward = new(null, 7) }] };
+
+    private async Task FinishReadingAsync(ReceiptDesk desk, ReadReceipt read)
+    {
+        reader.Says.Enqueue(read);
+        if (!read.AddsUp && read.Items.Count > 0) reader.Says.Enqueue(null);
+        await reading.RunAsync(default);
+        await desk.LoadAsync(desk.Receipt!.Id);
+    }
+
+    private static ReadReceipt Shoes => new("Shoe Barn", D("2026-12-20"), [new("BOOTS", 80, "", "T")], 80, [new(9, 7.20m)], 87.20m);
+
+    [Fact]
+    public async Task What_someone_does_by_hand_during_a_reading_stays()
+    {
+        var desk = Desk();
+        await desk.StartAsync(null, [], await ReadAsync(ReadReceipt.Nothing, bank: bankId));
+        reader.Says.Clear();
+        await desk.ReadAgainAsync();
+        desk.SplitByHand(Mine());
+        await FinishReadingAsync(desk, Shopping());
+        Assert.Equal(("Mine", true, false), (desk.Split!.Lines.Single().Name, desk.IsOffered, desk.IsFromReceipt));
+        desk.Use();
+        Assert.Equal((4, false, true), (desk.Split.Lines.Count, desk.IsOffered, desk.IsFromReceipt));
+
+        // Untouched since it was asked for, so the new one takes its place. Changed, it stays.
+        await desk.ReadAgainAsync();
+        await FinishReadingAsync(desk, Shopping() with { Items = [new("RUG", 30, "", "T")], Taxes = [], Total = 32.60m });
+        Assert.Equal("RUG", desk.Split.Lines.Single().Name);
+        await desk.ReadAgainAsync();
+        desk.Split.Lines[0].Name = "Blue rug";
+        await FinishReadingAsync(desk, Shopping());
+        Assert.Equal(("Blue rug", true), (desk.Split.Lines.Single().Name, desk.IsOffered));
+    }
+
+    [Fact]
+    public async Task Another_photo_does_not_keep_the_items_of_the_first()
+    {
+        var desk = Desk();
+        await desk.StartAsync(null, [], await ReadAsync(Shopping(), bank: bankId));
+        var first = desk.Receipt!.Id;
+        Assert.True(await desk.RemoveAsync(first));
+        Assert.Null(desk.Split);
+        var second = await ReadAsync(Shopping() with { Items = [new("RUG", 30, "", "T")], Taxes = [] }, bank: bankId);
+        await desk.LoadAsync(second.Id);
+        Assert.Equal(("RUG", true), (desk.Split!.Lines.Single().Name, desk.IsFromReceipt));
+
+        // Changed by hand, it stays, but isn't passed off as the other photo's.
+        desk.Split.Lines[0].Name = "Blue rug";
+        Assert.False(await desk.RemoveAsync(second.Id));
+        await desk.LoadAsync((await ReadAsync(Shopping(), bank: bankId)).Id);
+        Assert.Equal(("Blue rug", true, false), (desk.Split.Lines.Single().Name, desk.IsOffered, desk.IsFromReceipt));
+    }
+
+    [Fact]
+    public async Task Undoing_a_save_also_brings_back_the_photos_that_were_removed()
+    {
+        var (one, two) = (await ReadAsync(Shopping(), bank: bankId), await ReadAsync(Shopping(), bank: bankId));
+        var desk = Desk();
+        await desk.StartAsync(null, [one, two], null);
+        Assert.Equal(two.Id, desk.Receipt!.Id);
+        await desk.RemoveAsync(two.Id);
+        Assert.Equal(one.Id, desk.Receipt!.Id);
+        await desk.RemoveAsync(one.Id);
+        // Nothing is gone before it's saved.
+        Assert.Equal(2, (await spending.LoadAsync()).Receipts.Count);
+        Assert.Null(desk.UsedId);
+
+        var undo = await desk.FinishAsync(await spending.SaveAsync(new(null, bankId, MoneyType.Expense, D("2026-12-20"), 32.60m, checking, null, "Corner Market", groceries), "Robin"));
+        Assert.Empty((await spending.LoadAsync()).Receipts);
+        await spending.UndoAsync(undo);
+        var data = await spending.LoadAsync();
+        Assert.Empty(data.Transactions);
+        Assert.Equal([one.Id, two.Id], data.Bank.Single().Receipts.Select(receipt => receipt.Id).Order());
+        Assert.Equal(Photo, await receipts.PhotoAsync(two.Id));
+
+        // The same goes for removing the entry together with its photo.
+        await spending.SaveAsync(Form(one, bank: bankId), "Robin");
+        await desk.StartAsync(null, (await spending.LoadAsync()).Transactions.Single().Receipts.ToList(), null);
+        await desk.RemoveAsync(two.Id);
+        undo = await desk.FinishAsync(await spending.DeleteAsync((await spending.LoadAsync()).Transactions.Single().Id));
+        await spending.UndoAsync(undo);
+        Assert.Equal(2, (await spending.LoadAsync()).Transactions.Single().Receipts.Count());
+    }
+
+    [Fact]
+    public async Task Reading_again_without_a_result_changes_nothing()
+    {
+        var receipt = await ReadAsync(Shopping(), bank: bankId);
+        await spending.SaveAsync(Form(receipt, bank: bankId), "Robin");
+        var desk = Desk();
+        await desk.StartAsync(Mine("Corrected"), [receipt], null);
+        await desk.ReadAgainAsync();
+        Assert.Equal(ReceiptState.Again, desk.Receipt!.State);
+        await FinishReadingAsync(desk, ReadReceipt.Nothing);
+        Assert.Equal(("Corrected", true, false, ReceiptState.Used), (desk.Split!.Lines.Single().Name, desk.CouldNotReadAgain, desk.IsOffered, desk.Receipt.State));
+
+        await desk.ReadAgainAsync();
+        Assert.False(desk.CouldNotReadAgain);
+        await FinishReadingAsync(desk, Shopping());
+        Assert.Equal((4, false), (desk.Split.Lines.Count, desk.CouldNotReadAgain));
+    }
+
+    [Fact]
+    public async Task A_wrong_receipt_stays_wrong_when_it_cannot_be_read_again()
+    {
+        reader.IsSame = false;
+        var desk = Desk();
+        await desk.StartAsync(null, [], await ReadAsync(Shoes, bank: bankId));
+        await desk.ReadAgainAsync();
+        await FinishReadingAsync(desk, ReadReceipt.Nothing);
+        Assert.Equal((true, null, null), (desk.IsRefused, desk.Split, desk.UsedId));
+    }
+
+    [Fact]
+    public async Task Keeping_ones_own_split_finishes_the_receipt_only_once_that_is_saved()
+    {
+        var receipt = await ReadAsync(Shopping(), bank: bankId);
+        var desk = Desk();
+        await desk.StartAsync(null, [], null);
+        desk.SplitByHand(Mine());
+        await desk.LoadAsync(receipt.Id);
+        Assert.True(desk.IsOffered);
+        await desk.KeepMineAsync();
+        Assert.Equal((false, receipt.Id), (desk.IsOffered || desk.Settle(), desk.UsedId));
+        Assert.Equal(ReceiptState.Read, (await receipts.FindAsync(receipt.Id))!.State);
+
+        desk = Desk();
+        await desk.StartAsync(Mine(), [receipt], null);
+        await desk.KeepMineAsync();
+        Assert.Equal((ReceiptState.Used, "Mine"), (desk.Receipt!.State, desk.Split!.Lines.Single().Name));
+    }
+
+    [Fact]
+    public async Task A_receipt_is_wrong_only_as_long_as_the_entry_says_so()
+    {
+        reader.IsSame = false;
+        entry = entry with { Who = "Pho House", Payee = "Pho House", IsInBank = false };
+        var desk = Desk();
+        await desk.StartAsync(null, [], await ReadAsync(Shoes, bank: bankId));
+        Assert.True(desk.IsRefused);
+        Assert.False(desk.Settle());
+        // Nothing of a wrong receipt is used for a split by hand either.
+        desk.SplitByHand(Mine());
+        Assert.Empty(desk.Split!.Rates);
+        desk.Split = null;
+
+        entry = entry with { Amount = 87.20m };
+        Assert.Equal((false, Fit.Doubtful), (desk.IsRefused, desk.Match!.Fit));
+        Assert.True(desk.Settle());
+        Assert.Equal("BOOTS", desk.Split!.Lines.Single().Name);
+        entry = entry with { Who = "Shoe Barn", Payee = "Shoe Barn" };
+        Assert.Equal(Fit.Good, desk.Match!.Fit);
+        // Once it's filled in, a change to the entry only brings a warning.
+        entry = entry with { Amount = 12, Date = D("2026-11-01") };
+        Assert.Equal((false, Fit.Wrong, false), (desk.IsRefused, desk.Match!.Fit, desk.Settle()));
+        // The payee someone chose counts, also when the bank uses another name.
+        entry = new(87.20m, D("2026-12-20"), "SB HOLDINGS", "Shoe Barn", true, true);
+        Assert.Equal(Fit.Good, desk.Match!.Fit);
+    }
+
+    [Fact]
+    public async Task Using_a_wrong_receipt_anyway_fills_it_in()
+    {
+        reader.IsSame = false;
+        var desk = Desk();
+        await desk.StartAsync(null, [], await ReadAsync(Shoes, bank: bankId));
+        Assert.Null(desk.UsedId);
+        desk.Accept();
+        Assert.Equal((false, "BOOTS", desk.Receipt!.Id), (desk.IsRefused, desk.Split!.Lines.Single().Name, desk.UsedId!.Value));
+    }
+
+    [Fact]
+    public async Task Bringing_back_the_old_photo_does_not_hide_the_new_one()
+    {
+        var old = await ReadAsync(ReadReceipt.Nothing, bank: bankId);
+        reader.Says.Clear();
+        var desk = Desk();
+        await desk.StartAsync(null, [old], null);
+        var better = await ReadAsync(Shopping(), bank: bankId);
+        await desk.LoadAsync(better.Id);
+        await desk.RemoveAsync(old.Id);
+        Assert.Equal((better.Id, 0, 4), (desk.Receipt!.Id, desk.Others.Count, desk.Split!.Lines.Count));
+        await desk.PutBackAsync();
+        Assert.Equal((better.Id, old.Id, false), (desk.Receipt!.Id, desk.Others.Single().Id, desk.HasRemoved));
+
+        // Alone, it comes back with what it filled in.
+        await desk.RemoveAsync(better.Id);
+        Assert.Equal(old.Id, desk.Receipt!.Id);
+        await desk.PutBackAsync();
+        Assert.Equal((better.Id, 4), (desk.Receipt!.Id, desk.Split!.Lines.Count));
+    }
+
     // The split on the page
 
     private static Transaction Saved(SplitDraft draft) => new()
@@ -362,6 +561,22 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
             Assert.Equal(first.Forms.Select(form => (form.Name, form.Price, form.IsTaxed)), again.Forms.Select(form => (form.Name, form.Price, form.IsTaxed)));
             if (again.Rates.Count > 0) Assert.Equal([9, 9, 9, 8, 8], again.Lines.Where(line => line.IsTaxed).Select(again.ShownRate));
         }
+    }
+
+    [Fact]
+    public void A_split_with_one_rate_left_shows_that_one()
+    {
+        var receipt = Two((10, 9), (20, 8), (15, 8), (5, 0));
+        var draft = SplitDraft.From(receipt, []);
+        SplitDraft.ChangeRate(draft.Lines[0], 8);
+        draft.Tax = 3.60m;
+        var again = SplitDraft.Of(Saved(draft))!;
+        again.Compare(receipt);
+        Assert.Equal([8, 8, 8], again.Lines.Where(line => line.IsTaxed).Select(again.ShownRate));
+        Assert.Equal(draft.Shares, again.Shares);
+        // Saying what is already so moves no tax.
+        SplitDraft.ChangeRate(again.Lines[1], 8);
+        Assert.Equal(draft.Shares, again.Shares);
     }
 
     [Fact]

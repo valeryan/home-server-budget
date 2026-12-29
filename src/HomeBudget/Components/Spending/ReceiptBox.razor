@@ -1,5 +1,4 @@
 @* The receipt that belongs to an entry: adding one, how far along reading it is, and the photo. *@
-@inject ReceiptStore Receipts
 @inject Reading Reading
 
 @if (Receipt is null)
@@ -17,7 +16,7 @@ else
             <b>@if (IsReading) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="receipt" /> }@(Receipt.State == ReceiptState.Failed ? "The receipt couldn't be read" : IsReading ? "Reading the receipt" : "Receipt attached")</b>
             <span class="sm @(Receipt.State == ReceiptState.Failed ? "" : "mut")" role="status">@(Receipt.State switch
             {
-                ReceiptState.Waiting when IsReading => Reading.Problem ?? "This takes about a minute. You can close this and come back.",
+                ReceiptState.Waiting or ReceiptState.Again when IsReading => Reading.Problem ?? "This takes about a minute. You can close this and come back.",
                 ReceiptState.Failed => "Take a closer photo in better light, or split it by hand.",
                 _ => string.Join(", ", new[] { Receipt.Store, Receipt.Date is { } day ? Show.FullDay(day) : null, Receipt.Total is { } total ? Show.Money(total) : null }.OfType<string>()),
             })</span>
@@ -29,7 +28,7 @@ else
         @foreach (var other in Others) { <a class="sm" href="receipts/@other.Id/photo" target="_blank" rel="noopener">Another receipt, added @Show.Day(other.AddedOn)</a> }
         <div class="act">
             @if (Receipt.State == ReceiptState.Failed) { <ReceiptPicker BankId="BankId" TransactionId="TransactionId" Read="CanSplit" Text="New photo" OnAdded="ReplaceAsync" /> }
-            @if (CanSplit && Reading.IsOn && !IsReading) { <button type="button" class="lnk" @onclick="AgainAsync"><Icon Name="refresh" />@(Receipt.State == ReceiptState.Kept ? "Split it up" : "Read again")</button> }
+            @if (CanSplit && Reading.IsOn && !IsReading) { <button type="button" class="lnk" @onclick="OnAgain"><Icon Name="refresh" />@(Receipt.State == ReceiptState.Kept ? "Split it up" : "Read again")</button> }
             @if (CanSplit && !IsSplit && !IsNew) { <button type="button" class="lnk" @onclick="OnSplit">Split by hand</button> }
             <button type="button" class="lnk" @onclick="() => OnRemove.InvokeAsync(Receipt.Id)">Remove</button>
         </div>
@@ -53,7 +52,7 @@ else
     [Parameter] public bool IsNew { get; set; }
     [Parameter] public EventCallback OnSplit { get; set; }
 
-    /// <summary>There is another receipt now, or none.</summary>
+    /// <summary>There is another receipt now.</summary>
     [Parameter] public EventCallback<int> OnChanged { get; set; }
 
     /// <summary>Someone wants it read, and what comes out of it in place of the split there is.</summary>
@@ -62,14 +61,7 @@ else
     /// <summary>The photo should go, in a way that can be undone.</summary>
     [Parameter] public EventCallback<int> OnRemove { get; set; }
 
-    private bool IsReading => Reading.IsOn && Receipt?.State == ReceiptState.Waiting;
-
-    private async Task AgainAsync()
-    {
-        await OnAgain.InvokeAsync();
-        await Receipts.ReadAgainAsync(Receipt!.Id);
-        await OnChanged.InvokeAsync(Receipt.Id);
-    }
+    private bool IsReading => Reading.IsOn && Receipt?.IsWaiting == true;
 
     private async Task ReplaceAsync(int id)
     {

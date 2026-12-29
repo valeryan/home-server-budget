@@ -81,7 +81,7 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
             byte[] photo;
             await using (var db = await databases.CreateDbContextAsync(stop))
             {
-                if (await db.Receipts.Where(r => r.State == ReceiptState.Waiting).OrderBy(r => r.Id).Select(r => new { r.Id, r.Photo!.Content }).FirstOrDefaultAsync(stop) is not { } next) break;
+                if (await db.Receipts.Where(r => r.State == ReceiptState.Waiting || r.State == ReceiptState.Again).OrderBy(r => r.Id).Select(r => new { r.Id, r.Photo!.Content }).FirstOrDefaultAsync(stop) is not { } next) break;
                 (id, photo) = (next.Id, next.Content);
             }
 
@@ -152,11 +152,12 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
         var isSame = read?.Store is { } store && paid.Count > 0 ? await IsSameStoreAsync(store, paid, stop) : null;
         await using (var db = await databases.CreateDbContextAsync(stop))
         {
-            var receipt = await db.Receipts.Include(r => r.Lines).SingleOrDefaultAsync(r => r.Id == id, stop);
+            var receipt = await db.Receipts.Include(r => r.Lines).Include(r => r.BankTransaction).SingleOrDefaultAsync(r => r.Id == id, stop);
             // Someone removed it, or saved without waiting for this.
-            if (receipt is not { State: ReceiptState.Waiting }) return;
+            if (receipt is not { IsWaiting: true }) return;
             // When reading it again fails, what was read before is still better than nothing.
-            receipt.State = read is null && receipt.Lines.Count == 0 ? ReceiptState.Failed : ReceiptState.Read;
+            var isStillUsed = receipt.State == ReceiptState.Again && (receipt.BankTransaction?.TransactionId ?? receipt.TransactionId) is not null;
+            receipt.State = read is not null ? ReceiptState.Read : receipt.Lines.Count == 0 ? ReceiptState.Failed : isStillUsed ? ReceiptState.Used : ReceiptState.Read;
             if (read is not null)
             {
                 receipt.Lines.Clear();

@@ -50,7 +50,7 @@ public class ReceiptStore(IDbContextFactory<BudgetDb> databases, HomeClock clock
     public async Task ReadAgainAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        await db.Receipts.Where(r => r.Id == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.State, ReceiptState.Waiting));
+        await db.Receipts.Where(r => r.Id == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.State, r => r.State == ReceiptState.Used || r.State == ReceiptState.Again ? ReceiptState.Again : ReceiptState.Waiting));
         changes.Announce();
     }
 
@@ -63,12 +63,13 @@ public class ReceiptStore(IDbContextFactory<BudgetDb> databases, HomeClock clock
     }
 
     /// <summary>Removes the photo and what was read from it. Null if someone else already did.</summary>
-    public async Task<Undo?> RemoveAsync(int id)
+    /// <param name="with">The change it's part of, if it's more than only this.</param>
+    public async Task<Undo?> RemoveAsync(int id, Undo? with = null)
     {
         await using var db = await databases.CreateDbContextAsync();
         if (await db.Receipts.Include(r => r.Lines).Include(r => r.Photo).SingleOrDefaultAsync(r => r.Id == id) is not { } receipt) return null;
         db.Receipts.Remove(receipt);
-        var undo = new Undo();
+        var undo = with ?? new Undo();
         await undo.SaveAsync(db);
         changes.Announce();
         return undo;

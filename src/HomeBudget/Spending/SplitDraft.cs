@@ -39,6 +39,9 @@ public class SplitDraft
 {
     private IReadOnlyList<ReceiptLine> read = [];
 
+    /// <summary>When all of the tax was shared by price, the one rate that comes to, in percent. Whole cents make it only close.</summary>
+    private decimal? common;
+
     public List<DraftLine> Lines { get; init; } = [];
     public decimal? Tax { get; set; }
     public bool IsFromReceipt { get; private init; }
@@ -61,9 +64,10 @@ public class SplitDraft
         var tax = saved.Lines.Sum(line => line.Tax ?? 0);
         var byPrice = Cents.Share(tax, [.. saved.Lines.Select(line => line.Tax is null ? 0 : line.Amount - line.Tax.Value)]);
         var isByPrice = saved.Lines.Select(line => line.Tax ?? 0).SequenceEqual(byPrice);
+        var taxed = saved.Lines.Where(line => line.Tax is not null).Sum(line => line.Amount - line.Tax!.Value);
         return new SplitDraft
         {
-            Tax = tax,
+            Tax = tax, common = isByPrice && tax > 0 && taxed > 0 ? tax / taxed * 100 : null,
             Lines = [.. saved.Lines.Select(line => new DraftLine
             {
                 Name = line.Name, Price = line.Amount - (line.Tax ?? 0), IsTaxed = line.Tax is not null, Toward = new(line.SpendingFundId, line.CategoryId),
@@ -95,7 +99,7 @@ public class SplitDraft
         Rates = [.. read.Select(line => line.TaxRate).OfType<decimal>().Where(rate => rate > 0).Distinct().OrderDescending()];
     }
 
-    private decimal? RateOf(DraftLine line) => line.Rate ?? (Rates.Count > 0 ? Rates[0] : Lines.Max(other => other.Rate));
+    private decimal? RateOf(DraftLine line) => line.Rate ?? (Rates.Count > 0 ? common is { } about ? Rates.MinBy(rate => Math.Abs(rate - about)) : Rates[0] : Lines.Max(other => other.Rate));
 
     /// <summary>
     /// Which of the receipt's rates a line has. On something cheap, tax in whole cents can look like another rate, so the
