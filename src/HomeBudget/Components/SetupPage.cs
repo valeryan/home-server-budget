@@ -12,6 +12,9 @@ public abstract class SetupPage : ComponentBase
     [Inject] protected HomeClock Clock { get; set; } = null!;
 
     protected string? Problem { get; set; }
+
+    /// <summary>Why the last save was refused, with the value it was about.</summary>
+    protected SetupProblem? Refused { get; private set; }
     protected string? Done { get; set; }
     protected bool IsSaving { get; private set; }
 
@@ -20,7 +23,7 @@ public abstract class SetupPage : ComponentBase
     {
         if (IsSaving) return false;
         IsSaving = true;
-        Problem = Done = null;
+        (Problem, Done, Refused) = (null, null, null);
         try
         {
             await save();
@@ -29,7 +32,7 @@ public abstract class SetupPage : ComponentBase
         }
         catch (SetupProblem problem)
         {
-            Problem = problem.Message;
+            (Problem, Refused) = (problem.Message, problem);
             return false;
         }
         finally

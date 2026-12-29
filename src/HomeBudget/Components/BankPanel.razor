@@ -43,7 +43,7 @@
     {
         <section class="card">
             <div class="ch"><h2>@(IsGuide ? "Choose what to use" : "Its accounts")</h2>@if (!IsGuide) { <p class="mut">@found.Count(a => a.IsUsed) in use, @found.Count(a => a is { IsUsed: false, IsMissing: false }) not used</p> }</div>
-            <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
+            <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Growth</b> shows what a 401k or HSA could become. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
             <ul class="uses">
                 @foreach (var bank in found.Where(a => !a.IsMissing || a.IsUsed))
                 {
@@ -51,14 +51,14 @@
                     <li @key="bank.Id" class="@(ours is null ? "no" : "")">
                         <span class="tick" aria-hidden="true">@if (ours is not null) { <Icon Name="check" /> }</span>
                         <span class="who"><span><b>@(ours is null || ours.Name == bank.Name ? bank.ShortName : ours.Name)</b>@if (ours is not null) { <button type="button" class="ed1" aria-label="Edit @ours.Name" @onclick="() => editing = ours"><Icon Name="pencil" /></button> }</span>
-                            <span class="sm mut">@Show.Label(ours?.Type ?? bank.LikelyType)@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
+                            <span class="sm mut">@Show.Label(TypeOf(bank))@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
                             @if (bank.IsMissing) { <span class="sm amb">The bank isn't sending this one now.</span> }
-                            else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse)}")</span> }
+                            else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse, TypeOf(bank))}")</span> }
                             else if (NeedsDates(ours)) { @DatesFor(ours!) }
                             else if (ours is not null) { @ChangeDates(ours) }
                         </span>
                         <span class="am">@Show.Money(bank.Balance)</span>
-                        <UseChoice Name="@bank.ShortName" Type="ours?.Type ?? bank.LikelyType" Value="ours?.Use" Disabled="IsSaving" OnChoose="use => ChooseAsync(bank, use)" />
+                        <UseChoice Name="@bank.ShortName" Type="TypeOf(bank)" Value="ours?.Use" Disabled="IsSaving" OnChoose="use => ChooseAsync(bank, use)" />
                         @if (bank.Account is null && (Missing.Any() || ByHand.Any()))
                         {
                             <label class="same"><span class="sm">Is it one you already have here?</span>
@@ -144,6 +144,9 @@
         bank.AccountId is null && Missing.Where(gone => gone.Name == bank.Name).ToList() is [var only] ? only : null;
 
     private int? MatchId(BankAccount bank) => picked.TryGetValue(bank.Id, out var id) ? id == 0 ? null : id : SameAs(bank)?.AccountId;
+
+    /// <summary>What it is here, even if it's set aside or was only just picked. Otherwise what its name says.</summary>
+    private AccountType TypeOf(BankAccount bank) => bank.Account?.Type ?? accounts.Find(a => a.Id == MatchId(bank))?.Type ?? bank.LikelyType;
 
     private string? Match(BankAccount bank) => MatchId(bank) is { } id ? accounts.Find(a => a.Id == id)?.Name : null;
 

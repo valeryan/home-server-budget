@@ -43,6 +43,7 @@ public class SpendingData
         await db.Set<BudgetDates>().LoadAsync();
         await db.BankAccounts.LoadAsync();
         await db.Balances.LoadAsync();
+        await db.InvestmentPlans.Include(plan => plan.Loans).LoadAsync();
         return new SpendingData
         {
             Accounts = await db.Accounts.OrderBy(a => a.Name).ToListAsync(),
@@ -73,7 +74,8 @@ public class SpendingData
     }
 
     /// <summary>What an account has right now, with anything recorded that the bank hasn't sent. Money owed is negative.</summary>
-    public decimal BalanceNow(Account account, DateOnly today) => Book.BalanceOn(account, today);
+    /// <remarks>An investment account is worth what the bank says. Its transactions are partly the account buying its own funds.</remarks>
+    public decimal BalanceNow(Account account, DateOnly today) => account is { IsInvestment: true, IsConnected: true } ? account.Balance : Book.BalanceOn(account, today);
 
     /// <summary>The earliest day with something to review, which may be in a budget that's already over.</summary>
     public DateOnly? FirstToReview(Account account) => account.Use != AccountUse.Budgeted || account.IsRetired ? null

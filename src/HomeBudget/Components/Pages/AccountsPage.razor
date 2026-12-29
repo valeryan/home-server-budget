@@ -10,7 +10,7 @@
 
 @if (data is not null)
 {
-    @foreach (var (title, accounts) in new[] { ("Cash", All(false)), ("Debt", All(true)) })
+    @foreach (var (title, accounts) in new[] { ("Cash", All(a => !a.IsDebt && !a.IsInvestment)), ("Investments", All(a => a.IsInvestment)), ("Debt", All(a => a.IsDebt)) })
     {
         if (accounts.Count == 0) continue;
         <section class="card">
@@ -29,6 +29,13 @@
                                 <b>@planner.Monthly(account).Paid.ToString("C0") a month</b><br /><span class="sm mut">Next payment @Show.Day(next.Date)</span>
                             }
                             else { <span class="amb">No payment planned</span> }
+                        }
+                        else if (account.IsInvestment)
+                        {
+                            var plan = InvestmentPlan.Of(account, Clock.Today);
+                            var (yours, employer) = plan.Monthly();
+                            if (account.Investment is null) { <span class="amb">Say what goes in to see what it could grow to</span> }
+                            else { <b>@((yours + employer).ToString("C0")) a month goes in</b><br /><span class="sm mut">Could be @(Growth.Of(plan, Amount(account), Clock.Today).Expected[^1].ToString("C0")) by the end of @plan.LastYear(Clock.Today)</span> }
                         }
                         else if (view is not null) { <b>@Show.Money(view.Budget.ExpectedLeft)</b><br /><span class="sm mut">Left on @Show.Day(view.Period.End)</span> }
                         @if (count > 0) { <span class="pill warn">@count to review</span> }</span>
@@ -76,7 +83,7 @@
         (planner, data) = (new DebtPlanner(read, Clock.Today), read);
     }
 
-    private List<Account> All(bool isDebt) => [.. data!.Accounts.Where(a => !a.IsRetired && a.IsDebt == isDebt).OrderBy(a => a.Use).ThenBy(a => a.Type)];
+    private List<Account> All(Func<Account, bool> which) => [.. data!.Accounts.Where(a => !a.IsRetired && which(a)).OrderBy(a => a.Use).ThenBy(a => a.Type)];
 
     /// <summary>As people say it: what is there, or what is owed.</summary>
     private decimal Amount(Account account) => (account.IsDebt ? -1 : 1) * (account.IsConnected ? account.Balance : data!.BalanceNow(account, Clock.Today));

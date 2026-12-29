@@ -18,7 +18,7 @@ public class Matcher(SpendingData data)
     public void Run()
     {
         var open = data.Bank.Where(b => b is { IsPending: false, TransactionId: null, Transaction: null, IsLeftToPeople: false }
-            && b.BankAccount.AccountId is not null).OrderBy(b => b.Date).ThenBy(b => b.Id).ToList();
+            && CanSort(b)).OrderBy(b => b.Date).ThenBy(b => b.Id).ToList();
         foreach (var bank in open)
         {
             if (Pair(bank) || !SpendingData.IsForReview(bank)) continue;
@@ -28,6 +28,9 @@ public class Matcher(SpendingData data)
         // The other side of a transfer may have come first, before anything said that it was one.
         foreach (var bank in open.Where(b => b.Transaction is null)) Pair(bank);
     }
+
+    /// <summary>Rules sort what is on accounts in use, but nothing on an investment account, which isn't part of a budget.</summary>
+    public static bool CanSort(BankTransaction bank) => bank.BankAccount is { AccountId: not null, Account: not { IsInvestment: true } };
 
     /// <summary>Whether a rule describes a bank transaction. A bill on one account is never settled from another without a person.</summary>
     public static bool Fits(Rule rule, BankTransaction bank) => FitsAnywhere(rule, bank)

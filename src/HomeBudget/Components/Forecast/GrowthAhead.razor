@@ -1,0 +1,85 @@
+@* What an investment account could become, and what putting in more changes. *@
+@inject HomeClock Clock
+
+<section class="card" aria-labelledby="grow">
+    <div class="ch row">
+        <div class="grow">
+            <h2 id="grow" class="lead">@account.Name could grow to</h2>
+            <p class="num huge">@ahead.Expected[^1].ToString("C0")</p>
+            <p class="@(extra == 0 ? "mut" : "pos")">@(extra == 0 ? $"By the end of {plan.LastYear(Clock.Today)}, in today's dollars." : $"{ahead.Expected[^1] - now.Expected[^1]:C0} more by the end of {plan.LastYear(Clock.Today)}. You'd put in {PerMonth * months:C0} of that yourself.")</p>
+        </div>
+        <div class="leg">
+            <span><i class="key"></i>@(extra == 0 ? "Expected" : "With more")</span>
+            @if (extra > 0) { <span><i class="key p"></i>As it is now</span> }
+            @if (ahead.HasRange) { <span><i class="key s"></i>Cautious and strong</span> }
+        </div>
+    </div>
+    @if (Accounts.Count > 1)
+    {
+        <Choice Label="Investment account" T="int" Value="account.Id" ValueChanged="Choose" Options="@([.. Accounts.Select(one => (one.Id, one.Name))])" />
+    }
+    <LineChart Label="@($"What {account.Name} could be worth each month. {balance:C0} now, {ahead.Expected[^1]:C0} at the end of {plan.LastYear(Clock.Today)}.")" Height="230" FromZero="true" Steps="months"
+               Main="ahead.Expected" Plan="@(extra > 0 ? now.Expected : [])" Range="@(ahead.HasRange ? [ahead.Cautious, ahead.Strong] : [])" Ticks="ticks" />
+    @if (ahead.HasRange) { <p class="sm mut">Cautious ends at <b>@ahead.Cautious[^1].ToString("C0")</b> and strong at <b>@ahead.Strong[^1].ToString("C0")</b>, with @Growth.Spread.ToString("0") points less or more growth a year than the @plan.Growth.ToString("0.##")% you expect.</p> }
+    else { <p class="sm mut">All of it is counted as cash, so it only grows by what goes in.</p> }
+    @if (ahead.Expected[^1] == 0) { <p class="sm amb">With this plan it's used up before then.</p> }
+    @if (account.Investment is null)
+    {
+        <p class="hint gap">Nothing is counted as going in yet. <a href="accounts/@account.Id">Say what goes in</a></p>
+    }
+    <div class="cr gap"><label for="more" class="lb">Put in more</label><span class="num big">@(plan.IsShareOfPay ? $"+{extra:0}% of pay" : $"+{extra:C0} each time")</span></div>
+    <input id="more" class="rng" type="range" min="0" max="@(plan.IsShareOfPay ? 20 : 1000)" step="@(plan.IsShareOfPay ? 1 : 25)" value="@extra.ToString("0", CultureInfo.InvariantCulture)" aria-valuetext="@(plan.IsShareOfPay ? $"{extra:0}% of pay" : $"{extra:C0}")"
+           @oninput="change => Try(decimal.Parse((string)change.Value!, CultureInfo.InvariantCulture))" />
+    @if (extra > 0)
+    {
+        var (yours, employer) = plan.Monthly(PerMonth);
+        <p class="sm">That makes @yours.ToString("C0") a month from you@(plan.IsShareOfPay ? $", {plan.Percent + extra:0.##}% of pay," : "") and @employer.ToString("C0") from your employer.</p>
+    }
+    <p class="sm mut">Only to try things out. What goes in is taken to rise with prices. The law limits what you can put in each year, and that isn't checked here.</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<Account> Accounts { get; set; } = [];
+
+    /// <summary>The one to show first.</summary>
+    [Parameter] public int? Start { get; set; }
+
+    private Account account = null!;
+    private InvestmentPlan plan = null!;
+    private Growth now = null!, ahead = null!;
+    private decimal balance, extra;
+    private int months;
+    private List<(int, string)> ticks = [];
+
+    /// <summary>How much more of your own money goes in each month.</summary>
+    private decimal PerMonth => (plan.IsShareOfPay ? plan.Pay!.Value * extra / 100 : extra) * plan.TimesAYear / 12;
+
+    protected override void OnParametersSet() => Work(Accounts.FirstOrDefault(one => one.Id == (account?.Id ?? Start)) ?? Accounts[0]);
+
+    private void Choose(int id)
+    {
+        extra = 0;
+        Work(Accounts.First(one => one.Id == id));
+    }
+
+    private void Try(decimal more)
+    {
+        extra = more;
+        Work(account);
+    }
+
+    private void Work(Account one)
+    {
+        account = one;
+        plan = InvestmentPlan.Of(one, Clock.Today);
+        (balance, months) = (Data.BalanceNow(one, Clock.Today), plan.MonthsFrom(Clock.Today));
+        now = Growth.Of(plan, balance, Clock.Today);
+        ahead = extra == 0 ? now : Growth.Of(plan, balance, Clock.Today, PerMonth);
+        var every = Math.Max(1, (int)Math.Ceiling(months / 12m / 5));
+        ticks = [(0, "Now")];
+        // The last year ends at the edge, so its name goes there.
+        for (var at = months - every * 12; at * 100 > months * 12; at -= every * 12) ticks.Add((at, $"{plan.LastYear(Clock.Today) - (months - at) / 12}"));
+        ticks.Add((months, $"{plan.LastYear(Clock.Today)}"));
+    }
+}
