@@ -138,7 +138,10 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         foreach (var loan in plan.Loans)
         {
             loan.Name = Clean(loan.Name);
-            if (loan.Owed <= 0 || loan.Payment <= 0) throw new SetupProblem($"Enter what is owed on {loan.Name} and what you pay back each time.");
+            // One that's paid off still explains why money left the account, if that is known.
+            var isPaidOff = loan is { Owed: 0, Borrowed: not null, BorrowedOn: not null };
+            if (!isPaidOff && (loan.Owed <= 0 || loan.Payment <= 0) || loan.Payment < 0)
+                throw new SetupProblem($"Enter what is owed on {loan.Name} and what you pay back each time. If it's paid off, enter 0 as owed, with how much it was and the day you got it.");
             CheckRate(loan.InterestRate);
             if (loan.Borrowed is null != loan.BorrowedOn is null) throw new SetupProblem($"Enter both how much {loan.Name} was and the day you got it, or neither.");
             if (loan.Borrowed <= 0 || loan.BorrowedOn > today) throw new SetupProblem($"Check how much {loan.Name} was and the day you got it.");

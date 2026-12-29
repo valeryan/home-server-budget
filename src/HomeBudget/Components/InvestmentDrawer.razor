@@ -52,7 +52,13 @@
                             <div class="fd"><label for="@($"got{loan.Key}")">You borrowed (optional)</label><MoneyInput Id="@($"got{loan.Key}")" @bind-Value="loan.Borrowed" /></div>
                             <div class="fd"><label for="@($"gotOn{loan.Key}")">On (optional)</label><input id="@($"gotOn{loan.Key}")" class="in" type="date" @bind="loan.BorrowedOn" /></div>
                         </div>
-                        <button type="button" class="lnk" @onclick="() => loans.Remove(loan)"><Icon Name="x" />Remove @loan.Name</button>
+                        @if (loan.IsLeaving)
+                        {
+                            <p class="sm amb" role="alert">Without @loan.Name, the @Show.Money(loan.Borrowed ?? 0) you borrowed looks like a loss. If it's paid off, keep it and enter 0 as still owed.</p>
+                            <button type="button" class="lnk" @onclick="() => loans.Remove(loan)"><Icon Name="x" />Remove it anyway</button>
+                            <button type="button" class="lnk" @onclick="() => loan.IsLeaving = false">Keep it</button>
+                        }
+                        else { <button type="button" class="lnk" @onclick="() => Remove(loan)"><Icon Name="x" />Remove @loan.Name</button> }
                     </div>
                 }
                 <button type="button" class="sec" @onclick="AddLoan"><Icon Name="plus" />Add a loan</button>
@@ -99,12 +105,21 @@
         public decimal? Rate { get; set; }
         public decimal? Borrowed { get; set; }
         public DateOnly? BorrowedOn { get; set; }
+
+        /// <summary>Someone wants to remove it, and hasn't confirmed that yet.</summary>
+        public bool IsLeaving { get; set; }
     }
 
     private readonly List<Loan> loans = [];
     private int nextLoan = 1;
 
     private void AddLoan() => loans.Add(new Loan { Key = nextLoan, Name = $"Loan {nextLoan++}", OwedOn = Clock.Today });
+
+    private void Remove(Loan loan)
+    {
+        if (loan is { Borrowed: > 0, BorrowedOn: not null }) loan.IsLeaving = true;
+        else loans.Remove(loan);
+    }
 
     private bool IsHsa => Account.Type == AccountType.HealthSavings;
 
@@ -128,7 +143,7 @@
                 Pay = isShare ? pay : null, Percent = isShare ? percent : null, MatchRate = isShare ? matchRate : null, MatchUpTo = isShare ? matchUpTo : null,
                 Growth = growth ?? throw new SetupProblem("Enter the yearly growth you expect."), Invested = invested ?? throw new SetupProblem("Enter how much of it is in funds."),
                 Until = until ?? 0,
-                Loans = Account.Type != AccountType.Retirement ? [] : [.. loans.Select(loan => new InvestmentLoan { AccountId = Account.Id, Name = loan.Name ?? "", Owed = loan.Owed ?? 0, OwedOn = loan.OwedOn, Payment = loan.Payment ?? 0, InterestRate = loan.Rate ?? 0, Borrowed = loan.Borrowed, BorrowedOn = loan.BorrowedOn })],
+                Loans = Account.Type != AccountType.Retirement ? [] : [.. loans.Select(loan => new InvestmentLoan { AccountId = Account.Id, Name = loan.Name ?? "", Owed = loan.Owed ?? (loan.Borrowed is null ? 0 : throw new SetupProblem($"Enter what is still owed on {loan.Name}, or 0 if it's paid off.")), OwedOn = loan.OwedOn, Payment = loan.Payment ?? 0, InterestRate = loan.Rate ?? 0, Borrowed = loan.Borrowed, BorrowedOn = loan.BorrowedOn })],
             }, Clock.Today);
         })) return;
         Changes.Announce();

@@ -28,8 +28,8 @@
                     <div class="cr"><span>Your employer put in</span><span class="am">@Show.Money(since.PutIn * (1 - share))</span></div>
                 }
                 else { <div class="cr"><span>Put in, by you and your employer</span><span class="am">@Show.Money(since.PutIn)</span></div> }
-                @if (since.PaidBack > 0) { <div class="cr"><span>Paid back on loans</span><span class="am">@Show.Money(since.PaidBack)</span></div> }
-                @if (since.TakenOut > 0) { <div class="cr"><span>Taken out</span><span class="am">@Show.Money(since.TakenOut)</span></div> }
+                @if (since.PaidBack != 0) { <div class="cr"><span>Paid back on loans</span><span class="am">@Show.Money(since.PaidBack)</span></div> }
+                @if (since.TakenOut != 0) { <div class="cr"><span>Taken out</span><span class="am">@Show.Money(since.TakenOut)</span></div> }
                 <div class="cr"><span>Growth</span><span class="am">@Show.Money(since.Growth)</span></div>
             </div>
             <p class="sm mut">Growth is the change that isn't explained by a contribution, loan repayment or withdrawal from the bank@(Account.IsConnected ? "" : " or by you").@(since.PutIn == 0 ? " No contributions came through, so any there were are counted as growth." : "")</p>

@@ -69,6 +69,13 @@ public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
         (tooLittle.Loans[0].Payment, tooLittle.Loans[0].InterestRate) = (0.01m, 20);
         await Assert.ThrowsAsync<SetupProblem>(() => store.SaveInvestmentAsync(tooLittle, D("2027-01-01")));
 
+        // Nothing owed only makes sense when it's known what was borrowed.
+        var paidOff = Plan("Car");
+        (paidOff.Loans[0].Owed, paidOff.Loans[0].Payment) = (0, 0);
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SaveInvestmentAsync(paidOff, D("2027-01-01")));
+        (paidOff.Loans[0].Borrowed, paidOff.Loans[0].BorrowedOn) = (2000, D("2026-12-10"));
+        await store.SaveInvestmentAsync(paidOff, D("2027-01-01"));
+
         await store.DeleteAccountAsync(id);
         await using var after = CreateDbContext();
         Assert.Empty(after.InvestmentPlans);

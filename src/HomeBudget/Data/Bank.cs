@@ -64,14 +64,16 @@ public partial class BankAccount
     public string? LastDigits => HiddenNumber().Match(Name) is { Success: true, Index: > 0 } found ? found.Groups["end"].Value : null;
 
     /// <summary>A loan from a 401k names the plan too, and nobody owes money on an investment account.</summary>
-    private bool CanBeInvestment => Balance >= 0 && !Name.Contains("loan", StringComparison.OrdinalIgnoreCase) && !Name.Contains("check", StringComparison.OrdinalIgnoreCase);
+    private bool CanBeInvestment => Balance >= 0 && !Name.Contains("loan", StringComparison.OrdinalIgnoreCase) && !Name.Contains("mortgage", StringComparison.OrdinalIgnoreCase)
+        && !Name.Contains("check", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A guess from what the bank says, which people can change.</summary>
+    /// <remarks>An HSA often has a card, but "Ira" on a card or a line of credit is somebody's name.</remarks>
     public AccountType LikelyType =>
         CanBeInvestment && HealthSavings().IsMatch(Name) ? AccountType.HealthSavings
-        : CanBeInvestment && Retirement().IsMatch(Name) ? AccountType.Retirement
         : Card().IsMatch(Name) ? AccountType.CreditCard
         : CreditLine().IsMatch(Name) ? AccountType.LineOfCredit
+        : CanBeInvestment && Retirement().IsMatch(Name) ? AccountType.Retirement
         : Balance < 0 && !Name.Contains("check", StringComparison.OrdinalIgnoreCase) && !Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Loan
         : Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Savings
         : AccountType.Checking;

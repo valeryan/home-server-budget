@@ -103,6 +103,9 @@ public class InvestmentTests
     [InlineData("NEW YORK LIFE LOAN REPAYMENT", InvestmentMoveKind.LoanPaidBack)]
     [InlineData("NEW LOAN", InvestmentMoveKind.TakenOut)]
     [InlineData("LOAN MAINTENANCE FEE", InvestmentMoveKind.Inside)]
+    [InlineData("WITHDRAWAL FEE", InvestmentMoveKind.Inside)]
+    [InlineData("DISTRIBUTION FEE", InvestmentMoveKind.Inside)]
+    [InlineData("DEBIT CARD REPLACEMENT FEE", InvestmentMoveKind.Inside)]
     [InlineData("EXCESS CONTRIBUTION WITHDRAWAL", InvestmentMoveKind.TakenOut)]
     [InlineData("RETURN OF EXCESS CONTRIBUTION", InvestmentMoveKind.TakenOut)]
     [InlineData("SOMETHING ELSE", InvestmentMoveKind.Unknown)]
@@ -173,21 +176,36 @@ public class InvestmentTests
         return item;
     }
 
-    private static void SpendsTheSame(DebtPlanner planner, decimal extra, int months, decimal planned)
+    private static void SpendsTheSame(DebtPlanner planner, decimal extra, int months, decimal planned, decimal? monthly = null)
     {
         foreach (var more in new[] { 0, extra })
         {
             var plan = planner.Plan(more);
-            var unused = Enumerable.Range(0, months).Sum(month => planner.Free(plan, month, more));
-            Assert.Equal(planned + more * months, unused + plan.Totals[0] - plan.Totals[Math.Min(months, plan.Totals.Count - 1)]);
+            decimal Owed(int month) => plan.Totals[Math.Min(month, plan.Totals.Count - 1)];
+            var each = Enumerable.Range(0, months).Select(month => planner.Free(plan, month, more) + Owed(month) - Owed(month + 1)).ToList();
+            Assert.Equal(planned + more * months, each.Sum());
+            if (monthly is { } same) Assert.All(each, spent => Assert.Equal(same + more, spent));
         }
+    }
+
+    [Fact]
+    public void A_debt_that_overpays_another_loses_nothing()
+    {
+        // The card pays the truck 300 a month, and the truck only needs 100 of the fourth one.
+        const int card = 7;
+        var (truck, other) = (Account(Truck, -1000, "2027-01-01"), Account(card, -5000, "2027-01-01"));
+        (truck.Type, truck.Use, other.Type, other.Use) = (AccountType.Loan, AccountUse.Payoff, AccountType.CreditCard, AccountUse.Payoff);
+        var planner = new DebtPlanner(new SpendingData { Accounts = [truck, other], Items = [
+            Item(ItemKind.Transfer, 300, On(Repeats.Monthly, "2027-01-15"), card, Truck), Item(ItemKind.Transfer, 800, On(Repeats.Monthly, "2027-01-20"), Checking, card)] }, Today);
+        Assert.Equal([6000, 5200, 4400, 3600, 2800], planner.Plan().Totals.Take(5));
+        SpendsTheSame(planner, 150, 24, 24 * 800, monthly: 800);
     }
 
     [Fact]
     public void Money_the_last_payment_does_not_need_is_not_lost()
     {
         var planner = Free(10_400, Pays(1500));
-        SpendsTheSame(planner, 200, 24, 24 * 1500);
+        SpendsTheSame(planner, 200, 24, 24 * 1500, monthly: 1500);
         // The seventh payment only needs 1,400, or 200 with the extra.
         Assert.Equal((100, 1500), (planner.Plan().Unused[6], planner.Plan(200).Unused[6]));
 
@@ -285,6 +303,82 @@ public class InvestmentTests
         data.Transactions.AddRange([Move("2026-09-01", 500, Checking, Plan), Move("2026-12-11", 300, Checking, Plan)]);
         var result = new InvestmentActivity(data, account, Today).Result!;
         Assert.Equal((800m, 100m), (result.PutIn, result.Growth));
+    }
+
+    [Fact]
+    public void Contributions_people_recorded_stop_once_the_bank_sends_them()
+    {
+        // The bank adds the employer's part, so the amounts differ.
+        var account = Retirement(10_900, null, ("2026-11-01", 10_000));
+        var data = Sent(account, ("2026-12-11", -450, "CONTRIBUTION"), ("2026-12-25", -450, "CONTRIBUTION"));
+        data.Transactions.Add(Move("2026-12-23", 300, Checking, Plan));
+        Assert.Equal(900, new InvestmentActivity(data, account, Today).Result!.PutIn);
+    }
+
+    [Fact]
+    public void What_people_recorded_counts_once_when_the_bank_has_another_day()
+    {
+        var account = Retirement(10_300, null, ("2026-12-01", 10_000));
+        var data = Sent(account, ("2026-12-11", -200, "CONTRIBUTION"), ("2026-12-11", -100, "CONTRIBUTION"));
+        data.Transactions.Add(Move("2026-12-09", 300, Checking, Plan));
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((300m, 0m), (result.PutIn, result.Growth));
+
+        // A bank that only sends dividends says nothing about contributions.
+        data = Sent(account, ("2026-12-05", 5, "DIVIDEND"));
+        data.Transactions.Add(Move("2026-12-09", 300, Checking, Plan));
+        Assert.Equal(300, new InvestmentActivity(data, account, Today).Result!.PutIn);
+    }
+
+    [Theory]
+    [InlineData("WITHDRAWAL", -500, "WITHDRAWAL", 500, 0)]
+    [InlineData("WITHDRAWAL", -500, "WITHDRAWAL REVERSAL", 500, 0)]
+    [InlineData("WITHDRAWAL", -500, "WITHDRAWAL", 200, 300)]
+    [InlineData("WITHDRAWAL", -500, "RETURN OF EXCESS CONTRIBUTION", 200, 700)]
+    public void A_withdrawal_that_was_put_back_is_not_taken_out(string text, decimal amount, string next, decimal nextAmount, decimal takenOut)
+    {
+        var account = Retirement(10_000 - takenOut, null, ("2026-12-01", 10_000));
+        var result = new InvestmentActivity(Sent(account, ("2026-12-11", amount, text), ("2026-12-14", nextAmount, next)), account, Today).Result!;
+        Assert.Equal((takenOut, 0m), (result.TakenOut, result.Growth));
+    }
+
+    [Fact]
+    public void A_refund_from_a_store_takes_back_the_purchase()
+    {
+        var account = Retirement(975, null, ("2026-12-01", 1_000));
+        account.Type = AccountType.HealthSavings;
+        var data = Sent(account, ("2026-12-11", -45, "CVS PHARMACY #1234"), ("2026-12-14", 10, "CVS PHARMACY #1234"), ("2026-12-15", 10, "CVS PHARMACY #88 REFUND"), ("2026-12-16", 7, "SOMEONE ELSE"));
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((25m, 0m, 7m), (result.TakenOut, result.Growth, result.Unknown));
+    }
+
+    [Fact]
+    public void Parts_that_arrive_on_different_days_are_one_payday()
+    {
+        var account = Retirement(1);
+        (string, decimal, string)[] rows = [.. new[] { "2026-10", "2026-11", "2026-12", "2027-01" }.SelectMany(month => new[] { ($"{month}-01", -300m, "CONTRIBUTION"), ($"{month}-03", -150m, "CONTRIBUTION") })];
+        // October started before the days looked at, and January isn't complete.
+        Assert.Equal(decimal.Round(450m / 30 * 365 / 12, 2), new InvestmentActivity(Sent(account, rows), account, Today).PutInLately);
+    }
+
+    [Fact]
+    public void A_loan_that_arrives_another_way_counts_once()
+    {
+        InvestmentLoan Loan(string name, decimal borrowed) => new() { Name = name, Borrowed = borrowed, BorrowedOn = D("2026-12-10"), OwedOn = D("2026-12-31") };
+        var account = Retirement(8_000, new InvestmentPlan { Until = 2046, Loans = [Loan("Roof", 2000)] }, ("2026-12-01", 10_000));
+        void CountsOnce(SpendingData data) => Assert.Equal((2000m, 0m), (new InvestmentActivity(data, account, Today).Result!.TakenOut, new InvestmentActivity(data, account, Today).Result!.Growth));
+        CountsOnce(Sent(account, ("2026-12-12", -2000, "WITHDRAWAL")));
+        var recorded = Sent(account);
+        recorded.Transactions.Add(Move("2026-12-08", 2000, Plan, Checking));
+        CountsOnce(recorded);
+        // Recorded, sent by the bank and typed in.
+        recorded = Sent(account, ("2026-12-12", -2000, "LOAN WITHDRAWAL"));
+        recorded.Transactions.Add(Move("2026-12-08", 2000, Plan, Checking));
+        CountsOnce(recorded);
+
+        // The one the bank sent is the second loan, not the first.
+        account.Investment!.Loans.Add(Loan("Car", 1500));
+        Assert.Equal(3500, new InvestmentActivity(Sent(account, ("2026-12-12", -1500, "LOAN WITHDRAWAL")), account, Today).Result!.TakenOut);
     }
 
     [Fact]

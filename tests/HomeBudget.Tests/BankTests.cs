@@ -290,6 +290,10 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     [InlineData("ACME 401(K) LOAN", -5, "ACME 401(K) LOAN", null, AccountType.Loan)]
     [InlineData("Ira Smith Checking", 5, "Ira Smith Checking", null, AccountType.Checking)]
     [InlineData("Miracle Checking", 5, "Miracle Checking", null, AccountType.Checking)]
+    [InlineData("Ira Smith Visa", 0, "Ira Smith Visa", null, AccountType.CreditCard)]
+    [InlineData("Ira Smith HELOC", 0, "Ira Smith HELOC", null, AccountType.LineOfCredit)]
+    [InlineData("Ira Smith Mortgage", 0, "Ira Smith Mortgage", null, AccountType.Checking)]
+    [InlineData("HSA Visa Card", 5, "HSA Visa Card", null, AccountType.HealthSavings)]
     [InlineData("Rewards Visa", 0, "Rewards Visa", null, AccountType.CreditCard)]
     public void The_name_from_the_bank_says_what_an_account_is(string name, int balance, string brief, string? digits, AccountType type)
     {
