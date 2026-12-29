@@ -41,6 +41,7 @@ public class Findings
             var finding = new Finding(pattern, suggestion, isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime);
             if (pattern.IsMoneyIn && pattern.Other is null)
             {
+                if (answer is null && RuleText.IsOwnMove(pattern.Last.Description)) continue;
                 if (isRecurring) Income.Add(finding);
                 else if (answer is null && pattern.Seen.Count > 1 && suggestion.Category is null) MoreIncome.Add(finding);
             }

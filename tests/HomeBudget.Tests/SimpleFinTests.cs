@@ -117,7 +117,13 @@ public class SimpleFinTests
     [InlineData("Deposit", null)]
     [InlineData("CHECK 1234", null)]
     [InlineData("Principal Payment", null)]
-    [InlineData("INTEREST CHARGE", null)]
+    [InlineData("INTEREST CHARGE ON PURCHASES", null)]
+    [InlineData("Late Fee", null)]
+    [InlineData("Overdraft Protection Deposit", null)]
+    [InlineData("Regular Payment House 1", null)]
+    [InlineData("ATM Withdrawal SOME CREDIT UNION 12 MAIN ST", null)]
+    [InlineData("Internet Transfer From : XXXX1234", null)]
+    [InlineData("Card Hold CORNER MARKET 0412 12 MAIN ST", "Corner Market")]
     public void The_banks_words_name_who_it_was_when_they_can(string description, string? expected) =>
         Assert.Equal(expected, RuleText.NameIn(description));
 

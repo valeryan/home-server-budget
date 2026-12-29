@@ -108,6 +108,7 @@ public class InvestmentTests
     [InlineData("DEBIT CARD REPLACEMENT FEE", InvestmentMoveKind.Inside)]
     [InlineData("EXCESS CONTRIBUTION WITHDRAWAL", InvestmentMoveKind.TakenOut)]
     [InlineData("RETURN OF EXCESS CONTRIBUTION", InvestmentMoveKind.TakenOut)]
+    [InlineData("PARTIC CONTR CURRENT PARTICIPANT CUR YR (Cash)", InvestmentMoveKind.PutIn)]
     [InlineData("SOMETHING ELSE", InvestmentMoveKind.Unknown)]
     [InlineData("NORMAL DISTRIBUTION", InvestmentMoveKind.TakenOut)]
     [InlineData("LONG-TERM CAP GAIN DISTRIBUTION", InvestmentMoveKind.Inside)]
@@ -288,6 +289,19 @@ public class InvestmentTests
 
         // When the bank sends it too, it counts once.
         Assert.Equal(2000, new InvestmentActivity(Sent(account, ("2026-12-12", -2000, "LOAN WITHDRAWAL"), repaid), account, Today).Result!.TakenOut);
+    }
+
+    [Fact]
+    public void An_HSA_read_through_plaid_adds_up()
+    {
+        var account = Retirement(1_070, null, ("2026-12-01", 1_000));
+        account.Type = AccountType.HealthSavings;
+        (string Text, string Kind, decimal Amount)[] rows = [("PARTIC CONTR CURRENT PARTICIPANT CUR YR (Cash)", "deposit", 100), ("CORNER PHARMACY #1234", "withdrawal", -45), ("CORNER PHARMACY #1234", "deposit", 20),
+            ("NORMAL DISTR PARTIAL (Cash)", "withdrawal", -10), ("SOME MONEY FUND", "bought", -100), ("SOME MONEY FUND", "dividend", 5)];
+        var data = Sent(account, [.. rows.Select((row, i) => ($"2026-12-{11 + i}", row.Amount, row.Text))]);
+        foreach (var (bank, row) in data.Bank.Zip(rows)) bank.Payee = row.Kind;
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((100m, 35m, 5m, 0m), (result.PutIn, result.TakenOut, result.Growth, result.Unknown));
     }
 
     [Fact]

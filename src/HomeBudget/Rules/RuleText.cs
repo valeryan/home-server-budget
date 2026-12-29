@@ -61,7 +61,7 @@ public static partial class RuleText
     public static string Readable(string text) => string.Join(' ', Clean(text).ToLowerInvariant().Split(' ')
         .Select((word, i) => i > 0 && word is ("of" or "the" or "and" or "for" or "in" or "at") ? word : CultureInfo.InvariantCulture.TextInfo.ToTitleCase(word)));
 
-    /// <summary>Who the bank's own words name, for when nothing better does. Null for a transfer, a check or a note, which name nobody.</summary>
+    /// <summary>Who the bank's own words name, for when nothing better does. Null for a transfer, a check, a fee, cash or a note, which name nobody.</summary>
     public static string? NameIn(string description)
     {
         var all = Clean(description);
@@ -85,16 +85,20 @@ public static partial class RuleText
     public static string? AccountEnding(string text) =>
         AccountPattern().Match(text.ToUpperInvariant()) is { Success: true } found ? found.Value.TrimStart('X') : null;
 
+    /// <summary>A move to or from an account number, which is the person's own even when that account isn't connected here.</summary>
+    public static bool IsOwnMove(string description) => Clean(description) is var all && AccountEnding(all) is not null && TransferPattern().IsMatch(all);
+
     private static bool GapBefore(string text, int index) => index > 1 && text[index - 1] == ' ' && text[index - 2] == ' ';
 
     [GeneratedRegex(@"\s/\s")]
     private static partial Regex SlashPattern();
 
     /// <summary>How a bank says what kind of payment it was, and what card readers put before a shop's name.</summary>
-    [GeneratedRegex(@"^\s*(POINT OF SALE|POS|ELECTRONIC|ACH|DEBIT CARD|CREDIT CARD|CHECK CARD|PRINCIPAL|RECURRING|WITHDRAWAL|WITHDRAW|DEPOSIT|DEBIT|CREDIT|PURCHASE|RETURN|DISBURSEMENT|REGULAR PAYMENT|SP|\d+)\s+|^\s*(SQ|TST|PY) ?\*\s*")]
+    [GeneratedRegex(@"^\s*(POINT OF SALE|POS|ELECTRONIC|ACH|DEBIT CARD|CREDIT CARD|CHECK CARD|PRINCIPAL|RECURRING|WITHDRAWAL|WITHDRAW|DEPOSIT|DEBIT|CREDIT|PURCHASE|RETURN|DISBURSEMENT|REGULAR PAYMENT|CARD HOLD|SP|\d+)\s+|^\s*(SQ|TST|PY) ?\*\s*")]
     private static partial Regex WordingPattern();
 
-    [GeneratedRegex(@"\b(TRANSFER|XFER|TRNSFR|TFR)\b")]
+    /// <summary>Money moved between someone's own accounts, which banks also call a regular payment, or taken out as cash.</summary>
+    [GeneratedRegex(@"\b(TRANSFER|XFER|TRNSFR|TFR|REGULAR PAYMENT|OVERDRAFT|ATM)\b")]
     private static partial Regex TransferPattern();
 
     /// <summary>What people write on money they move themselves, such as "Withdrawal Boat".</summary>
@@ -102,7 +106,7 @@ public static partial class RuleText
     private static partial Regex NotePattern();
 
     /// <summary>Words that say what happened and not who it was with.</summary>
-    [GeneratedRegex(@"^(CHECK|SHARE|DRAFT|DEPOSIT|WITHDRAWAL|WITHDRAW|PAYMENT|PMT|AUTOPAY|INTEREST|DIVIDEND|CHARGE|FEE|CASH|ATM|MOBILE|ONLINE|BANKING|ELECTRONIC|ACH|POS|DEBIT|CREDIT|CARD|PRINCIPAL|LOAN|HELOC|LOC|ADVANCE|PURCHASE|REVERSAL|ADJUSTMENT|PAID|EARNED|RECEIVED|THANK|YOU|NO|DESCRIPTION|FROM|TO|BY|OF|THE|AND|FOR|ON|-)[.,:#*-]*$")]
+    [GeneratedRegex(@"^(CHECK|SHARE|DRAFT|DEPOSIT|WITHDRAWAL|WITHDRAW|PAYMENT|PMT|AUTOPAY|INTEREST|DIVIDEND|CHARGE|CHARGES|CHARGED|FEE|FEES|LATE|ANNUAL|MONTHLY|SERVICE|MAINTENANCE|FOREIGN|TRANSACTION|RETURNED|FINANCE|PURCHASES|ADVANCES|BALANCE|MEMBERSHIP|CASH|ATM|MOBILE|ONLINE|BANKING|ELECTRONIC|ACH|POS|DEBIT|CREDIT|CARD|PRINCIPAL|LOAN|HELOC|LOC|ADVANCE|PURCHASE|REVERSAL|ADJUSTMENT|PAID|EARNED|RECEIVED|THANK|YOU|NO|DESCRIPTION|FROM|TO|BY|OF|THE|AND|FOR|ON|-)[.,:#*-]*$")]
     private static partial Regex BankWordPattern();
 
     [GeneratedRegex(@"X{2,}\d{3,}")]

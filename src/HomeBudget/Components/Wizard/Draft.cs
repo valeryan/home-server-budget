@@ -51,13 +51,13 @@ public class Draft
     {
         Finding = finding;
         var (pattern, suggestion) = (finding.Pattern, finding.Suggestion);
-        // The bank's own words are a better start than nothing.
-        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Who : null) ?? (IsTransfer ? null : RuleText.Readable(pattern.Text));
+        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Who : null);
         Name = suggestion.Type switch
         {
             MoneyType.Transfer => pattern.IsMoneyIn && !suggestion.IsPayment ? $"From {suggestion.Other!.Name}" : Show.MoveTo(suggestion.To),
             MoneyType.Income when suggestion.Category is { } category => category.Name,
-            _ => Payee,
+            // A fee names nobody, and still needs something to go by.
+            _ => Payee ?? RuleText.Readable(pattern.Text),
         };
         Suggested = Name;
         CategoryId = suggestion.Category?.Id;
