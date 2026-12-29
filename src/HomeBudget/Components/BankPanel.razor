@@ -127,36 +127,41 @@
 
     @if (found.Count > 0)
     {
+        var groups = Groups();
         <section class="card">
             <div class="ch"><h2>@(IsGuide ? "Choose what to use" : "Accounts")</h2>@if (!IsGuide) { <p class="mut">@found.Count(a => a.IsUsed) in use, @found.Count(a => a is { IsUsed: false, IsMissing: false }) not used</p> }</div>
             <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Growth</b> shows what a 401k or HSA could become. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
-            <ul class="uses">
-                @foreach (var bank in found.Where(a => !a.IsMissing || a.IsUsed))
-                {
-                    var ours = bank.IsUsed ? bank.Account : null;
-                    <li @key="bank.Id" class="@(ours is null ? "no" : "")">
-                        <span class="tick" aria-hidden="true">@if (ours is not null) { <Icon Name="check" /> }</span>
-                        <span class="who"><span><b>@(ours is null || ours.Name == bank.Name ? bank.ShortName : ours.Name)</b>@if (ours is not null) { <button type="button" class="ed1" aria-label="Edit @ours.Name" @onclick="() => editing = ours"><Icon Name="pencil" /></button> }</span>
-                            <span class="sm mut">@Show.Label(TypeOf(bank))@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(connections.Count > 1 && connections.Find(c => c.Id == bank.ConnectionId) is { } at ? $", {at.Name}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
-                            @if (bank.IsMissing) { <span class="sm amb">@(bank.ConnectionId is null ? "Its bank isn't connected any more." : "The bank isn't sending this one now.")</span> }
-                            else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse, TypeOf(bank))}")</span> }
-                            else if (NeedsDates(ours)) { @DatesFor(ours!) }
-                            else if (ours is not null) { @ChangeDates(ours) }
-                        </span>
-                        <span class="am">@Show.Money(bank.Balance)</span>
-                        <UseChoice Name="@bank.ShortName" Type="TypeOf(bank)" Value="ours?.Use" Disabled="IsSaving" OnChoose="use => ChooseAsync(bank, use)" />
-                        @if (bank.Account is null && (Missing.Any() || ByHand.Any()))
-                        {
-                            <label class="same"><span class="sm">Is it one you already have here?</span>
-                                <select class="in" value="@(MatchId(bank) ?? 0)" @onchange="change => picked[bank.Id] = int.Parse((string)change.Value!, CultureInfo.InvariantCulture)">
-                                    <option value="0">No, it's new</option>
-                                    @foreach (var gone in Missing) { <option value="@gone.AccountId">@gone.Account!.Name, which was connected before</option> }
-                                    @foreach (var hand in ByHand) { <option value="@hand.Id">@hand.Name</option> }
-                                </select></label>
-                        }
-                    </li>
-                }
-            </ul>
+            @foreach (var group in groups)
+            {
+                @if (groups.Count > 1) { <div class="ubk"><h3>@group.Name</h3><span class="sm mut">@group.Accounts.Count(a => a.IsUsed) of @group.Accounts.Count in use</span></div> }
+                <ul class="uses" aria-label="@group.Name">
+                    @foreach (var bank in group.Accounts)
+                    {
+                        var ours = bank.IsUsed ? bank.Account : null;
+                        <li @key="bank.Id" class="@(ours is null ? "no" : "")">
+                            <span class="tick" aria-hidden="true">@if (ours is not null) { <Icon Name="check" /> }</span>
+                            <span class="who"><span><b>@(ours is null || ours.Name == bank.Name ? bank.ShortName : ours.Name)</b>@if (ours is not null) { <button type="button" class="ed1" aria-label="Edit @ours.Name" @onclick="() => editing = ours"><Icon Name="pencil" /></button> }</span>
+                                <span class="sm mut">@Show.Label(TypeOf(bank))@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
+                                @if (bank.IsMissing) { <span class="sm amb">@(bank.ConnectionId is null ? "Its bank isn't connected any more." : "The bank isn't sending this one now.")</span> }
+                                else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse, TypeOf(bank))}")</span> }
+                                else if (NeedsDates(ours)) { @DatesFor(ours!) }
+                                else if (ours is not null) { @ChangeDates(ours) }
+                            </span>
+                            <span class="am">@Show.Money(bank.Balance)</span>
+                            <UseChoice Name="@bank.ShortName" Type="TypeOf(bank)" Value="ours?.Use" Disabled="IsSaving" OnChoose="use => ChooseAsync(bank, use)" />
+                            @if (bank.Account is null && (Missing.Any() || ByHand.Any()))
+                            {
+                                <label class="same"><span class="sm">Is it one you already have here?</span>
+                                    <select class="in" value="@(MatchId(bank) ?? 0)" @onchange="change => picked[bank.Id] = int.Parse((string)change.Value!, CultureInfo.InvariantCulture)">
+                                        <option value="0">No, it's new</option>
+                                        @foreach (var gone in Missing) { <option value="@gone.AccountId">@gone.Account!.Name, which was connected before</option> }
+                                        @foreach (var hand in ByHand) { <option value="@hand.Id">@hand.Name</option> }
+                                    </select></label>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
             @if (rejoined && !IsGuide)
             {
                 <div class="hintbox gap"><span>When you've matched them all, bring in what's new.</span>
@@ -220,6 +225,11 @@
 
     /// <summary>The bank that Plaid couldn't be told to end.</summary>
     private int? cannotEnd;
+
+    /// <summary>The accounts under the bank they're at, in the same order as the banks above.</summary>
+    private List<(string Name, List<BankAccount> Accounts)> Groups() => [.. found.Where(a => !a.IsMissing || a.IsUsed)
+        .GroupBy(a => connections.FindIndex(c => c.Id == a.ConnectionId)).OrderBy(group => group.Key < 0).ThenBy(group => group.Key)
+        .Select(group => (group.Key < 0 ? "Not connected any more" : connections[group.Key].Name, group.ToList()))];
 
     private string? Unread() => connections.Where(c => c.Problem is not null).Select(c => c.Name).ToList() is { Count: > 0 } names
         ? $"{string.Join(" and ", names)} couldn't be fully read." : null;
