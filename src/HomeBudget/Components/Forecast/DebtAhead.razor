@@ -25,7 +25,8 @@
     {
         <LineChart Label="@($"Everything owed, month by month. {(plan.DebtFree is { } end ? $"Paid off by {end:MMMM yyyy}." : "It isn't paid off.")}")" Height="230" FromZero="true" Steps="steps"
                    Main="@([.. plan.Totals.Take(steps + 1)])" Plan="@(Extra > 0 ? [.. now!.Totals.Take(steps + 1)] : [])" Ticks="ticks"
-                   Marks="@([.. plan.Debts.Where(debt => debt.Month <= steps).Select(debt => (debt.Month!.Value, plan.Totals[debt.Month.Value]))])" />
+                   Marks="Ends" HasEnd="false" />
+        <p class="sm mut">Each point is a debt paid off. Point at one or tap it to see which.</p>
     }
     <div class="fd gap">
         <span class="lb">Pay extra on</span>
@@ -108,6 +109,29 @@
             var at = (year - from.Year) * 12 - from.Month + 1;
             if (at > steps) break;
             if ((year - from.Year) % every == 0 && at * 100 > steps * 18) ticks.Add((at, year.ToString(CultureInfo.InvariantCulture)));
+        }
+    }
+
+    /// <summary>When each debt is gone. Ones too close together to point at share a dot, on the last of them.</summary>
+    private List<LineChart.Mark> Ends
+    {
+        get
+        {
+            var near = new List<List<DebtOutcome>>();
+            foreach (var debt in plan!.Debts.Where(debt => debt.Month <= steps).OrderBy(debt => debt.Month))
+            {
+                if (near.Count > 0 && (debt.Month - near[^1][0].Month) * 100 <= steps * 4) near[^1].Add(debt);
+                else near.Add([debt]);
+            }
+            return [.. near.Select(together =>
+            {
+                var at = together[^1].Month!.Value;
+                var left = plan.Totals[at];
+                string When(DebtOutcome debt) => debt.PaidOff!.Value.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+                List<string> lines = together.Count == 1 ? [$"Paid off {When(together[0])}"] : [.. together.Select(debt => $"{debt.Account.Name}, {When(debt)}")];
+                lines.Add(left > 0 ? $"{left:C0} left on the others" : "Nothing left to pay");
+                return new LineChart.Mark(at, left, together.Count == 1 ? together[0].Account.Name : $"{together.Count} debts paid off", lines);
+            })];
         }
     }
 

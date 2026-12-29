@@ -160,7 +160,7 @@ div.open { display: grid; gap: 14px; }
 .lnk { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--act); font-weight: 600; }
 .lnk:hover { text-decoration: underline; text-underline-offset: 4px; }
 .seg { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 4px; border: 1px solid var(--l1); border-radius: 14px; background: var(--in); }
-.seg button { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--ink2); font-size: 14px; font-weight: 600; }
+.seg button { flex: 1 0 auto; max-width: 100%; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: none; color: var(--ink2); font-size: 14px; font-weight: 600; }
 .seg button:hover { color: var(--ink); }
 .seg button.on { background: var(--on); color: var(--ink); }
 .seg button.on.yes { background: var(--pri); color: var(--prit); }
@@ -193,7 +193,10 @@ div.open { display: grid; gap: 14px; }
 .sp { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
 .col { display: grid; gap: 18px; }
 .cr { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+/* Names wrap, however long. Amounts and buttons keep their full width. */
+.cr > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .cr > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.cr > :is(.num, .lnk) { flex: none; white-space: nowrap; }
 .cat { display: grid; gap: 7px; width: 100%; padding: 12px 0; border: 0; border-top: 1px solid var(--l1); background: none; text-align: left; }
 h2 + .cat { margin-top: 10px; border-top: 0; }
 button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
@@ -327,8 +330,15 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .hit { position: absolute; top: 0; bottom: 0; }
 .hit .vl { left: 50%; }
 .hit .vl, .tip { visibility: hidden; }
-.hit:hover :is(.vl, .tip) { visibility: visible; }
+.hit:is(:hover, :focus) :is(.vl, .tip) { visibility: visible; }
 .tip { position: absolute; z-index: 3; top: 4px; left: calc(50% + 12px); width: min(212px, 40vw); padding: 11px 13px; border: 1px solid var(--l2); border-radius: 14px; background: var(--sf); box-shadow: 0 12px 28px rgb(0 0 0 / .18); font-size: 14px; pointer-events: none; overflow-wrap: anywhere; }
+.tip > span { display: block; margin-top: 3px; }
+/* A tap leaves the last one focused, and only one can show. */
+.chart:has(.mk:hover) .mk:focus:not(:hover) :is(.vl, .tip) { visibility: hidden; }
+.mk { width: 36px; margin-left: -18px; padding: 0; border: 0; background: none; color: var(--ink); text-align: left; }
+.mk .dot { left: 50%; }
+.mk:is(:hover, :focus) .dot { width: 16px; height: 16px; margin: -8px; }
+.mk:is(:hover, :focus) { z-index: 4; }
 .tip.l { left: auto; right: calc(50% + 12px); }
 .tip .num { font-size: 19px; }
 .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: auto -24px -24px; border-top: 1px solid var(--l1); }

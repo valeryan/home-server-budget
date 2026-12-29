@@ -1,8 +1,8 @@
 @* Up to three lines on one scale. The numbers it draws are always also given in words next to it. *@
-<div class="chart @Class" style="height:@(Height)px" role="img" aria-label="@Label">
-    @foreach (var mark in marks)
+<div class="chart @Class" style="height:@(Height)px" role="@(Marks.Count > 0 ? "group" : "img")" aria-label="@Label">
+    @foreach (var level in marks)
     {
-        <div class="gl @(mark == 0 ? "z" : "")" style="top:@Y(mark)%"><span>@mark.ToString("C0")</span></div>
+        <div class="gl @(level == 0 ? "z" : "")" style="top:@Y(level)%"><span>@level.ToString("C0")</span></div>
     }
     <svg class="plot" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         @if (Main.Count > 1)
@@ -22,9 +22,14 @@
             <path d="@Path([Main[^1], .. Ahead], Main.Count - 1)" class="main next"></path>
         }
     </svg>
-    @foreach (var (at, value) in Marks)
+    @foreach (var mark in Marks)
     {
-        <i class="dot" style="left:@X(at)%;top:@Y(value)%"></i>
+        @* A button, so it also opens with a tap or the keyboard. The styles do the showing. *@
+        <button type="button" class="hit mk" style="left:@X(mark.At)%" aria-label="@($"{mark.Title}, {string.Join(", ", mark.Lines)}")">
+            <span class="vl"></span>
+            <i class="dot" style="top:@Y(mark.Value)%"></i>
+            <span class="tip @(mark.At * 2 > Steps ? "l" : "")"><b>@mark.Title</b>@foreach (var line in mark.Lines) { <span class="sm">@line</span> }</span>
+        </button>
     }
     @if (Main.Count > 0)
     {
@@ -33,7 +38,7 @@
             <div class="vl" style="left:@X(Main.Count - 1)%"></div>
             <i class="dot" style="left:@X(Main.Count - 1)%;top:@Y(Main[^1])%"></i>
         }
-        <i class="dot" style="left:@X(Main.Count - 1 + Ahead.Count)%;top:@Y(Ahead.Count > 0 ? Ahead[^1] : Main[^1])%"></i>
+        @if (HasEnd) { <i class="dot" style="left:@X(Main.Count - 1 + Ahead.Count)%;top:@Y(Ahead.Count > 0 ? Ahead[^1] : Main[^1])%"></i> }
     }
     @foreach (var (at, text) in Ticks)
     {
@@ -68,8 +73,13 @@
     /// <summary>What to show when someone points at a step.</summary>
     [Parameter] public RenderFragment<int>? Tip { get; set; }
 
-    /// <summary>Moments on the main line worth a dot.</summary>
-    [Parameter] public IReadOnlyList<(int At, decimal Value)> Marks { get; set; } = [];
+    /// <summary>A moment on the main line worth a dot, and what to say about it.</summary>
+    public record Mark(int At, decimal Value, string Title, IReadOnlyList<string> Lines);
+
+    [Parameter] public IReadOnlyList<Mark> Marks { get; set; } = [];
+
+    /// <summary>Puts a dot where the line stops. Off when only the marks should have one.</summary>
+    [Parameter] public bool HasEnd { get; set; } = true;
 
     [Parameter] public string Class { get; set; } = "";
 
