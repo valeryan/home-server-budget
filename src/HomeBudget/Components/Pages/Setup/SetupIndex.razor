@@ -31,7 +31,7 @@
                 @(latest is { } at ? $"Last one {at:MMM d} at {at:h:mm tt}. A new one is made every night." : "There isn't one yet.")
             </span>
             @if (drive is { Problem: not null }) { <span class="sm neg">The copy to Google Drive didn't work. <a href="setup/connections">See why</a></span> }
-            else if (drive?.LastBackup is { } sent) { <span class="sm mut">The last copy went to Google Drive on @($"{Clock.AtHome(sent):MMM d}").</span> }
+            else if (drive?.LastBackup is { } sent) { <span class="sm @(Clock.Now - sent > TimeSpan.FromDays(2) ? "neg" : "mut")">The last copy went to Google Drive on @($"{Clock.AtHome(sent):MMM d}").</span> }
             else { <span class="sm mut">They're only on this server. <a href="setup/connections">Copy them to Google Drive</a></span> }
         </span>
         <button type="button" class="sec" disabled="@IsSaving" @onclick="BackUpAsync">Back up now</button>

@@ -6,6 +6,7 @@ using HomeBudget.Backups;
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Setup;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomeBudget.Connections;
@@ -94,17 +95,26 @@ public sealed class Drive(
                 await FolderAsync(kept, access);
                 var locked = LockedBackup.Make(databaseFile, keyFolder, key);
                 var id = await UploadAsync(access, kept.FolderId!, Path.GetFileNameWithoutExtension(databaseFile) + LockedBackup.Extension, locked);
-                await CheckAsync(access, id, key);
+                try
+                {
+                    await CheckAsync(access, id, key);
+                }
+                catch
+                {
+                    // Left there, it would look like the newest good one and push an older one out.
+                    await RemoveAsync(access, id);
+                    throw;
+                }
                 (kept.LastBackup, kept.Problem) = (clock.Now, null);
                 await db.SaveChangesAsync();
                 await RemoveOldAsync(access, kept.FolderId!);
                 log.LogInformation("Sent a backup to Google Drive and opened it again");
             }
-            catch (SetupProblem problem)
+            catch (Exception problem) when (problem is SetupProblem or IOException or UnauthorizedAccessException or InvalidDataException or SqliteException)
             {
-                kept.Problem = problem.Message;
+                kept.Problem = problem is SetupProblem ? problem.Message : $"The copy to Google Drive didn't work: {problem.Message}";
                 await db.SaveChangesAsync();
-                throw;
+                throw problem as SetupProblem ?? new SetupProblem(kept.Problem);
             }
         }
         finally
@@ -128,16 +138,29 @@ public sealed class Drive(
         }
     }
 
+    /// <summary>Deletes a file if it can. The backup's own result matters more than a file left behind.</summary>
+    private async Task RemoveAsync(string access, string id)
+    {
+        try
+        {
+            (await AskAsync(access, HttpMethod.Delete, $"{Files}/{id}", mayBeMissing: true)).Dispose();
+        }
+        catch (SetupProblem problem)
+        {
+            log.LogWarning("A file in Google Drive couldn't be deleted: {Problem}", problem.Message);
+        }
+    }
+
     /// <summary>Makes the folder the first time, and again if someone deleted it.</summary>
     private async Task FolderAsync(DriveConnection kept, string access)
     {
         if (kept.FolderId is not null)
         {
             using var there = await AskAsync(access, HttpMethod.Get, $"{Files}/{kept.FolderId}?fields=trashed", mayBeMissing: true);
-            if (there.IsSuccessStatusCode && !(await ReadAsync(there)).GetProperty("trashed").GetBoolean()) return;
+            if (there.IsSuccessStatusCode && !Field(await ReadAsync(there), "trashed").GetBoolean()) return;
         }
         using var made = await AskAsync(access, HttpMethod.Post, $"{Files}?fields=id", JsonContent.Create(new { name = Folder, mimeType = "application/vnd.google-apps.folder" }));
-        kept.FolderId = (await ReadAsync(made)).GetProperty("id").GetString();
+        kept.FolderId = Text(await ReadAsync(made), "id");
     }
 
     private async Task<string> UploadAsync(string access, string folder, string name, byte[] content)
@@ -146,16 +169,24 @@ public sealed class Drive(
             JsonContent.Create(new { name, parents = new[] { folder } }));
         if (start.Headers.Location is not { Scheme: "https" } to || !to.Host.EndsWith(".googleapis.com", StringComparison.Ordinal)) throw Unexpected();
         using var done = await AskAsync(access, HttpMethod.Put, to.AbsoluteUri, new ByteArrayContent(content));
-        return (await ReadAsync(done)).GetProperty("id").GetString()!;
+        return Text(await ReadAsync(done), "id");
     }
 
     private async Task RemoveOldAsync(string access, string folder)
     {
         var those = Uri.EscapeDataString($"'{folder}' in parents and trashed = false");
-        using var answer = await AskAsync(access, HttpMethod.Get, $"{Files}?q={those}&orderBy=createdTime desc&pageSize=200&fields=files(id,name)");
-        var old = (await ReadAsync(answer)).GetProperty("files").EnumerateArray()
-            .Where(file => file.GetProperty("name").GetString()!.EndsWith(LockedBackup.Extension, StringComparison.Ordinal)).Skip(keep);
-        foreach (var file in old) (await AskAsync(access, HttpMethod.Delete, $"{Files}/{file.GetProperty("id").GetString()}", mayBeMissing: true)).Dispose();
+        try
+        {
+            using var answer = await AskAsync(access, HttpMethod.Get, $"{Files}?q={those}&orderBy=createdTime desc&pageSize=200&fields=files(id,name)");
+            var old = Field(await ReadAsync(answer), "files").EnumerateArray()
+                .Where(file => Text(file, "name").EndsWith(LockedBackup.Extension, StringComparison.Ordinal)).Skip(keep);
+            foreach (var file in old) await RemoveAsync(access, Text(file, "id"));
+        }
+        catch (SetupProblem problem)
+        {
+            // The new backup is already there and checked. The next one tries this again.
+            log.LogWarning("Old backups in Google Drive couldn't be deleted: {Problem}", problem.Message);
+        }
     }
 
     /// <summary>Trades the lasting token for one that works for an hour.</summary>
@@ -172,12 +203,12 @@ public sealed class Drive(
         if (answer.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
         {
             var why = await answer.Content.ReadAsStringAsync();
-            throw new SetupProblem(why.Contains("invalid_grant", StringComparison.Ordinal)
+            throw new SetupProblem(why.Contains("invalid_grant", StringComparison.Ordinal) || why.Contains("unauthorized_client", StringComparison.Ordinal)
                 ? "Google ended the connection to Google Drive. Connect it again."
                 : "Google refused the client ID and secret. Check them under Google.");
         }
         if (!answer.IsSuccessStatusCode) throw Unexpected(answer.StatusCode);
-        return (await ReadAsync(answer)).GetProperty("access_token").GetString()!;
+        return Text(await ReadAsync(answer), "access_token");
     }
 
     private async Task<HttpResponseMessage> AskAsync(string access, HttpMethod method, string address, HttpContent? content = null, bool mayBeMissing = false)
@@ -226,6 +257,12 @@ public sealed class Drive(
             throw Unexpected();
         }
     }
+
+    private static JsonElement Field(JsonElement answer, string name) =>
+        answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty(name, out var field) ? field : throw Unexpected();
+
+    private static string Text(JsonElement answer, string name) =>
+        Field(answer, name) is { ValueKind: JsonValueKind.String } text ? text.GetString()! : throw Unexpected();
 
     private static SetupProblem Unexpected(HttpStatusCode? status = null) =>
         new($"Google Drive had a problem{(status is null ? "" : $" (error {(int)status})")}. Try again later.");

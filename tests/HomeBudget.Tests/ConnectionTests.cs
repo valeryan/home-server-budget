@@ -50,6 +50,10 @@ public sealed class ConnectionTests : IDisposable
         public bool IsRevoked { get; set; }
         public bool Damages { get; set; }
         public bool HidesFolder { get; set; }
+        public bool RefusesToList { get; set; }
+        public string? RefusedSecret { get; set; }
+        /// <summary>Runs when a backup is read back.</summary>
+        public Action? OnReadBack { get; set; }
         public Dictionary<string, (string Name, byte[] Content)> Files { get; } = [];
         public List<string> Order { get; } = [];
         private int next;
@@ -62,6 +66,7 @@ public sealed class ConnectionTests : IDisposable
             {
                 var asked = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(stop));
                 if (asked["grant_type"] == "refresh_token" && IsRevoked) return Json(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
+                if (asked["client_secret"] == RefusedSecret) return Json(new { error = "invalid_client" }, HttpStatusCode.Unauthorized);
                 return Json(new { access_token = "short", refresh_token = "lasting", token_type = "Bearer", expires_in = 3600 });
             }
             if (path.Contains("userinfo")) return Json(new { sub = Person, id = Person, name = "Alex", email = "alex@example.com", picture = Picture });
@@ -82,6 +87,7 @@ public sealed class ConnectionTests : IDisposable
                 return Json(new { id });
             }
             if (path == "/drive/v3/files" && request.Method == HttpMethod.Post) return Json(new { id = $"folder{++next}" });
+            if (path == "/drive/v3/files" && RefusesToList) return Json(new { error = "busy" }, HttpStatusCode.InternalServerError);
             if (path == "/drive/v3/files") return Json(new { files = Order.Select(id => new { id, name = Files[id].Name }) });
             var one = path.Split('/')[^1];
             if (request.Method == HttpMethod.Delete)
@@ -92,6 +98,7 @@ public sealed class ConnectionTests : IDisposable
             }
             if (one.StartsWith("folder")) return Json(new { trashed = HidesFolder });
             var content = (byte[])Files[one].Content.Clone();
+            OnReadBack?.Invoke();
             if (Damages) content[^1] ^= 1;
             return new(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
         }
@@ -149,14 +156,15 @@ public sealed class ConnectionTests : IDisposable
     }
 
     /// <summary>Goes along with Google, from the page that sends people there to the last page of the app's own.</summary>
-    private static async Task<string> ThroughGoogleAsync(HttpClient visitor, HttpResponseMessage sent, string callback)
+    private static async Task<string> ThroughGoogleAsync(HttpClient visitor, HttpResponseMessage sent, string callback, string client = ClientId)
     {
         Assert.Equal("accounts.google.com", sent.Headers.Location!.Host);
         var asked = HttpUtility.ParseQueryString(sent.Headers.Location.Query);
         Assert.Equal($"https://localhost{callback}", asked["redirect_uri"]);
-        Assert.Equal(ClientId, asked["client_id"]);
+        Assert.Equal(client, asked["client_id"]);
         var back = await visitor.GetAsync($"{callback}?code=given&state={Uri.EscapeDataString(asked["state"]!)}");
-        return Where(await visitor.GetAsync(back.Headers.Location));
+        var last = await visitor.GetAsync(back.Headers.Location);
+        return Where(last.Headers.Location is null ? back : last);
     }
 
     private async Task SetUpGoogleAsync(HttpClient robin)
@@ -256,12 +264,71 @@ public sealed class ConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, (await stranger.GetAsync("/setup/users")).StatusCode);
         Assert.Single(await Get<Logins>().AllAsync());
 
-        Assert.Equal("/profile?google=removed", Where(await robin.PostAsync("/setup/google/remove", null)));
+        Assert.Equal("/profile?google=removed", Where(await PostAsync(robin, "/profile", "/setup/google/remove")));
         google.Person = "google-person-1";
         var again = NewVisitor();
         Assert.Equal("/login?google=unknown", await ThroughGoogleAsync(again, await PostAsync(again, "/login", "/login/google"), GoogleSignIn.Callback));
         await RobinAsync();
         Assert.DoesNotContain(await TextInDatabaseAsync(), text => text.Contains("client secret"));
+    }
+
+    [Fact]
+    public async Task A_new_Google_client_takes_over_only_once_it_works()
+    {
+        const string other = "456.apps.googleusercontent.com";
+        await SetUpDriveAsync();
+        var robin = await RobinAsync();
+        var clients = Get<GoogleClients>();
+        await clients.SaveAsync(other, "wrong secret");
+        google.RefusedSecret = "wrong secret";
+        Assert.Equal("/setup/connections?google=failed",
+            await ThroughGoogleAsync(robin, await PostAsync(robin, "/profile", "/setup/google/add"), GoogleSignIn.Callback, other));
+
+        // The old one goes on as if nothing happened, for logging in, the profile page and backups.
+        async Task OldWorks()
+        {
+            var visitor = NewVisitor();
+            Assert.Equal("/", await ThroughGoogleAsync(visitor, await PostAsync(visitor, "/login", "/login/google"), GoogleSignIn.Callback));
+            Assert.Equal("/profile?google=added",
+                await ThroughGoogleAsync(robin, await PostAsync(robin, "/profile", "/setup/google/add", ("back", "profile")), GoogleSignIn.Callback));
+            await Get<Backup>().RunAsync();
+            Assert.Null((await Get<Drive>().FindAsync()).Connection!.Problem);
+        }
+        await OldWorks();
+        await clients.ForgetUntriedAsync();
+        await OldWorks();
+
+        await clients.SaveAsync(other, "right secret");
+        await OldWorks();
+        Assert.Equal("/setup/connections?google=added",
+            await ThroughGoogleAsync(robin, await PostAsync(robin, "/profile", "/setup/google/add"), GoogleSignIn.Callback, other));
+        var (inUse, untried) = await clients.FindAsync();
+        Assert.Equal((other, null), (inUse!.ClientId, untried));
+        Assert.Contains("Connect Google Drive again", (await Get<Drive>().FindAsync()).Connection!.Problem);
+        var later = NewVisitor();
+        Assert.Equal("/", await ThroughGoogleAsync(later, await PostAsync(later, "/login", "/login/google"), GoogleSignIn.Callback, other));
+    }
+
+    [Fact]
+    public async Task A_locked_login_says_so_when_someone_uses_Google()
+    {
+        await SetUpGoogleAsync(await RobinAsync());
+        for (var i = 0; i < 5; i++) await LogInAsync(NewVisitor(), "Robin", "a wrong password");
+        var robin = NewVisitor();
+        Assert.Equal("/login?google=locked", await ThroughGoogleAsync(robin, await PostAsync(robin, "/login", "/login/google"), GoogleSignIn.Callback));
+        Assert.Contains("locked after five wrong passwords", await robin.GetStringAsync("/login?google=locked"));
+    }
+
+    [Theory]
+    [InlineData("/setup/google/add")]
+    [InlineData("/setup/google/remove")]
+    [InlineData("/setup/drive/connect")]
+    public async Task Another_site_cannot_send_the_forms(string address)
+    {
+        var robin = await RobinAsync();
+        await SetUpGoogleAsync(robin);
+        Assert.Equal(HttpStatusCode.BadRequest, (await robin.PostAsync(address, new FormUrlEncodedContent([]))).StatusCode);
+        Assert.True((await Get<Logins>().AllAsync()).Single().HasGoogle);
     }
 
     [Fact]
@@ -280,7 +347,7 @@ public sealed class ConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await alex.GetAsync("/setup/users")).StatusCode);
 
         // Nobody can lock themselves out.
-        Assert.Equal("/profile?google=password", Where(await alex.PostAsync("/setup/google/remove", null)));
+        Assert.Equal("/profile?google=password", Where(await PostAsync(alex, "/profile", "/setup/google/remove")));
         Assert.Contains("Alex", (await Assert.ThrowsAsync<SetupProblem>(Get<GoogleClients>().RemoveAsync)).Message);
     }
 
@@ -307,7 +374,7 @@ public sealed class ConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await alex.GetAsync("/profile/picture")).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await NewVisitor().GetAsync("/profile/picture")).StatusCode);
 
-        await robin.PostAsync("/setup/google/remove", null);
+        await PostAsync(robin, "/profile", "/setup/google/remove");
         Assert.Equal(HttpStatusCode.NotFound, (await robin.GetAsync("/profile/picture")).StatusCode);
     }
 
@@ -339,7 +406,7 @@ public sealed class ConnectionTests : IDisposable
     {
         var robin = await RobinAsync();
         await SetUpGoogleAsync(robin);
-        var sent = await robin.PostAsync("/setup/drive/connect", null);
+        var sent = await PostAsync(robin, "/profile", "/setup/drive/connect");
         var asked = HttpUtility.ParseQueryString(sent.Headers.Location!.Query);
         Assert.Contains("https://www.googleapis.com/auth/drive.file", asked["scope"]!.Split(' '));
         Assert.Equal(("offline", "consent"), (asked["access_type"], asked["prompt"]));
@@ -382,6 +449,8 @@ public sealed class ConnectionTests : IDisposable
         var (kept, _) = await Get<Drive>().FindAsync();
         Assert.Null(kept!.LastBackup);
         Assert.Contains("damaged", kept.Problem);
+        // It would look like the newest good one.
+        Assert.Empty(google.Files);
 
         (google.Damages, google.HidesFolder) = (false, true);
         await Get<Backup>().RunAsync();
@@ -392,6 +461,23 @@ public sealed class ConnectionTests : IDisposable
         google.IsRevoked = true;
         Assert.Contains("Connect it again", (await Assert.ThrowsAsync<SetupProblem>(Get<Backup>().RunAsync)).Message);
         Assert.NotNull(Get<BackupStore>().Latest);
+    }
+
+    [Fact]
+    public async Task Any_failure_on_the_way_to_Drive_is_kept_but_not_a_failed_tidy_up()
+    {
+        await SetUpDriveAsync();
+        google.OnReadBack = () => throw new IOException("No space left");
+        Assert.Contains("No space left", (await Assert.ThrowsAsync<SetupProblem>(Get<Backup>().RunAsync)).Message);
+        var (kept, _) = await Get<Drive>().FindAsync();
+        Assert.Contains("No space left", kept!.Problem);
+        Assert.Empty(google.Files);
+
+        (google.OnReadBack, google.RefusesToList) = (null, true);
+        await Get<Backup>().RunAsync();
+        (kept, _) = await Get<Drive>().FindAsync();
+        Assert.Null(kept!.Problem);
+        Assert.NotNull(kept.LastBackup);
     }
 
     [Fact]
@@ -412,22 +498,15 @@ public sealed class ConnectionTests : IDisposable
         // The new server already started once, so it has an empty budget and a key of its own.
         await File.WriteAllTextAsync(Path.Combine(server, "budget.db"), "something else");
 
-        async Task<int> Restore(string typed)
-        {
-            var before = Console.In;
-            Console.SetIn(new StringReader(typed));
-            try
-            {
-                return await RestoreCommand.RunAsync(config, [file]);
-            }
-            finally
-            {
-                Console.SetIn(before);
-            }
-        }
-        if (!Console.IsInputRedirected) return; // The command would wait for a person to type.
+        Task<int> Restore(string typed) => RestoreCommand.RunAsync(config, [file], _ => typed);
         Assert.Equal(1, await Restore(LockedBackup.NewKey()));
         Assert.Equal("something else", await File.ReadAllTextAsync(Path.Combine(server, "budget.db")));
+        // A file where the keys go, so it fails after the backup opened.
+        await File.WriteAllTextAsync(Path.Combine(server, "keys"), "in the way");
+        Assert.Equal(1, await Restore(key));
+        Assert.Equal("something else", await File.ReadAllTextAsync(Path.Combine(server, "budget.db")));
+        Assert.Empty(Directory.GetDirectories(server));
+        File.Delete(Path.Combine(server, "keys"));
         Assert.Equal(0, await Restore(key));
         Assert.Single(Directory.GetDirectories(server, "before-restore-*"));
         Assert.False(Directory.Exists(Path.Combine(server, "restoring")));

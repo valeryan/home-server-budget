@@ -15,7 +15,7 @@
                 <p class="gap">Google will ask what the app may do. Tick the box for Google Drive. The app only sees files it made itself.</p>
                 <form method="post" action="setup/drive/connect" class="gap" data-enhance="false"><AntiforgeryToken /><button type="submit" class="pri">Connect Google Drive</button></form>
             }
-            else { <p class="hint gap">Set up Google sign-in above first. This uses the same client.</p> }
+            else { <p class="hint gap">Get Google sign-in above working first. This uses the same client.</p> }
         }
         else
         {
@@ -78,7 +78,7 @@
 
     private async Task LoadAsync()
     {
-        hasGoogle = await Clients.FindAsync() is not null;
+        hasGoogle = await Clients.WorksAsync();
         (kept, keyMadeAt) = await Drive.FindAsync();
         loaded = true;
     }

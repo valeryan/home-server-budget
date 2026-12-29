@@ -23,7 +23,10 @@ public class EmailConnection
     public string? Problem { get; set; }
 }
 
-/// <summary>What Google knows this app by. Signing in and backups to Google Drive both use it. There is at most one.</summary>
+/// <summary>
+/// What Google knows this app by. Signing in and backups to Google Drive both use it. There is at most one in use, and
+/// one more that hasn't been tried yet.
+/// </summary>
 public class GoogleClient
 {
     public int Id { get; set; }
@@ -34,7 +37,7 @@ public class GoogleClient
     [MaxLength(2000)]
     public required string ProtectedSecret { get; set; }
 
-    /// <summary>When someone first got through with it. Nobody is offered Google sign-in before that.</summary>
+    /// <summary>When someone first got through with it. It isn't used for anything else before that.</summary>
     public DateTimeOffset? WorkedAt { get; set; }
 }
 

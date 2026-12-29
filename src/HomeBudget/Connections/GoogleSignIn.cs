@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Setup;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Identity;
@@ -14,22 +17,26 @@ namespace HomeBudget.Connections;
 /// <summary>Keeps what Google knows this app by.</summary>
 public class GoogleClients(IDbContextFactory<BudgetDb> databases, Secrets secrets, HomeClock clock, IServiceProvider services)
 {
-    public async Task<GoogleClient?> FindAsync()
+    /// <summary>The client in use, and a new one that nobody has got through with yet.</summary>
+    public async Task<(GoogleClient? InUse, GoogleClient? Untried)> FindAsync()
     {
         await using var db = await databases.CreateDbContextAsync();
-        return await db.GoogleClients.AsNoTracking().SingleOrDefaultAsync();
+        var all = await db.GoogleClients.AsNoTracking().ToListAsync();
+        return (all.Find(client => client.WorkedAt is not null), all.Find(client => client.WorkedAt is null));
     }
 
     /// <summary>Whether to offer signing in with Google.</summary>
-    public async Task<bool> WorksAsync() => await FindAsync() is { WorkedAt: not null };
+    public async Task<bool> WorksAsync() => (await FindAsync()).InUse is not null;
 
     /// <summary>The ID and secret, for asking Google something. Null if there aren't any.</summary>
-    public (string Id, string Secret)? Open()
+    public (string Id, string Secret)? Open(bool untried = false)
     {
         using var db = databases.CreateDbContext();
-        return db.GoogleClients.AsNoTracking().SingleOrDefault() is { } client ? (client.ClientId, secrets.Open(client.ProtectedSecret, "The Google client secret")) : null;
+        return db.GoogleClients.AsNoTracking().SingleOrDefault(client => client.WorkedAt == null == untried) is { } client
+            ? (client.ClientId, secrets.Open(client.ProtectedSecret, "The Google client secret")) : null;
     }
 
+    /// <summary>Keeps a new client to try. One that already works stays in use until this one does too.</summary>
     public async Task SaveAsync(string id, string secret)
     {
         (id, secret) = (id.Trim(), secret.Trim());
@@ -37,18 +44,35 @@ public class GoogleClients(IDbContextFactory<BudgetDb> databases, Secrets secret
             throw new SetupProblem("That isn't a client ID. Google's end in .apps.googleusercontent.com.");
         if (secret == "") throw new SetupProblem("Paste the client secret too.");
         await using var db = await databases.CreateDbContextAsync();
-        var kept = await db.GoogleClients.SingleOrDefaultAsync()
-            ?? db.GoogleClients.Add(new GoogleClient { ClientId = "", ProtectedSecret = "" }).Entity;
-        (kept.ClientId, kept.ProtectedSecret, kept.WorkedAt) = (id, secrets.Protect(secret), null);
+        db.GoogleClients.RemoveRange(await db.GoogleClients.Where(client => client.WorkedAt == null).ToListAsync());
+        db.GoogleClients.Add(new GoogleClient { ClientId = id, ProtectedSecret = secrets.Protect(secret) });
         await db.SaveChangesAsync();
         UseNew();
     }
 
-    /// <summary>Someone got all the way through, so everyone can be offered it.</summary>
-    public async Task ItWorkedAsync()
+    /// <summary>Someone got all the way through with the new client, so it takes over from the old one.</summary>
+    /// <param name="id">The one they tried, because someone may have saved another since.</param>
+    public async Task UseTriedAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        await db.GoogleClients.Where(client => client.WorkedAt == null).ExecuteUpdateAsync(set => set.SetProperty(client => client.WorkedAt, clock.Now));
+        var all = await db.GoogleClients.ToListAsync();
+        if (all.Find(client => client.Id == id && client.WorkedAt is null) is not { } tried) return;
+        var old = all.Find(client => client.WorkedAt is not null);
+        if (old is not null) db.GoogleClients.Remove(old);
+        tried.WorkedAt = clock.Now;
+        // Google ties the right to use Drive to the client that asked for it.
+        if (old is not null && old.ClientId != tried.ClientId && await db.DriveConnections.SingleOrDefaultAsync() is { } drive)
+            drive.Problem = "Google sign-in uses another client now. Connect Google Drive again, so backups can go on.";
+        await db.SaveChangesAsync();
+        UseNew();
+    }
+
+    /// <summary>Gives up on the new client. The one in use isn't touched.</summary>
+    public async Task ForgetUntriedAsync()
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await db.GoogleClients.Where(client => client.WorkedAt == null).ExecuteDeleteAsync();
+        UseNew();
     }
 
     public async Task RemoveAsync()
@@ -66,6 +90,7 @@ public class GoogleClients(IDbContextFactory<BudgetDb> databases, Secrets secret
     {
         var options = services.GetRequiredService<IOptionsMonitorCache<GoogleOptions>>();
         options.TryRemove(GoogleSignIn.Scheme);
+        options.TryRemove(GoogleSignIn.TryScheme);
         options.TryRemove(GoogleSignIn.DriveScheme);
     }
 }
@@ -81,7 +106,7 @@ public class GoogleOptionsFromSetup(GoogleClients clients, ILogger<GoogleOptions
         (options.ClientId, options.ClientSecret) = ("none", "none");
         try
         {
-            if (clients.Open() is { } client) (options.ClientId, options.ClientSecret) = client;
+            if (clients.Open(untried: name == GoogleSignIn.TryScheme) is { } client) (options.ClientId, options.ClientSecret) = client;
         }
         catch (SetupProblem problem)
         {
@@ -90,30 +115,34 @@ public class GoogleOptionsFromSetup(GoogleClients clients, ILogger<GoogleOptions
     }
 }
 
+/// <summary>Google sends people back to one address, so this only takes the ones who were sent off by the same scheme.</summary>
+public class GoogleHandlerForOwn(IOptionsMonitor<GoogleOptions> options, ILoggerFactory logs, UrlEncoder encoder) : GoogleHandler(options, logs, encoder)
+{
+    public override async Task<bool> ShouldHandleRequestAsync() =>
+        await base.ShouldHandleRequestAsync() && Options.StateDataFormat.Unprotect(Request.Query["state"]) is not null;
+}
+
 /// <summary>
 /// Signing in with Google, for logins that already added a Google account or for someone with an invite. A Google
 /// account that nobody added gets nothing.
 /// </summary>
 public static class GoogleSignIn
 {
-    public const string Scheme = "Google", DriveScheme = "GoogleDrive", PictureClaim = "picture";
+    public const string Scheme = "Google", TryScheme = "GoogleTry", DriveScheme = "GoogleDrive", PictureClaim = "picture";
 
     /// <summary>Where Google sends people back to. Both have to be on the client's list at Google, exactly.</summary>
     public const string Callback = "/signin-google", DriveCallback = "/signin-google-drive";
 
-    private const string OnFailure = "failed";
+    private const string OnFailure = "failed", Tried = "tried";
 
     public static AuthenticationBuilder AddGoogleSignIn(this AuthenticationBuilder builder)
     {
         builder.Services.AddSingleton<GoogleClients>();
         builder.Services.AddSingleton<IConfigureOptions<GoogleOptions>, GoogleOptionsFromSetup>();
         return builder
-            .AddGoogle(Scheme, options =>
-            {
-                (options.SignInScheme, options.CallbackPath) = (IdentityConstants.ExternalScheme, Callback);
-                options.ClaimActions.MapJsonKey(PictureClaim, "picture");
-                GoBackOnFailure(options);
-            })
+            // First, because the other one takes everybody who comes back to that address.
+            .AddOAuth<GoogleOptions, GoogleHandlerForOwn>(TryScheme, SignInWith)
+            .AddGoogle(Scheme, SignInWith)
             .AddGoogle(DriveScheme, options =>
             {
                 (options.SignInScheme, options.CallbackPath) = (IdentityConstants.ExternalScheme, DriveCallback);
@@ -125,6 +154,13 @@ public static class GoogleSignIn
                 options.SaveTokens = true;
                 GoBackOnFailure(options);
             });
+    }
+
+    private static void SignInWith(GoogleOptions options)
+    {
+        (options.SignInScheme, options.CallbackPath) = (IdentityConstants.ExternalScheme, Callback);
+        options.ClaimActions.MapJsonKey(PictureClaim, "picture");
+        GoBackOnFailure(options);
     }
 
     private static void GoBackOnFailure(GoogleOptions options)
@@ -149,7 +185,8 @@ public static class GoogleSignIn
             var result = info is null ? null : await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true, bypassTwoFactor: true);
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
             if (result?.Succeeded == true) await pictures.KeepAsync((await users.FindByLoginAsync(info!.LoginProvider, info.ProviderKey))!.Id, info);
-            return Results.LocalRedirect(result is null ? "/login?google=failed" : result.Succeeded ? LocalAddress.Or(returnUrl, "/") : "/login?google=unknown");
+            return Results.LocalRedirect(result is null ? "/login?google=failed" : result.Succeeded ? LocalAddress.Or(returnUrl, "/")
+                : result.IsLockedOut ? "/login?google=locked" : "/login?google=unknown");
         }).AllowAnonymous();
 
         app.MapPost("/invite/{token}/google", async (string token, [FromForm] string? name, GoogleClients clients, SignInManager<IdentityUser> signIn) =>
@@ -180,8 +217,12 @@ public static class GoogleSignIn
         app.MapPost("/setup/google/add", async ([FromForm] string? back, ClaimsPrincipal who, GoogleClients clients, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) =>
         {
             var page = back == "profile" ? "profile" : "setup/connections";
-            return await clients.FindAsync() is null ? Results.LocalRedirect("/setup/connections")
-                : Ask(signIn, $"/setup/google/added?back={back}", $"/{page}?google=failed", forUser: users.GetUserId(who));
+            var (inUse, untried) = await clients.FindAsync();
+            // Only from the page where it was saved. Everyone else goes on with the one that works.
+            if (back == "profile") untried = null;
+            return (inUse ?? untried) is null ? Results.LocalRedirect("/setup/connections")
+                : Ask(signIn, $"/setup/google/added?back={back}", $"/{page}?google=failed",
+                    untried is null ? default : (Tried, untried.Id.ToString(CultureInfo.InvariantCulture)), users.GetUserId(who), untried is null ? Scheme : TryScheme);
         });
         app.MapGet("/setup/google/added", async (string? back, HttpContext http, GoogleClients clients, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Pictures pictures) =>
         {
@@ -190,7 +231,7 @@ public static class GoogleSignIn
             var info = user is null ? null : await signIn.GetExternalLoginInfoAsync(user.Id);
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
             if (info is null) return Results.LocalRedirect($"{page}failed");
-            await clients.ItWorkedAsync();
+            if (info.AuthenticationProperties!.Items.TryGetValue(Tried, out var tried)) await clients.UseTriedAsync(int.Parse(tried!, CultureInfo.InvariantCulture));
             if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is { } owner)
                 return Results.LocalRedirect(page + (owner.Id == user!.Id ? "added" : "taken"));
             // One each, so a new one takes the place of the old.
@@ -208,7 +249,7 @@ public static class GoogleSignIn
             await pictures.RemoveAsync(user.Id);
             await signIn.RefreshSignInAsync(user);
             return Results.LocalRedirect("/profile?google=removed");
-        });
+        }).NeedsFormToken();
         // Only ever your own.
         app.MapGet("/profile/picture", async (HttpContext http, UserManager<IdentityUser> users, Pictures pictures) =>
         {
@@ -220,11 +261,11 @@ public static class GoogleSignIn
 
         app.MapPost("/setup/drive/connect", async (GoogleClients clients) =>
         {
-            if (await clients.FindAsync() is null) return Results.LocalRedirect("/setup/connections");
+            if (!await clients.WorksAsync()) return Results.LocalRedirect("/setup/connections");
             var ask = new AuthenticationProperties { RedirectUri = "/setup/drive/connected" };
             ask.Items[OnFailure] = "/setup/connections?drive=failed";
             return Results.Challenge(ask, [DriveScheme]);
-        });
+        }).NeedsFormToken();
         app.MapGet("/setup/drive/connected", async (HttpContext http, Drive drive) =>
         {
             var answer = await http.AuthenticateAsync(IdentityConstants.ExternalScheme);
@@ -242,12 +283,16 @@ public static class GoogleSignIn
         });
     }
 
-    private static IResult Ask(SignInManager<IdentityUser> signIn, string then, string ifNot, (string Name, string? Value) keep = default, string? forUser = null)
+    /// <summary>The token is only checked on its own for endpoints that read a form, and these don't.</summary>
+    private static void NeedsFormToken(this RouteHandlerBuilder endpoint) => endpoint.AddEndpointFilter(async (context, next) =>
+        await context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(context.HttpContext) ? await next(context) : Results.BadRequest());
+
+    private static IResult Ask(SignInManager<IdentityUser> signIn, string then, string ifNot, (string Name, string? Value) keep = default, string? forUser = null, string with = Scheme)
     {
         var ask = signIn.ConfigureExternalAuthenticationProperties(Scheme, then, forUser);
         ask.Items[OnFailure] = ifNot;
         if (keep.Name is not null) ask.Items[keep.Name] = keep.Value;
-        return Results.Challenge(ask, [Scheme]);
+        return Results.Challenge(ask, [with]);
     }
 }
 
