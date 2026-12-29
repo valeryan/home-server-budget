@@ -21,7 +21,7 @@
         else
         {
             <p>@(kept.WorkedAt is null ? "Saved. Now add your own Google account to try it. After that, the login page offers Google to everyone."
-                : hasGoogle ? "It works, and your Google account is added. Other people can add theirs under Users."
+                : hasGoogle ? "It works, and your Google account is added. Other people can add theirs on their Profile page."
                 : "It works. Add your own Google account to log in with it.")</p>
             <div class="act gap">
                 @if (!hasGoogle || kept.WorkedAt is null)

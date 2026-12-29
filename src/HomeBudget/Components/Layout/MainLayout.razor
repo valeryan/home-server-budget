@@ -1,4 +1,5 @@
 @inherits LayoutComponentBase
+@inject HomeClock Clock
 
 <div class="wrap">
     <header class="top">
@@ -10,22 +11,18 @@
                     <NavLink href="spending">Spending <ReviewCount /></NavLink>
                     <NavLink href="forecast">Forecast</NavLink>
                     <NavLink href="accounts">Accounts</NavLink>
-                    <NavLink href="setup" class="wd">Setup</NavLink>
                 </nav>
             </Authorized>
         </AuthorizeView>
-        <span class="grow"></span>
-        @* The bar has no room for it on a phone. *@
-        <AuthorizeView><NavLink href="setup" class="ib nw" aria-label="Setup"><Icon Name="settings" /></NavLink></AuthorizeView>
-        <button type="button" class="ib" data-theme-toggle aria-label="Switch between light and dark"><Icon Name="sun-moon" /></button>
-        <AuthorizeView>
-            <Authorized>
-                <form method="post" action="logout" data-enhance="false">
-                    <AntiforgeryToken />
-                    <button type="submit" class="ib" aria-label="Log out @context.User.Identity?.Name" title="Log out @context.User.Identity?.Name"><Icon Name="log-out" /></button>
-                </form>
-            </Authorized>
-        </AuthorizeView>
+        <div class="tools">
+            <button type="button" class="ib" data-theme-toggle aria-label="Switch between light and dark"><Icon Name="sun-moon" /></button>
+            <AuthorizeView>
+                <Authorized>
+                    <NavLink href="setup" class="ib" aria-label="Setup" title="Setup"><Icon Name="settings" /></NavLink>
+                    <UserMenu Name="@context.User.Identity?.Name" />
+                </Authorized>
+            </AuthorizeView>
+        </div>
     </header>
     <main>
         @* Keeps a problem on one page from taking the rest of the app with it. The details go to the server log. *@
@@ -40,6 +37,12 @@
             </ErrorContent>
         </ErrorBoundary>
     </main>
+    <footer class="foot">
+        <Icon Name="piggy-bank" />
+        <span>Every penny has a home.</span>
+        <span>© @Clock.Today.Year Home Budget</span>
+        <nav aria-label="About this app"><a href="terms">Terms</a><a href="privacy">Privacy</a></nav>
+    </footer>
 </div>
 
 @code {

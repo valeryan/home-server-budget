@@ -49,6 +49,7 @@ builder.Services.AddSingleton<IPostman, SmtpPostman>();
 builder.Services.AddSingleton<Mail>();
 builder.Services.AddSingleton<Invites>();
 builder.Services.AddSingleton<Drive>();
+builder.Services.AddSingleton<Pictures>();
 builder.Services.AddSingleton<BackupStore>();
 builder.Services.AddSingleton<Backup>();
 builder.Services.AddHostedService<NightlyBackup>();

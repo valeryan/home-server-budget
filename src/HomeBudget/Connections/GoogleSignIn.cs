@@ -96,7 +96,7 @@ public class GoogleOptionsFromSetup(GoogleClients clients, ILogger<GoogleOptions
 /// </summary>
 public static class GoogleSignIn
 {
-    public const string Scheme = "Google", DriveScheme = "GoogleDrive";
+    public const string Scheme = "Google", DriveScheme = "GoogleDrive", PictureClaim = "picture";
 
     /// <summary>Where Google sends people back to. Both have to be on the client's list at Google, exactly.</summary>
     public const string Callback = "/signin-google", DriveCallback = "/signin-google-drive";
@@ -111,6 +111,7 @@ public static class GoogleSignIn
             .AddGoogle(Scheme, options =>
             {
                 (options.SignInScheme, options.CallbackPath) = (IdentityConstants.ExternalScheme, Callback);
+                options.ClaimActions.MapJsonKey(PictureClaim, "picture");
                 GoBackOnFailure(options);
             })
             .AddGoogle(DriveScheme, options =>
@@ -142,11 +143,12 @@ public static class GoogleSignIn
         app.MapPost("/login/google", async ([FromForm] string? returnUrl, GoogleClients clients, SignInManager<IdentityUser> signIn) =>
             await clients.WorksAsync() ? Ask(signIn, $"/login/google/done?returnUrl={Uri.EscapeDataString(LocalAddress.Or(returnUrl, "/"))}", "/login?google=failed") : Results.LocalRedirect("/login"))
             .AllowAnonymous();
-        app.MapGet("/login/google/done", async (string? returnUrl, HttpContext http, SignInManager<IdentityUser> signIn) =>
+        app.MapGet("/login/google/done", async (string? returnUrl, HttpContext http, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Pictures pictures) =>
         {
             var info = await signIn.GetExternalLoginInfoAsync();
             var result = info is null ? null : await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true, bypassTwoFactor: true);
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
+            if (result?.Succeeded == true) await pictures.KeepAsync((await users.FindByLoginAsync(info!.LoginProvider, info.ProviderKey))!.Id, info);
             return Results.LocalRedirect(result is null ? "/login?google=failed" : result.Succeeded ? LocalAddress.Or(returnUrl, "/") : "/login?google=unknown");
         }).AllowAnonymous();
 
@@ -154,7 +156,7 @@ public static class GoogleSignIn
             !await clients.WorksAsync() ? Results.LocalRedirect($"/invite/{Uri.EscapeDataString(token)}")
                 : Ask(signIn, $"/invite/{Uri.EscapeDataString(token)}/google/done", $"/invite/{Uri.EscapeDataString(token)}?google=failed", ("name", name)))
             .AllowAnonymous();
-        app.MapGet("/invite/{token}/google/done", async (string token, HttpContext http, Invites invites, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) =>
+        app.MapGet("/invite/{token}/google/done", async (string token, HttpContext http, Invites invites, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Pictures pictures) =>
         {
             var info = await signIn.GetExternalLoginInfoAsync();
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
@@ -170,39 +172,53 @@ public static class GoogleSignIn
                 return Results.LocalRedirect($"{back}name");
             }
             await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true, bypassTwoFactor: true);
+            await pictures.KeepAsync((await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey))!.Id, info);
             return Results.LocalRedirect("/");
         }).AllowAnonymous();
 
         // From here on it takes a login, like everything else.
         app.MapPost("/setup/google/add", async ([FromForm] string? back, ClaimsPrincipal who, GoogleClients clients, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) =>
         {
-            var page = back == "users" ? "users" : "connections";
+            var page = back == "profile" ? "profile" : "setup/connections";
             return await clients.FindAsync() is null ? Results.LocalRedirect("/setup/connections")
-                : Ask(signIn, $"/setup/google/added?back={page}", $"/setup/{page}?google=failed", forUser: users.GetUserId(who));
+                : Ask(signIn, $"/setup/google/added?back={back}", $"/{page}?google=failed", forUser: users.GetUserId(who));
         });
-        app.MapGet("/setup/google/added", async (string? back, HttpContext http, GoogleClients clients, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) =>
+        app.MapGet("/setup/google/added", async (string? back, HttpContext http, GoogleClients clients, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Pictures pictures) =>
         {
-            var page = $"/setup/{(back == "users" ? "users" : "connections")}?google=";
+            var page = $"/{(back == "profile" ? "profile" : "setup/connections")}?google=";
             var user = await users.GetUserAsync(http.User);
             var info = user is null ? null : await signIn.GetExternalLoginInfoAsync(user.Id);
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
             if (info is null) return Results.LocalRedirect($"{page}failed");
             await clients.ItWorkedAsync();
             if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is { } owner)
-                return Results.LocalRedirect(page + (owner.Id == user!.Id ? "added" : "taken"));
+            {
+                if (owner.Id == user!.Id) await pictures.KeepAsync(user.Id, info);
+                return Results.LocalRedirect(page + (owner.Id == user.Id ? "added" : "taken"));
+            }
             // One each, so a new one takes the place of the old.
             foreach (var old in await users.GetLoginsAsync(user!)) await users.RemoveLoginAsync(user!, old.LoginProvider, old.ProviderKey);
             if (!(await users.AddLoginAsync(user!, info)).Succeeded) return Results.LocalRedirect($"{page}failed");
-            await signIn.RefreshSignInAsync(user!);
+            await pictures.KeepAsync(user!.Id, info);
+            await signIn.RefreshSignInAsync(user);
             return Results.LocalRedirect($"{page}added");
         });
-        app.MapPost("/setup/google/remove", async (ClaimsPrincipal who, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) =>
+        app.MapPost("/setup/google/remove", async (ClaimsPrincipal who, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Pictures pictures) =>
         {
             var user = (await users.GetUserAsync(who))!;
-            if (!await users.HasPasswordAsync(user)) return Results.LocalRedirect("/setup/users?google=password");
+            if (!await users.HasPasswordAsync(user)) return Results.LocalRedirect("/profile?google=password");
             foreach (var old in await users.GetLoginsAsync(user)) await users.RemoveLoginAsync(user, old.LoginProvider, old.ProviderKey);
+            await pictures.RemoveAsync(user.Id);
             await signIn.RefreshSignInAsync(user);
-            return Results.LocalRedirect("/setup/users?google=removed");
+            return Results.LocalRedirect("/profile?google=removed");
+        });
+        // Only ever your own.
+        app.MapGet("/profile/picture", async (HttpContext http, UserManager<IdentityUser> users, Pictures pictures) =>
+        {
+            if (await pictures.FindAsync(users.GetUserId(http.User)!) is not { } picture) return Results.NotFound();
+            http.Response.Headers.CacheControl = "private, max-age=604800";
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Bytes(picture.Content, picture.Type);
         });
 
         app.MapPost("/setup/drive/connect", async (GoogleClients clients) =>

@@ -24,6 +24,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
     public DbSet<DriveConnection> DriveConnections => Set<DriveConnection>();
     public DbSet<RecoveryKey> RecoveryKeys => Set<RecoveryKey>();
     public DbSet<Invite> Invites => Set<Invite>();
+    public DbSet<ProfilePicture> ProfilePictures => Set<ProfilePicture>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
     {
@@ -89,6 +90,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             bank.HasIndex(b => new { b.TransactionId, b.BankAccountId }).IsUnique();
         });
 
+        builder.Entity<ProfilePicture>().HasOne<IdentityUser>().WithOne().HasForeignKey<ProfilePicture>(picture => picture.UserId);
         builder.Entity<Invite>().HasIndex(invite => invite.TokenHash).IsUnique();
         builder.Entity<Label>().HasIndex(label => label.Text).IsUnique();
         builder.Entity<PatternAnswer>().HasIndex(answer => answer.Key).IsUnique();

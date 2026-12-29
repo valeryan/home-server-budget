@@ -88,3 +88,19 @@ public class Invite
     public required string InvitedBy { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
 }
+
+/// <summary>Someone's picture from Google. It's copied here, so no page has to ask Google for it.</summary>
+public class ProfilePicture
+{
+    [Key, MaxLength(450)]
+    public required string UserId { get; set; }
+
+    [MaxLength(Biggest)]
+    public required byte[] Content { get; set; }
+
+    [MaxLength(20)]
+    public required string Type { get; set; }
+    public DateTimeOffset SavedAt { get; set; }
+
+    public const int Biggest = 300_000;
+}

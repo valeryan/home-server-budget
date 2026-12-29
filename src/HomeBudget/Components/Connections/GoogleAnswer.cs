@@ -6,7 +6,7 @@ public static class GoogleAnswer
     public static string? Problem(string? answer) => answer switch
     {
         "failed" => "Google sign-in didn't finish. Try again.",
-        "unknown" => "That Google account isn't added to a login here. Log in with your password, then add it under Setup, Users.",
+        "unknown" => "That Google account isn't added to a login here. Log in with your password, then add it on your Profile page.",
         "taken" => "That Google account is already added to another login here.",
         "name" => "That name can't be used. Pick another one, with only letters and numbers.",
         "password" => "Set a password first, so you can still log in.",

@@ -46,6 +46,7 @@ public sealed class ConnectionTests : IDisposable
     private sealed class FakeGoogle : HttpMessageHandler
     {
         public string Person { get; set; } = "google-person-1";
+        public string Picture { get; set; } = "https://lh3.googleusercontent.com/a/robin";
         public bool IsRevoked { get; set; }
         public bool Damages { get; set; }
         public bool HidesFolder { get; set; }
@@ -63,7 +64,8 @@ public sealed class ConnectionTests : IDisposable
                 if (asked["grant_type"] == "refresh_token" && IsRevoked) return Json(new { error = "invalid_grant" }, HttpStatusCode.BadRequest);
                 return Json(new { access_token = "short", refresh_token = "lasting", token_type = "Bearer", expires_in = 3600 });
             }
-            if (path.Contains("userinfo")) return Json(new { sub = Person, id = Person, name = "Alex", email = "alex@example.com" });
+            if (path.Contains("userinfo")) return Json(new { sub = Person, id = Person, name = "Alex", email = "alex@example.com", picture = Picture });
+            if (host.EndsWith("googleusercontent.com")) return new(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) { Headers = { ContentType = new("image/png") } } };
 
             Assert.EndsWith("googleapis.com", host);
             Assert.Equal("short", request.Headers.Authorization?.Parameter);
@@ -254,7 +256,7 @@ public sealed class ConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.Redirect, (await stranger.GetAsync("/setup/users")).StatusCode);
         Assert.Single(await Get<Logins>().AllAsync());
 
-        Assert.Equal("/setup/users?google=removed", Where(await robin.PostAsync("/setup/google/remove", null)));
+        Assert.Equal("/profile?google=removed", Where(await robin.PostAsync("/setup/google/remove", null)));
         google.Person = "google-person-1";
         var again = NewVisitor();
         Assert.Equal("/login?google=unknown", await ThroughGoogleAsync(again, await PostAsync(again, "/login", "/login/google"), GoogleSignIn.Callback));
@@ -278,8 +280,60 @@ public sealed class ConnectionTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await alex.GetAsync("/setup/users")).StatusCode);
 
         // Nobody can lock themselves out.
-        Assert.Equal("/setup/users?google=password", Where(await alex.PostAsync("/setup/google/remove", null)));
+        Assert.Equal("/profile?google=password", Where(await alex.PostAsync("/setup/google/remove", null)));
         Assert.Contains("Alex", (await Assert.ThrowsAsync<SetupProblem>(Get<GoogleClients>().RemoveAsync)).Message);
+    }
+
+    [Fact]
+    public async Task The_Google_picture_is_copied_shown_only_to_its_owner_and_deleted_with_the_account()
+    {
+        var robin = await RobinAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await robin.GetAsync("/profile/picture")).StatusCode);
+        google.Picture = "https://elsewhere.example/robin.png";
+        await SetUpGoogleAsync(robin);
+        Assert.Equal(HttpStatusCode.NotFound, (await robin.GetAsync("/profile/picture")).StatusCode);
+
+        google.Picture = "https://lh3.googleusercontent.com/a/robin";
+        Assert.Contains("Get my Google picture", await robin.GetStringAsync("/profile"));
+        Assert.Equal("/profile?google=added",
+            await ThroughGoogleAsync(robin, await PostAsync(robin, "/profile", "/setup/google/add", ("back", "profile")), GoogleSignIn.Callback));
+        var picture = await robin.GetAsync("/profile/picture");
+        Assert.Equal("image/png", picture.Content.Headers.ContentType!.MediaType);
+        Assert.Equal([1, 2, 3], await picture.Content.ReadAsByteArrayAsync());
+        Assert.Contains("profile/picture?v=", await robin.GetStringAsync("/profile"));
+
+        await Get<Logins>().AddAsync("Alex", Password);
+        var alex = NewVisitor();
+        await LogInAsync(alex, "Alex", Password);
+        Assert.Equal(HttpStatusCode.NotFound, (await alex.GetAsync("/profile/picture")).StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, (await NewVisitor().GetAsync("/profile/picture")).StatusCode);
+
+        await robin.PostAsync("/setup/google/remove", null);
+        Assert.Equal(HttpStatusCode.NotFound, (await robin.GetAsync("/profile/picture")).StatusCode);
+    }
+
+    [Fact]
+    public async Task People_change_their_own_name_and_password_and_stay_logged_in()
+    {
+        await Get<Logins>().AddAsync("Alex", Password);
+        var robin = await RobinAsync();
+        Task<HttpResponseMessage> Rename(string name) => PostAsync(robin, "/profile", "/profile", ("_handler", "name"), ("NameForm.Name", name));
+        Task<HttpResponseMessage> Change(string now, string to, string again) => PostAsync(robin, "/profile", "/profile",
+            ("_handler", "password"), ("PasswordForm.Now", now), ("PasswordForm.New", to), ("PasswordForm.Again", again));
+
+        Assert.Contains("already taken", await (await Rename("alex")).Content.ReadAsStringAsync());
+        Assert.Equal("/profile?saved=name", Where(await Rename("Robbie")));
+        Assert.Contains("Robbie", await robin.GetStringAsync("/profile"));
+
+        const string next = "another long password";
+        Assert.Contains("isn&#x27;t right", await (await Change("wrong password", next, next)).Content.ReadAsStringAsync());
+        Assert.Contains("don&#x27;t match", await (await Change(Password, next, "other")).Content.ReadAsStringAsync());
+        Assert.Equal("/profile?saved=password", Where(await Change(Password, next, next)));
+        Assert.Equal(HttpStatusCode.OK, (await robin.GetAsync("/profile")).StatusCode);
+
+        var later = NewVisitor();
+        Assert.Equal(HttpStatusCode.OK, (await LogInAsync(later, "Robbie", Password)).StatusCode);
+        Assert.Equal("/", Where(await LogInAsync(later, "Robbie", next)));
     }
 
     private async Task<string> SetUpDriveAsync()

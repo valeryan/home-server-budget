@@ -1,0 +1,13 @@
+<button type="button" class="ib me" popovertarget="user-menu" aria-label="@Name: profile and log out"><Avatar /></button>
+<div id="user-menu" class="menu" popover>
+    <p><Avatar /><b>@Name</b></p>
+    <a href="profile"><Icon Name="user" />Profile</a>
+    <form method="post" action="logout" data-enhance="false">
+        <AntiforgeryToken />
+        <button type="submit"><Icon Name="log-out" />Log out</button>
+    </form>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string? Name { get; set; }
+}

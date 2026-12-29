@@ -500,6 +500,30 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("Payees");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.ProfilePicture", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasMaxLength(300000)
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTimeOffset>("SavedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("ProfilePictures");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.RecoveryKey", b =>
                 {
                     b.Property<int>("Id")
@@ -991,6 +1015,15 @@ namespace HomeBudget.Data.Migrations
                     b.HasOne("HomeBudget.Data.RecurringItem", null)
                         .WithMany("Changes")
                         .HasForeignKey("RecurringItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.ProfilePicture", b =>
+                {
+                    b.HasOne("Microsoft.AspNetCore.Identity.IdentityUser", null)
+                        .WithOne()
+                        .HasForeignKey("HomeBudget.Data.ProfilePicture", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

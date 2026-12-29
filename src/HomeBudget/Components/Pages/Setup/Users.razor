@@ -3,10 +3,9 @@
 @inject Logins Logins
 @inject Invites Invites
 @inject Mail Mail
-@inject GoogleClients Clients
 
 <SetupHead Title="Users" />
-<Notice Problem="@(Problem ?? (Done is null ? GoogleAnswer.Problem(Google) : null))" Done="@(Done ?? GoogleAnswer.Done(Google))" />
+<Notice Problem="@Problem" Done="@Done" />
 
 @if (logins is not null)
 {
@@ -15,8 +14,14 @@
             @foreach (var (name, hasPassword, hasGoogle) in logins)
             {
                 <li @key="name">
+                    @if (name == me)
+                    {
+                        <a class="lr" href="profile"><span class="grow"><span>@name (you)</span><span class="mut sm">@Ways(hasPassword, hasGoogle)</span></span><Icon Name="chevron-right" /></a>
+                    }
+                    else
+                    {
                     <button type="button" class="lr" aria-expanded="@(open == name ? "true" : "false")" @onclick="() => Open(name)">
-                        <span class="grow"><span>@name@(name == me ? " (you)" : "")</span><span class="mut sm">@(hasPassword && hasGoogle ? "Password and Google" : hasGoogle ? "Google" : "Password")</span></span><Icon Name="chevron-down" />
+                        <span class="grow"><span>@name</span><span class="mut sm">@Ways(hasPassword, hasGoogle)</span></span><Icon Name="chevron-down" />
                     </button>
                     @if (open == name)
                     {
@@ -26,15 +31,7 @@
                             <button type="submit" class="pri" disabled="@IsSaving">Set password</button>
                             <p class="mut sm">At least 10 characters. Within 5 minutes, @name is signed out everywhere and has to log in with it.</p>
                         </form>
-                        @if (name == me && offersGoogle)
-                        {
-                            <form method="post" action="setup/google/@(hasGoogle ? "remove" : "add")" class="open act" data-enhance="false">
-                                <AntiforgeryToken />
-                                <input type="hidden" name="back" value="users" />
-                                <button type="submit" class="sec">@(hasGoogle ? "Remove my Google account" : "Add my Google account")</button>
-                                <span class="mut sm">@(hasGoogle ? "You'll log in with your password." : "Then you can log in with either one.")</span>
-                            </form>
-                        }
+                    }
                     }
                 </li>
             }
@@ -84,12 +81,11 @@
 }
 
 @code {
-    [SupplyParameterFromQuery] private string? Google { get; set; }
     [CascadingParameter] private Task<AuthenticationState>? Who { get; set; }
 
     private List<Login>? logins;
     private List<Invite> invites = [];
-    private bool hasMail, offersGoogle;
+    private bool hasMail;
     private string? me, link, inviteEmail;
     private string? open, password, passwordAgain, newName, newPassword, newPasswordAgain;
 
@@ -97,7 +93,6 @@
     {
         me = Who is null ? null : (await Who).User.Identity?.Name;
         hasMail = await Mail.FindAsync() is not null;
-        offersGoogle = await Clients.WorksAsync();
         await LoadAsync();
     }
 
@@ -129,6 +124,8 @@
         link = null;
         await LoadAsync();
     }
+
+    private static string Ways(bool password, bool google) => password && google ? "Password and Google" : google ? "Google" : "Password";
 
     private void Open(string name)
     {
