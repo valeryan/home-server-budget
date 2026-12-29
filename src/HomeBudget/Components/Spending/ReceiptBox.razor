@@ -1,0 +1,92 @@
+@* The receipt that belongs to an entry: adding one, how far along reading it is, and the photo. *@
+@inject ReceiptStore Receipts
+@inject Reading Reading
+
+@if (Receipt is null)
+{
+    <div class="rcz">
+        <span class="grow">@if (IsNew) { <b>Have the receipt?</b>@(Reading.IsOn ? " Add it, and I'll fill this in and split it up." : "") } else if (CanSplit) { <b>More than one kind of thing?</b>@(Reading.IsOn ? " Add the receipt and I'll split it up." : "") } else { @("Keep the receipt with this.") }</span>
+        <ReceiptPicker BankId="BankId" TransactionId="TransactionId" Read="CanSplit" OnAdded="OnChanged" />
+        @if (CanSplit && !IsNew) { <button type="button" class="lnk" @onclick="OnSplit">Split by hand</button> }
+    </div>
+}
+else
+{
+    <div class="rcz rcb">
+        <div class="grow">
+            <b>@if (IsReading) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="receipt" /> }@(Receipt.State == ReceiptState.Failed ? "The receipt couldn't be read" : IsReading ? "Reading the receipt" : "Receipt attached")</b>
+            <span class="sm @(Receipt.State == ReceiptState.Failed ? "" : "mut")" role="status">@(Receipt.State switch
+            {
+                ReceiptState.Waiting => Reading.Problem ?? "This takes about a minute. You can close this and come back.",
+                ReceiptState.Failed => "Take a closer photo in better light, or split it by hand.",
+                _ => string.Join(", ", new[] { Receipt.Store, Receipt.Date is { } day ? Show.FullDay(day) : null, Receipt.Total is { } total ? Show.Money(total) : null }.OfType<string>()),
+            })</span>
+        </div>
+        <details class="rcp">
+            <summary class="sm">Show the photo</summary>
+            <a href="receipts/@Receipt.Id/photo" target="_blank" rel="noopener" title="Open it on its own"><img src="receipts/@Receipt.Id/photo" alt="The receipt" loading="lazy" /></a>
+        </details>
+        @foreach (var other in Others) { <a class="sm" href="receipts/@other.Id/photo" target="_blank" rel="noopener">Another receipt, added @Show.Day(other.AddedOn)</a> }
+        <div class="act">
+            @if (Receipt.State == ReceiptState.Failed) { <ReceiptPicker BankId="BankId" TransactionId="TransactionId" Read="CanSplit" Text="New photo" OnAdded="ReplaceAsync" /> }
+            @if (CanSplit && Reading.IsOn && !IsReading) { <button type="button" class="lnk" @onclick="AgainAsync"><Icon Name="refresh" />@(Receipt.State == ReceiptState.Kept ? "Split it up" : "Read again")</button> }
+            @if (CanSplit && !IsSplit && !IsNew) { <button type="button" class="lnk" @onclick="OnSplit">Split by hand</button> }
+            @if (isAsking)
+            {
+                <button type="button" class="sec bad" @onclick="RemoveAsync">Yes, remove it</button>
+                <button type="button" class="sec" @onclick="() => isAsking = false">Keep it</button>
+            }
+            else { <button type="button" class="lnk" @onclick="() => isAsking = true">Remove</button> }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Receipt? Receipt { get; set; }
+
+    /// <summary>Any more there are, from when two were added for one thing.</summary>
+    [Parameter] public IEnumerable<Receipt> Others { get; set; } = [];
+
+    [Parameter] public int? BankId { get; set; }
+    [Parameter] public int? TransactionId { get; set; }
+
+    /// <summary>It's spending that can be split. For anything else the photo is only kept.</summary>
+    [Parameter] public bool CanSplit { get; set; }
+    [Parameter] public bool IsSplit { get; set; }
+
+    /// <summary>Nothing is filled in yet, so the receipt comes first and splitting by hand has its own place.</summary>
+    [Parameter] public bool IsNew { get; set; }
+    [Parameter] public EventCallback OnSplit { get; set; }
+
+    /// <summary>There is another receipt now, or none.</summary>
+    [Parameter] public EventCallback<int> OnChanged { get; set; }
+
+    /// <summary>Someone wants it read, and what comes out of it in place of the split there is.</summary>
+    [Parameter] public EventCallback OnAgain { get; set; }
+
+    private bool isAsking;
+
+    private bool IsReading => Receipt?.State == ReceiptState.Waiting;
+
+    private async Task AgainAsync()
+    {
+        await OnAgain.InvokeAsync();
+        await Receipts.ReadAgainAsync(Receipt!.Id);
+        await OnChanged.InvokeAsync(Receipt.Id);
+    }
+
+    private async Task ReplaceAsync(int id)
+    {
+        var old = Receipt!.Id;
+        await OnChanged.InvokeAsync(id);
+        await Receipts.RemoveAsync(old);
+    }
+
+    private async Task RemoveAsync()
+    {
+        isAsking = false;
+        var id = Receipt!.Id;
+        await Receipts.RemoveAsync(id);
+        await OnChanged.InvokeAsync(id);
+    }
+}

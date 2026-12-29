@@ -20,6 +20,9 @@ public class SpendingData
     public List<Payee> Payees { get; init; } = [];
     public List<Label> Labels { get; init; } = [];
 
+    /// <summary>Without the photos and what was read from them.</summary>
+    public List<Receipt> Receipts { get; init; } = [];
+
     /// <summary>What someone said about patterns in the history, by their key.</summary>
     public Dictionary<string, PatternKind> Answers { get; init; } = [];
     public BankConnection? Connection { get; init; }
@@ -50,6 +53,7 @@ public class SpendingData
             Transactions = await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync(),
             Bank = await db.BankTransactions.OrderBy(b => b.Date).ThenBy(b => b.Id).ToListAsync(),
             Labels = await db.Labels.ToListAsync(),
+            Receipts = await db.Receipts.OrderBy(r => r.Id).ToListAsync(),
             Answers = await db.PatternAnswers.ToDictionaryAsync(answer => answer.Key, answer => answer.Kind),
             Connection = await db.BankConnections.SingleOrDefaultAsync(),
         };

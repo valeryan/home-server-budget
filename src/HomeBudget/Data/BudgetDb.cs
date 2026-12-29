@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace HomeBudget.Data;
 
@@ -25,6 +26,11 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
     public DbSet<RecoveryKey> RecoveryKeys => Set<RecoveryKey>();
     public DbSet<Invite> Invites => Set<Invite>();
     public DbSet<ProfilePicture> ProfilePictures => Set<ProfilePicture>();
+    public DbSet<Receipt> Receipts => Set<Receipt>();
+    public DbSet<ReceiptPhoto> ReceiptPhotos => Set<ReceiptPhoto>();
+
+    /// <summary>Not money, so it isn't rounded to cents. Lenders and tax offices use up to three decimals.</summary>
+    private static readonly ValueConverter<decimal?, long?> Rate = new(percent => (long?)decimal.Round(percent!.Value * 1000m), stored => stored / 1000m);
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
     {
@@ -36,6 +42,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         configuration.Properties<MoneyType>().HaveConversion<string>();
         configuration.Properties<ItemKind>().HaveConversion<string>();
         configuration.Properties<PatternKind>().HaveConversion<string>();
+        configuration.Properties<ReceiptState>().HaveConversion<string>();
         configuration.Properties<Budgeting.Repeats>().HaveConversion<string>();
     }
 
@@ -47,9 +54,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         {
             account.Property(a => a.Name).UseCollation("NOCASE");
             account.HasIndex(a => a.Name).IsUnique();
-            // Not money, so it isn't rounded to cents. Lenders quote rates to three decimals.
-            account.Property(a => a.InterestRate).HasConversion(
-                percent => (long?)decimal.Round(percent!.Value * 1000m), stored => stored / 1000m);
+            account.Property(a => a.InterestRate).HasConversion(Rate);
         });
         builder.Entity<KnownBalance>().HasKey(known => new { known.AccountId, known.Date });
         builder.Entity<BudgetDates>().HasIndex(dates => new { dates.AccountId, dates.Start }).IsUnique();
@@ -90,6 +95,13 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             bank.HasIndex(b => new { b.TransactionId, b.BankAccountId }).IsUnique();
         });
 
+        builder.Entity<Receipt>(receipt =>
+        {
+            receipt.HasOne(r => r.Photo).WithOne().HasForeignKey<ReceiptPhoto>(photo => photo.ReceiptId);
+            receipt.HasOne(r => r.Transaction).WithMany(t => t.OwnReceipts).HasForeignKey(r => r.TransactionId);
+            receipt.HasOne(r => r.BankTransaction).WithMany(b => b.Receipts).HasForeignKey(r => r.BankTransactionId);
+        });
+        builder.Entity<ReceiptLine>().Property(line => line.TaxRate).HasConversion(Rate);
         builder.Entity<ProfilePicture>().HasOne<IdentityUser>().WithOne().HasForeignKey<ProfilePicture>(picture => picture.UserId);
         builder.Entity<Invite>().HasIndex(invite => invite.TokenHash).IsUnique();
         builder.Entity<Label>().HasIndex(label => label.Text).IsUnique();
@@ -103,10 +115,11 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
                 || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
                 || (key.DeclaringEntityType.ClrType == typeof(FundCategory) && key.PrincipalEntityType.ClrType == typeof(RecurringItem))
+                || key.PrincipalEntityType.ClrType == typeof(Receipt)
                 || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));
             var isLogin = key.PrincipalEntityType.ClrType == typeof(IdentityUser);
-            // A label is only the AI's guess. It can lose its category, and then it's asked again.
-            if (key.DeclaringEntityType.ClrType == typeof(Label)) key.DeleteBehavior = DeleteBehavior.SetNull;
+            // What the AI guessed can lose its category. A receipt can lose what it was for, and then someone is asked again.
+            if (!isPart && key.DeclaringEntityType.ClrType is var type && (type == typeof(Label) || type == typeof(Receipt) || type == typeof(ReceiptLine))) key.DeleteBehavior = DeleteBehavior.SetNull;
             else if (!isPart && !isLogin) key.DeleteBehavior = DeleteBehavior.Restrict;
         }
     }

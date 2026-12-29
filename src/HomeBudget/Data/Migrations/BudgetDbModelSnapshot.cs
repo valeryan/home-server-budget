@@ -524,6 +524,100 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("ProfilePictures");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.Receipt", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AddedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("AddedOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("BankTransactionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Store")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("Tax")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("Total")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("TransactionId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BankTransactionId");
+
+                    b.HasIndex("TransactionId");
+
+                    b.ToTable("Receipts");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.ReceiptLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Price")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ReceiptId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("TaxRate")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("ReceiptId");
+
+                    b.ToTable("ReceiptLine");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.ReceiptPhoto", b =>
+                {
+                    b.Property<int>("ReceiptId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("ReceiptId");
+
+                    b.ToTable("ReceiptPhotos");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.RecoveryKey", b =>
                 {
                     b.Property<int>("Id")
@@ -1028,6 +1122,48 @@ namespace HomeBudget.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.Receipt", b =>
+                {
+                    b.HasOne("HomeBudget.Data.BankTransaction", "BankTransaction")
+                        .WithMany("Receipts")
+                        .HasForeignKey("BankTransactionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("HomeBudget.Data.Transaction", "Transaction")
+                        .WithMany("OwnReceipts")
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("BankTransaction");
+
+                    b.Navigation("Transaction");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.ReceiptLine", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("HomeBudget.Data.Receipt", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("ReceiptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.ReceiptPhoto", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Receipt", null)
+                        .WithOne("Photo")
+                        .HasForeignKey("HomeBudget.Data.ReceiptPhoto", "ReceiptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("HomeBudget.Data.RecurringItem", b =>
                 {
                     b.HasOne("HomeBudget.Data.Category", "Category")
@@ -1210,6 +1346,18 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("BudgetDates");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
+                {
+                    b.Navigation("Receipts");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.Receipt", b =>
+                {
+                    b.Navigation("Lines");
+
+                    b.Navigation("Photo");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.RecurringItem", b =>
                 {
                     b.Navigation("Changes");
@@ -1224,6 +1372,8 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("BankTransactions");
 
                     b.Navigation("Lines");
+
+                    b.Navigation("OwnReceipts");
                 });
 #pragma warning restore 612, 618
         }

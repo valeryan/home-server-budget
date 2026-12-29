@@ -1,0 +1,39 @@
+@* Receipts someone still has to check, or that were added and never used. *@
+@if (open.Count > 0)
+{
+    <section class="card" aria-labelledby="receipts">
+        <div class="ch"><h2 id="receipts">@(open.Count == 1 ? "1 receipt to finish" : $"{open.Count} receipts to finish")</h2></div>
+        @foreach (var receipt in open)
+        {
+            var isReading = receipt.State == ReceiptState.Waiting;
+            var other = AccountOf(receipt) is { } on && on != View.Account.Id ? on : (int?)null;
+            <div class="lr" @key="receipt.Id">
+                <span class="ico">@if (isReading) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="receipt" /> }</span>
+                <span class="grow"><b>@(receipt.Store ?? receipt.BankTransaction?.Payee ?? receipt.Transaction?.Payee?.Name ?? "Receipt")@(receipt.Total is { } total ? $", {Show.Money(total)}" : "")</b>
+                    <span class="sm @(receipt.State is ReceiptState.Read or ReceiptState.Failed ? "amb" : "mut")">@(receipt.State switch
+                    {
+                        ReceiptState.Waiting => Reading.Problem ?? "Being read",
+                        ReceiptState.Read => "Ready to check",
+                        ReceiptState.Failed => "Couldn't be read",
+                        _ => "Not used yet",
+                    }), added @Show.Day(receipt.AddedOn)</span></span>
+                @if (other is null) { <button type="button" class="sec" aria-label="@($"Open the receipt added {Show.Day(receipt.AddedOn)}")" @onclick="() => OnOpen.InvokeAsync(receipt)">@(receipt.State == ReceiptState.Read ? "Check it" : "Open")</button> }
+                else { <a class="sec" href="spending/@other">Open @(Data.Accounts.Find(a => a.Id == other)?.Name)</a> }
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Inject] private Reading Reading { get; set; } = null!;
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public EventCallback<Receipt> OnOpen { get; set; }
+
+    private List<Receipt> open = [];
+
+    protected override void OnParametersSet() => open = [.. Data.Receipts.Where(receipt => receipt.IsOpen)];
+
+    /// <summary>The account it was bought from. Null if nobody has said yet.</summary>
+    private static int? AccountOf(Receipt receipt) => receipt.BankTransaction?.BankAccount.AccountId ?? receipt.Transaction?.FromAccountId ?? receipt.Transaction?.ToAccountId;
+}

@@ -333,6 +333,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await db.SplitLines.Where(l => l.TowardCategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.TowardCategoryId, into));
         await db.Rules.Where(r => r.TowardCategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.TowardCategoryId, into));
         await db.Labels.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
+        await db.Set<ReceiptLine>().Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
         await all.CommitAsync();
     }

@@ -28,6 +28,8 @@ public record LedgerLine(
     DateOnly Date, LineState State, string Name, string Detail, string? Category, string? Note, decimal? Effect,
     Occurrence? Due = null, BudgetLine? Line = null, Transaction? Transaction = null, BankTransaction? Bank = null)
 {
+    public bool HasReceipt => (Transaction?.Receipts ?? Bank?.Receipts ?? []).Any();
+
     public bool Has(string text) => new[] { Name, Detail, Category, Note, Bank?.Description, Bank?.Payee, Transaction?.Payee?.Name }
         .Concat(Transaction?.BankTransactions.Select(bank => bank.Description) ?? [])
         .Concat(Transaction?.Lines.SelectMany(line => new[] { line.Name, line.Category?.Name, line.SpendingFund?.Name }) ?? [])

@@ -129,6 +129,8 @@ public class BankTransaction
     /// <summary>Someone undid a match here, so rules leave it for a person.</summary>
     public bool IsLeftToPeople { get; set; }
 
+    public List<Receipt> Receipts { get; set; } = [];
+
     public bool IsMoneyIn => Amount > 0;
 
     /// <summary>

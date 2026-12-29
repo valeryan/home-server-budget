@@ -1,0 +1,62 @@
+using HomeBudget.Budgeting;
+using HomeBudget.Data;
+using HomeBudget.Setup;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomeBudget.Receipts;
+
+/// <summary>Keeps photos of receipts. What someone makes of one is saved with the rest of the entry, by the spending store.</summary>
+public class ReceiptStore(IDbContextFactory<BudgetDb> databases, HomeClock clock, BudgetChanges changes, IReceiptReader reader)
+{
+    /// <summary>Saves a photo right away, before anyone has said what it was for.</summary>
+    /// <param name="bankId">The bank transaction it's for, if there is one.</param>
+    /// <param name="transactionId">What was recorded, if it's for that.</param>
+    /// <param name="read">Whether to read it, or only keep it.</param>
+    public async Task<int> AddAsync(byte[] photo, string? user, int? bankId, int? transactionId, bool read)
+    {
+        if (photo.Length > ReceiptPhoto.Biggest) throw new SetupProblem("That picture is too big.");
+        if (photo is not [0xFF, 0xD8, 0xFF, ..]) throw new SetupProblem("That isn't a picture this can use.");
+        await using var db = await databases.CreateDbContextAsync();
+        // Once the bank has it, the receipt goes with that.
+        if (transactionId is not null) bankId = await db.BankTransactions.Where(bank => bank.TransactionId == transactionId).Select(bank => (int?)bank.Id).FirstOrDefaultAsync();
+        var isThere = bankId is not null ? await db.BankTransactions.AnyAsync(bank => bank.Id == bankId) : transactionId is null || await db.Transactions.AnyAsync(t => t.Id == transactionId);
+        var receipt = db.Receipts.Add(new Receipt
+        {
+            AddedBy = user, AddedOn = clock.Today, State = read && reader.IsOn ? ReceiptState.Waiting : ReceiptState.Kept,
+            // Someone may have removed it since. The photo is kept either way.
+            BankTransactionId = isThere ? bankId : null, TransactionId = isThere && bankId is null ? transactionId : null,
+            Photo = new ReceiptPhoto { Content = photo },
+        }).Entity;
+        await db.SaveChangesAsync();
+        changes.Announce();
+        return receipt.Id;
+    }
+
+    /// <summary>A receipt with what was read from it, from the top down. Null if someone removed it.</summary>
+    public async Task<Receipt?> FindAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        return await db.Receipts.AsNoTracking().Include(r => r.Lines.OrderBy(line => line.Position)).SingleOrDefaultAsync(r => r.Id == id);
+    }
+
+    public async Task<byte[]?> PhotoAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        return await db.ReceiptPhotos.Where(photo => photo.ReceiptId == id).Select(photo => photo.Content).SingleOrDefaultAsync();
+    }
+
+    /// <summary>Has it read from the start. What was saved with it stays until someone saves again.</summary>
+    public async Task ReadAgainAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await db.Receipts.Where(r => r.Id == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.State, ReceiptState.Waiting));
+        changes.Announce();
+    }
+
+    public async Task RemoveAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        await db.Receipts.Where(r => r.Id == id).ExecuteDeleteAsync();
+        changes.Announce();
+    }
+}

@@ -1,0 +1,44 @@
+@* Takes or picks a photo. The browser script receipt.ts sends it, and says here what became of it. *@
+<form class="rcu" data-receipt action="receipts">
+    <AntiforgeryToken />
+    @if (BankId is not null) { <input type="hidden" name="bank" value="@BankId" /> }
+    else if (TransactionId is not null) { <input type="hidden" name="transaction" value="@TransactionId" /> }
+    <input type="hidden" name="read" value="@(Read ? "true" : "false")" />
+    <label class="@Look"><Icon Name="receipt" /><span>@Text</span><input type="file" class="vh" accept="image/*" /></label>
+    <span class="busy sm" role="status"><i class="spin" aria-hidden="true"></i>Saving the photo</span>
+    <input type="hidden" data-answer="@heard" @onchange="HearAsync" />
+</form>
+@if (problem is not null) { <p class="sm neg" role="alert">@problem</p> }
+
+@code {
+    [Parameter] public int? BankId { get; set; }
+    [Parameter] public int? TransactionId { get; set; }
+
+    /// <summary>Whether the AI should read it.</summary>
+    [Parameter] public bool Read { get; set; }
+
+    [Parameter] public string Text { get; set; } = "Add receipt";
+    [Parameter] public string Look { get; set; } = "sec";
+
+    /// <summary>The number of the new receipt.</summary>
+    [Parameter] public EventCallback<int> OnAdded { get; set; }
+
+    private string heard = "";
+    private string? problem;
+
+    private async Task HearAsync(ChangeEventArgs said)
+    {
+        var answer = said.Value as string ?? "";
+        // It's said again until it's heard, so the same one can come twice.
+        if (answer == heard && int.TryParse(answer, out _)) return;
+        heard = answer;
+        problem = answer switch
+        {
+            "unreadable" => "That picture couldn't be opened. Try another one.",
+            "refused" => "The photo couldn't be saved. Reload the page and try again.",
+            "offline" => "The photo couldn't be sent. Check your connection and try again.",
+            _ => null,
+        };
+        if (int.TryParse(answer, out var id)) await OnAdded.InvokeAsync(id);
+    }
+}
