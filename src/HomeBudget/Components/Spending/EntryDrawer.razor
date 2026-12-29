@@ -7,7 +7,7 @@
 @inject BudgetChanges Changes
 @implements IDisposable
 
-<Drawer Title="@title" Subtitle="@subtitle" OnClose="OnClose">
+<Drawer Title="@title" Subtitle="@subtitle" OnClose="CloseAsync">
     @if (Bank is not null)
     {
         <div class="hintbox"><span>The bank says <b>@Bank.Description</b></span></div>
@@ -44,7 +44,7 @@
                 <div class="pkr">
                     <span><b>@one.Description</b><span class="sm mut">@Show.Day(one.Date)@(Math.Abs(one.Amount) == Due.Amount ? ", same amount" : "")</span></span>
                     <span class="am">@Show.Money(Math.Abs(one.Amount))</span>
-                    <button type="button" class="@(one == likely[0] && Math.Abs(one.Amount) == Due.Amount ? "pri" : "sec")" aria-label="@($"This one, {Show.Money(Math.Abs(one.Amount))} on {Show.Day(one.Date)}")" @onclick="() => OnPick.InvokeAsync((one, Due))">This one</button>
+                    <button type="button" class="@(one == likely[0] && Math.Abs(one.Amount) == Due.Amount ? "pri" : "sec")" aria-label="@($"This one, {Show.Money(Math.Abs(one.Amount))} on {Show.Day(one.Date)}")" @onclick="() => OnPick.InvokeAsync((one, Due, receipt))">This one</button>
                 </div>
             }
             @if (close == 0 && !showAll) { <span class="sm mut">Nothing from the bank looks like it yet.</span> }
@@ -117,7 +117,7 @@
             }
         </div>
 
-        @if (lines is null)
+        @if (split is null)
         {
             @if (Due is null && funds.Count + intoFunds.Count + aims.Count + due.Count > 0)
             {
@@ -148,41 +148,47 @@
         }
 
         @if (!IsNew) { @Box }
-        else if (CanSplit && lines is null && receipt?.State != ReceiptState.Waiting)
+        else if (CanSplit && split is null)
         {
             <div class="rcz"><span class="grow"><b>More than one kind of thing?</b></span><button type="button" class="lnk" @onclick="Split">Split by hand</button></div>
         }
 
-        @if (lines is not null)
+        @if (split is not null && !split.IsFromReceipt && CanSplit && receipt is { State: ReceiptState.Read })
         {
-            var shares = Cents.Share(tax ?? 0, [.. lines.Select(line => FormOf(line).TaxWeight)]);
+            <div class="hintbox"><span>The receipt has been read. Your own split stays unless you change it.</span>
+                <button type="button" class="sec" @onclick="() => FillFromReceipt(receipt)">Use the receipt's</button>
+                <button type="button" class="sec" @onclick="KeepMineAsync">Keep mine</button></div>
+        }
+        @if (split is not null)
+        {
+            var shares = split.Shares;
             <div class="spl">
-                <h3>@(isFromReceipt ? "From the receipt" : "Split")</h3>
-                @if (receipt is { State: ReceiptState.Read, Total: { } total } && total != amount) { <p class="notice warn">The receipt comes to @Show.Money(total), and @(isInBank ? "the bank has" : "you have") @Show.Money(amount ?? 0).</p> }
-                else if (isFromReceipt && Missing != 0) { <p class="notice warn">The items don't add up to the total. Compare them with the photo.</p> }
+                <h3>@(split.IsFromReceipt ? "From the receipt" : "Split")</h3>
+                @if (split.IsFromReceipt && receipt?.Total is { } total && total != amount) { <p class="notice warn">The receipt comes to @Show.Money(total), and @(isInBank ? "the bank has" : "you have") @Show.Money(amount ?? 0).</p> }
+                else if (split.IsFromReceipt && Missing != 0) { <p class="notice warn">The items don't add up to the total. Compare them with the photo.</p> }
                 <div class="rrs">
-                    @foreach (var part in lines.Select((line, i) => (line.Toward, Amount: (line.Price ?? 0) + shares[i])).GroupBy(line => line.Toward).OrderBy(group => group.Key.Length == 0).ThenByDescending(group => group.Sum(line => line.Amount)))
+                    @foreach (var part in split.Lines.Select((line, i) => (line.Toward, Amount: (line.Price ?? 0) + shares[i])).GroupBy(line => line.Toward).OrderBy(group => !group.Key.IsChosen).ThenByDescending(group => group.Sum(line => line.Amount)))
                     {
-                        <div class="cr"><span class="@(part.Key.Length == 0 ? "amb" : "")">@(NameOf(part.Key) ?? "Not chosen yet")</span><b class="num sm">@Show.Money(part.Sum(line => line.Amount))</b></div>
+                        <div class="cr"><span class="@(part.Key.IsChosen ? "" : "amb")">@(part.Key.IsChosen ? NameOf(part.Key) : "Not chosen yet")</span><b class="num sm">@Show.Money(part.Sum(line => line.Amount))</b></div>
                     }
                 </div>
                 @Sum
-                <div class="fd"><label for="tax">Tax, shared across the taxed items</label><MoneyInput Id="tax" @bind-Value="tax" /></div>
-                @foreach (var (line, i) in lines.Select((line, i) => (line, i)))
+                <div class="fd"><label for="tax">Tax, shared across the taxed items</label><MoneyInput Id="tax" @bind-Value="split.Tax" /></div>
+                @foreach (var (line, i) in split.Lines.Select((line, i) => (line, i)))
                 {
                     <div class="sl" @key="line">
                         <input class="in" aria-label="What it was" placeholder="What it was" maxlength="100" @bind="line.Name" />
                         <MoneyInput Label="Amount before tax" @bind-Value="line.Price" />
-                        <select class="in" aria-label="Counts toward" @bind="line.Toward">
+                        <select class="in" aria-label="Counts toward" value="@line.Toward" @onchange="picked => line.Toward = Toward.Parse(picked.Value as string)">
                             <option value="">Counts toward</option>
-                            <optgroup label="Spending funds">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup>
-                            <optgroup label="Not in the budget">@foreach (var category in Data.Categories.Where(c => !c.IsIncome && (!c.IsRetired || $"c{c.Id}" == line.Toward))) { <option value="c@(category.Id)">@category.Name</option> }</optgroup>
+                            <optgroup label="Spending funds">@foreach (var one in FundChoices) { <option value="@one">@NameOf(one)</option> }</optgroup>
+                            <optgroup label="Not in the budget">@foreach (var category in Data.Categories.Where(c => !c.IsIncome && (!c.IsRetired || new Toward(null, c.Id) == line.Toward))) { <option value="@(new Toward(null, category.Id))">@category.Name</option> }</optgroup>
                         </select>
                         <button type="button" class="ib" aria-label="Remove this line" @onclick="() => Remove(line)"><Icon Name="x" /></button>
-                        @if (rates.Count > 1)
+                        @if (split.Rates.Count > 1)
                         {
-                            <select class="in tr" aria-label="Tax on it" value="@(line.IsTaxed ? Percent(RateOf(line) ?? rates[0]) : "")" @onchange="picked => ChangeRate(line, (string?)picked.Value)">
-                                @foreach (var rate in rates) { <option value="@Percent(rate)">@Percent(rate)% tax</option> }
+                            <select class="in tr" aria-label="Tax on it" value="@(line.IsTaxed ? Percent(split.ShownRate(line)) : "")" @onchange="picked => SplitDraft.ChangeRate(line, decimal.TryParse(picked.Value as string, CultureInfo.InvariantCulture, out var rate) ? rate : null)">
+                                @foreach (var rate in split.Rates) { <option value="@Percent(rate)">@Percent(rate)% tax</option> }
                                 <option value="">No tax</option>
                             </select>
                         }
@@ -190,8 +196,8 @@
                         <span class="sm mut tx">@(shares[i] > 0 ? $"{Show.Money((line.Price ?? 0) + shares[i])} with {Show.Money(shares[i])} tax" : "No tax on it")</span>
                     </div>
                 }
-                <div class="act"><button type="button" class="lnk" @onclick="() => lines.Add(new() { Price = Missing > 0 ? Missing : null })"><Icon Name="plus" />Add a line</button><button type="button" class="lnk" @onclick="() => (lines, isFromReceipt) = (null, false)">Don't split</button></div>
-                @if (lines.Count > 3) { @Sum }
+                <div class="act"><button type="button" class="lnk" @onclick="() => split.Lines.Add(new() { Price = Missing > 0 ? Missing : null })"><Icon Name="plus" />Add a line</button><button type="button" class="lnk" @onclick="() => split = null">Don't split</button></div>
+                @if (split.Lines.Count > 3) { @Sum }
             </div>
         }
 
@@ -284,17 +290,6 @@
 </Drawer>
 
 @code {
-    private sealed class DraftLine
-    {
-        public string? Name { get; set; }
-        public decimal? Price { get; set; }
-        public bool IsTaxed { get; set; } = true;
-
-        /// <summary>In percent. Null when it's taxed like the others.</summary>
-        public decimal? Rate { get; set; }
-        public string Toward { get; set; } = "";
-    }
-
     [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
     [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
 
@@ -317,7 +312,7 @@
     [Parameter] public bool RuleFirst { get; set; }
 
     /// <summary>For something that is due, the bank transaction that paid it.</summary>
-    [Parameter] public EventCallback<(BankTransaction, Occurrence)> OnPick { get; set; }
+    [Parameter] public EventCallback<(BankTransaction, Occurrence, Receipt?)> OnPick { get; set; }
 
     [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public EventCallback OnPlan { get; set; }
@@ -336,7 +331,7 @@
 
     /// <summary>Money back for something that was bought. It has an expense category, which is how it's told from income.</summary>
     private bool isRefund;
-    private decimal? amount, tax;
+    private decimal? amount;
     private DateOnly? date;
     private int? fromId, toId, categoryId, sameId, inBankId;
     private string? payee, note;
@@ -344,17 +339,18 @@
 
     /// <summary>The budget changes to what it really was, for this one and the ones after it.</summary>
     private bool useNew;
-    private List<DraftLine>? lines;
+    private SplitDraft? split;
 
     /// <summary>With what was read from it.</summary>
     private Receipt? receipt;
     private List<Receipt> others = [];
 
-    /// <summary>The different tax rates on the receipt, highest first.</summary>
-    private List<decimal> rates = [];
+    /// <summary>Someone asked for it to be read, so what comes out takes the place of the split there is.</summary>
+    private bool isWanted;
 
-    /// <summary>The split on screen came from the receipt, or someone asked for that.</summary>
-    private bool isFromReceipt, isWanted;
+    /// <summary>A receipt that was just removed, and how to get it back.</summary>
+    private (int Id, Undo Undo)? removed;
+    private string? receiptProblem;
 
     private List<RecurringItem> funds = [];
 
@@ -387,7 +383,7 @@
     private bool IsPayment => IsTransfer && Data.Accounts.Find(a => a.Id == toId)?.IsDebt == true;
     private bool IsNew => Transaction is null && Bank is null && Due is null;
     private bool CanSplit => type == MoneyType.Expense && Due is null && settled is null && !link.StartsWith('o');
-    private bool CanBeRule => linked is not null && lines is null && !(chosen?.Item is { FromAccountId: { } on } && on != fromId);
+    private bool CanBeRule => linked is not null && split is null && !(chosen?.Item is { FromAccountId: { } on } && on != fromId);
     private (bool, string)[] Reach => [(false, "Just this one"), (true, "Future ones too")];
 
     /// <summary>The rule that sorted this already does what is chosen here, so there is nothing to ask.</summary>
@@ -411,7 +407,7 @@
             [
                 IsTransfer ? Show.MoveTo(Data.Accounts.Find(a => a.Id == toId)) : payee?.Trim(),
                 IsTransfer ? null : Data.Categories.Find(c => c.Id == categoryId)?.Name,
-                Data.Items.Find(i => $"l{i.Id}" == link) is { } fund ? $"counts toward {fund.Name}" : Data.Categories.Find(c => c.Id == Toward) is { } aim ? $"set aside for {aim.Name}" : null,
+                Data.Items.Find(i => $"l{i.Id}" == link) is { } fund ? $"counts toward {fund.Name}" : Data.Categories.Find(c => c.Id == TowardId) is { } aim ? $"set aside for {aim.Name}" : null,
             ];
             var words = string.Join(", ", parts.Where(part => !string.IsNullOrEmpty(part)));
             return words.Length > 0 ? words : "Choose a category above";
@@ -430,7 +426,7 @@
         : Occurrences.Of(one.Item, Data.Book.CalendarFor(one.Item), one.Scheduled.AddDays(1), one.Scheduled.AddMonths(14)).FirstOrDefault();
     private bool HasNewPrice => planned is not null && amount is > 0 && amount != planned;
     private string Day(DateOnly date) => date.Year == View.Today.Year ? Show.Day(date) : Show.FullDay(date);
-    private decimal Missing => (amount ?? 0) - (lines?.Sum(line => line.Price ?? 0) ?? 0) - (tax ?? 0);
+    private decimal Missing => split?.MissingFrom(amount) ?? 0;
 
     // The page gives each entry its own key, so this only runs for a new one and never over what someone is typing.
     protected override async Task OnInitializedAsync()
@@ -450,18 +446,7 @@
             if (t is { RecurringItem: { } item, Scheduled: { } scheduled }) settled = Occurrences.At(item, Data.Book.CalendarFor(item), scheduled);
             isRefund = t.IsRefund;
             link = settled is not null ? Key(settled) : t.Lines is [{ SpendingFundId: { } fund }] ? $"l{fund}" : t.Lines is [{ TowardCategoryId: { } aim }] ? $"c{aim}" : "";
-            if (t.Lines.Count > 1)
-            {
-                tax = t.Lines.Sum(line => line.Tax ?? 0);
-                var even = Cents.Share(tax.Value, [.. t.Lines.Select(line => line.Tax is null ? 0 : line.Amount - line.Tax.Value)]);
-                var isEven = t.Lines.Select(line => line.Tax ?? 0).SequenceEqual(even);
-                lines = [.. t.Lines.Select(line => new DraftLine
-                {
-                    Name = line.Name, Price = line.Amount - (line.Tax ?? 0), IsTaxed = line.Tax is not null,
-                    Rate = isEven || line.Tax is not { } share || line.Amount == share ? null : share / (line.Amount - share) * 100,
-                    Toward = line.SpendingFundId is { } id ? $"l{id}" : $"c{line.CategoryId}",
-                })];
-            }
+            split = SplitDraft.Of(t);
             unmatched = [.. Data.Bank.Where(b => b.BankAccount.AccountId == View.Account.Id && SpendingData.IsForReview(b)
                 && Math.Sign(b.Amount) == Math.Sign(t.EffectOn(View.Account.Id))).OrderBy(b => SpendingData.Apart(b.Date, t.Date)).Take(25)];
             title = Name(t);
@@ -511,8 +496,6 @@
         Changes.Changed += LookAgain;
         if ((Receipt ?? others.LastOrDefault()) is { } added)
         {
-            // Nobody has saved with it, so what was read is shown even over a split there already is.
-            isWanted = added.State == ReceiptState.Read;
             await UseReceiptAsync(added.Id);
         }
         await PreviewAsync();
@@ -528,16 +511,55 @@
     {
         receipt = await ReceiptBook.FindAsync(id);
         if (receipt is null) return;
-        rates = [.. receipt.Lines.Select(line => line.TaxRate).OfType<decimal>().Where(rate => rate > 0).Distinct().OrderDescending()];
-        if (receipt.State == ReceiptState.Read && CanSplit && (lines is null || isWanted)) FillFromReceipt(receipt);
-        // What was saved has the tax in cents, so a line's own rate is the nearest one the receipt has.
-        else if (rates.Count > 1) foreach (var line in lines?.Where(line => line.Rate is not null) ?? []) line.Rate = rates.MinBy(rate => Math.Abs(rate - line.Rate!.Value));
+        // A split someone made themselves stays until they say otherwise.
+        if (receipt.State == ReceiptState.Read && CanSplit && (split is null || isWanted)) FillFromReceipt(receipt);
+        else split?.Compare(receipt);
     }
+
+    private async Task RemoveReceiptAsync(int id)
+    {
+        receiptProblem = null;
+        try
+        {
+            if (await ReceiptBook.RemoveAsync(id) is not { } undo) return;
+            removed = (id, undo);
+            others.RemoveAll(other => other.Id == id);
+            if (receipt?.Id == id) receipt = null;
+        }
+        catch (SetupProblem reason)
+        {
+            receiptProblem = reason.Message;
+        }
+    }
+
+    private async Task PutBackAsync()
+    {
+        var (id, undo) = removed!.Value;
+        (removed, receiptProblem) = (null, null);
+        try
+        {
+            await Spending.UndoAsync(undo);
+            await UseReceiptAsync(id);
+        }
+        catch (SetupProblem reason)
+        {
+            receiptProblem = reason.Message;
+        }
+    }
+
+    private async Task KeepMineAsync()
+    {
+        await ReceiptBook.FinishAsync(receipt!.Id);
+        await UseReceiptAsync(receipt.Id);
+    }
+
+    /// <summary>A photo that was removed can still come back from the message on the page.</summary>
+    private Task CloseAsync() => removed is { } last ? OnDone.InvokeAsync(("The photo was removed.", last.Undo)) : OnClose.InvokeAsync();
 
     /// <summary>Fills in what was read. Nothing is saved until someone has looked at it.</summary>
     private void FillFromReceipt(Receipt read)
     {
-        (isWanted, isFromReceipt) = (false, true);
+        isWanted = false;
         if (IsNew)
         {
             amount ??= read.Total;
@@ -545,12 +567,7 @@
             if (string.IsNullOrWhiteSpace(payee) && read.Store is { } store) payee = Data.Payees.Find(p => !p.IsRetired && Suggester.IsSame(p.Name, store))?.Name ?? store;
             FillLists();
         }
-        tax = read.Tax;
-        lines = [.. read.Lines.Select(line => new DraftLine
-        {
-            Name = line.Name, Price = line.Price, IsTaxed = line.TaxRate != 0, Rate = line.TaxRate > 0 ? line.TaxRate : null,
-            Toward = line.CategoryId is not { } category ? "" : funds.Where(fund => fund.Covers(category)).ToList() is [var only] ? $"l{only.Id}" : $"c{category}",
-        })];
+        split = SplitDraft.From(read, funds);
     }
 
     private string Name(Transaction t) => t.RecurringItem?.Name ?? (t.IsTransfer ? Show.MoveTo(t.ToAccount) : t.Payee?.Name) ?? t.BankTransactions.FirstOrDefault()?.Description ?? "No payee";
@@ -589,7 +606,7 @@
             MoneyType.Income => ((int?)null, account),
             _ => linked?.IsMoneyIn == true ? (null, account) : (account, (int?)null),
         };
-        if (next != MoneyType.Expense) lines = null;
+        if (next != MoneyType.Expense) split = null;
         (link, categoryId) = ("", null);
         FillLists();
         return PreviewAsync();
@@ -689,35 +706,40 @@
         link = funds.Where(fund => fund.Covers(id)).ToList() is [var only] ? $"l{only.Id}" : "";
     }
 
-    private void Split() => lines = [new() { Price = amount, Toward = link.StartsWith('l') ? link : categoryId is null ? "" : $"c{categoryId}" }, new()];
+    private void Split()
+    {
+        split = new() { Lines = [new() { Price = amount, Toward = new(link.StartsWith('l') ? Id(link[1..]) : null, categoryId) }, new()] };
+        if (receipt is not null) split.Compare(receipt);
+    }
 
     private void Remove(DraftLine line)
     {
-        lines!.Remove(line);
-        if (lines.Count == 0) lines = null;
+        split!.Lines.Remove(line);
+        if (split.Lines.Count == 0) split = null;
     }
 
-    private static string Percent(decimal rate) => rate.ToString("0.###");
-    private string? NameOf(string toward) => toward.Length == 0 ? null : Id(toward[1..]) is var id && toward[0] == 'l' ? Data.Items.Find(i => i.Id == id)?.Name : Data.Categories.Find(c => c.Id == id)?.Name;
+    private static string Percent(decimal rate) => rate.ToString("0.###", CultureInfo.InvariantCulture);
 
-    /// <summary>A line someone added is taxed like the ones with the highest rate, until they say otherwise.</summary>
-    private decimal? RateOf(DraftLine line) => line.Rate ?? lines!.Max(other => other.Rate);
+    /// <summary>One choice for each category a fund covers, so an item keeps the one it has.</summary>
+    private IEnumerable<Toward> FundChoices => funds.SelectMany(fund => Data.Categories.Where(c => fund.Covers(c.Id) && !c.IsRetired).Select(c => new Toward(fund.Id, c.Id)).DefaultIfEmpty(new Toward(fund.Id, null)))
+        .Concat(split!.Lines.Select(line => line.Toward).Where(one => one.FundId is not null)).Distinct().OrderBy(NameOf);
 
-    private static void ChangeRate(DraftLine line, string? picked)
+    private string NameOf(Toward toward)
     {
-        line.IsTaxed = !string.IsNullOrEmpty(picked);
-        if (line.IsTaxed) line.Rate = decimal.Parse(picked!, CultureInfo.InvariantCulture);
+        var category = Data.Categories.Find(c => c.Id == toward.CategoryId)?.Name;
+        if (Data.Items.Find(i => i.Id == toward.FundId) is not { } fund) return category ?? "";
+        return category is null || category == fund.Name || fund.MoreCategories.Count == 0 && fund.CategoryId == toward.CategoryId ? fund.Name : $"{fund.Name}: {category}";
     }
 
-    private LineForm FormOf(DraftLine line) => new(line.Name, line.Price, line.IsTaxed,
-        line.Toward.StartsWith('c') ? Id(line.Toward[1..]) : null, line.Toward.StartsWith('l') ? Id(line.Toward[1..]) : null, RateOf(line));
-
-    private RenderFragment Box => @<ReceiptBox Receipt="receipt" Others="@(others.Where(other => other.Id != receipt?.Id))" BankId="linked?.Id" TransactionId="Transaction?.Id" CanSplit="CanSplit" IsSplit="lines is not null" IsNew="IsNew"
-                                               OnSplit="Split" OnChanged="UseReceiptAsync" OnAgain="() => { isWanted = true; }" />;
+    private RenderFragment Box => @<text>
+        <ReceiptBox Receipt="receipt" Others="@(others.Where(other => other.Id != receipt?.Id))" BankId="linked?.Id" TransactionId="Transaction?.Id" CanSplit="CanSplit" IsSplit="split is not null" IsNew="IsNew" OnSplit="Split" OnChanged="UseReceiptAsync" OnRemove="RemoveReceiptAsync" OnAgain="() => { isWanted = true; }" />
+        @if (receiptProblem is not null) { <p class="notice bad" role="alert">@receiptProblem</p> }
+        @if (removed is not null) { <div class="hintbox"><span>The @(receipt is null ? "" : "old ")photo was removed.</span><button type="button" class="lnk" @onclick="PutBackAsync">Undo</button></div> }
+    </text>;
 
     private RenderFragment Sum => @<p class="@(Missing == 0 ? "pos" : "amb")"><b>@(Missing == 0 ? $"Adds up to {Show.Money(amount ?? 0)}" : Missing > 0 ? $"{Show.Money(Missing)} still to place" : $"{Show.Money(-Missing)} too much")</b></p>;
 
-    private int? Toward => link.StartsWith('c') ? Id(link[1..]) : null;
+    private int? TowardId => link.StartsWith('c') ? Id(link[1..]) : null;
 
     private RuleForm Rule
     {
@@ -725,7 +747,7 @@
         {
             var ends = IsTransfer ? MoneyType.Transfer : fromId is null || type == MoneyType.Income ? MoneyType.Income : MoneyType.Expense;
             return new(ruleName, contains, ends, smallest, largest, IsTransfer ? null : payee, categoryId, chosen?.Item.Id,
-                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, Toward, HasDueDates ? days : null);
+                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, TowardId, HasDueDates ? days : null);
         }
     }
 
@@ -744,8 +766,8 @@
             var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
             return await Spending.SaveAsync(new(
                 Transaction?.Id, Bank?.Id, type, date, amount, type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId, payee,
-                categoryId, lines is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
-                lines?.Select(FormOf).ToList(), tax, newAmount, isRule ? Rule : null, lines is null ? Toward : null, receipt?.Id), user);
+                categoryId, split is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
+                split?.Forms, split?.Tax, newAmount, isRule ? Rule : null, split is null ? TowardId : null, receipt?.Id), user);
         }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
     }
 

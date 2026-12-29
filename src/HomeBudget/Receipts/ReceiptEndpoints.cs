@@ -30,7 +30,8 @@ public static class ReceiptEndpoints
         app.MapGet("/receipts/{id:int}/photo", async (int id, HttpContext http, ReceiptStore receipts) =>
         {
             if (await receipts.PhotoAsync(id) is not { } photo) return Results.NotFound();
-            http.Response.Headers.CacheControl = "private, max-age=604800";
+            // A browser that kept it would still show it after someone logs out or removes it.
+            http.Response.Headers.CacheControl = "private, no-store";
             http.Response.Headers.XContentTypeOptions = "nosniff";
             return Results.Bytes(photo, "image/jpeg");
         });

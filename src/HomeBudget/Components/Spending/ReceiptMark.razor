@@ -1,0 +1,9 @@
+@* Shows that an entry has a receipt, the way a note is shown. *@
+@if (Receipts.LastOrDefault() is { } newest)
+{
+    <span class="note rcm @(newest.State is ReceiptState.Read or ReceiptState.Failed ? "" : "mut")"><Icon Name="receipt" /><span>@(newest.State switch { ReceiptState.Read => "Receipt to check", ReceiptState.Failed => "Receipt couldn't be read", _ => "Has a receipt" })</span></span>
+}
+
+@code {
+    [Parameter, EditorRequired] public IEnumerable<Receipt> Receipts { get; set; } = [];
+}

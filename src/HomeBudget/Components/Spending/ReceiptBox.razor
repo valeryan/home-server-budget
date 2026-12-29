@@ -17,7 +17,7 @@ else
             <b>@if (IsReading) { <i class="spin" aria-hidden="true"></i> } else { <Icon Name="receipt" /> }@(Receipt.State == ReceiptState.Failed ? "The receipt couldn't be read" : IsReading ? "Reading the receipt" : "Receipt attached")</b>
             <span class="sm @(Receipt.State == ReceiptState.Failed ? "" : "mut")" role="status">@(Receipt.State switch
             {
-                ReceiptState.Waiting => Reading.Problem ?? "This takes about a minute. You can close this and come back.",
+                ReceiptState.Waiting when IsReading => Reading.Problem ?? "This takes about a minute. You can close this and come back.",
                 ReceiptState.Failed => "Take a closer photo in better light, or split it by hand.",
                 _ => string.Join(", ", new[] { Receipt.Store, Receipt.Date is { } day ? Show.FullDay(day) : null, Receipt.Total is { } total ? Show.Money(total) : null }.OfType<string>()),
             })</span>
@@ -31,12 +31,7 @@ else
             @if (Receipt.State == ReceiptState.Failed) { <ReceiptPicker BankId="BankId" TransactionId="TransactionId" Read="CanSplit" Text="New photo" OnAdded="ReplaceAsync" /> }
             @if (CanSplit && Reading.IsOn && !IsReading) { <button type="button" class="lnk" @onclick="AgainAsync"><Icon Name="refresh" />@(Receipt.State == ReceiptState.Kept ? "Split it up" : "Read again")</button> }
             @if (CanSplit && !IsSplit && !IsNew) { <button type="button" class="lnk" @onclick="OnSplit">Split by hand</button> }
-            @if (isAsking)
-            {
-                <button type="button" class="sec bad" @onclick="RemoveAsync">Yes, remove it</button>
-                <button type="button" class="sec" @onclick="() => isAsking = false">Keep it</button>
-            }
-            else { <button type="button" class="lnk" @onclick="() => isAsking = true">Remove</button> }
+            <button type="button" class="lnk" @onclick="() => OnRemove.InvokeAsync(Receipt.Id)">Remove</button>
         </div>
     </div>
 }
@@ -64,9 +59,10 @@ else
     /// <summary>Someone wants it read, and what comes out of it in place of the split there is.</summary>
     [Parameter] public EventCallback OnAgain { get; set; }
 
-    private bool isAsking;
+    /// <summary>The photo should go, in a way that can be undone.</summary>
+    [Parameter] public EventCallback<int> OnRemove { get; set; }
 
-    private bool IsReading => Receipt?.State == ReceiptState.Waiting;
+    private bool IsReading => Reading.IsOn && Receipt?.State == ReceiptState.Waiting;
 
     private async Task AgainAsync()
     {
@@ -79,14 +75,6 @@ else
     {
         var old = Receipt!.Id;
         await OnChanged.InvokeAsync(id);
-        await Receipts.RemoveAsync(old);
-    }
-
-    private async Task RemoveAsync()
-    {
-        isAsking = false;
-        var id = Receipt!.Id;
-        await Receipts.RemoveAsync(id);
-        await OnChanged.InvokeAsync(id);
+        await OnRemove.InvokeAsync(old);
     }
 }

@@ -14,9 +14,17 @@ public static class ReceiptMath
         foreach (var item in items)
         {
             if (item.Price > 0) bought.Add(item);
-            else if (item.Price < 0 && bought.FindLastIndex(one => one.Price + item.Price > 0) is >= 0 and var at) bought[at] = bought[at] with { Price = bought[at].Price + item.Price };
+            // One item that can take all of it, or else as many as it needs.
+            var off = -item.Price;
+            for (var at = bought.FindLastIndex(one => one.Price >= off) is >= 0 and var enough ? enough : bought.Count - 1; off > 0 && at >= 0; at--)
+            {
+                var part = Math.Min(off, bought[at].Price);
+                bought[at] = bought[at] with { Price = bought[at].Price - part };
+                off -= part;
+            }
         }
-        return bought;
+        // What was free doesn't need a line.
+        return [.. bought.Where(item => item.Price > 0)];
     }
 
     /// <summary>
@@ -33,13 +41,14 @@ public static class ReceiptMath
         if (rates.Count is 0 or > MostRates) return unknown;
 
         Func<ReadItem, string>[] ways = [item => item.Code, item => item.Mark, item => $"{item.Mark} {item.Code}"];
-        var fits = ways.SelectMany(way => Fits(way)).OrderByDescending(fit => fit.Agree).ThenBy(fit => fit.Off).ThenBy(fit => fit.Unused).ThenBy(fit => fit.Untaxed).ToList();
+        // The simplest way to tell items apart comes first when two explain it as well.
+        var fits = ways.SelectMany((way, i) => Fits(way).Select(fit => (fit.Rates, How: (-fit.Agree, fit.Unused, i)))).OrderBy(fit => fit.How).ToList();
         if (fits.Count == 0) return unknown;
         var best = fits[0];
-        return fits.Skip(1).TakeWhile(fit => (fit.Agree, fit.Off, fit.Unused, fit.Untaxed) == (best.Agree, best.Off, best.Unused, best.Untaxed)).All(fit => fit.Rates.SequenceEqual(best.Rates))
+        return fits.TakeWhile(fit => fit.How == best.How).All(fit => fit.Rates.SequenceEqual(best.Rates))
             ? [.. best.Rates.Select(rate => (decimal?)rate)] : unknown;
 
-        IEnumerable<(decimal[] Rates, int Agree, decimal Off, int Unused, decimal Untaxed)> Fits(Func<ReadItem, string> way)
+        IEnumerable<(decimal[] Rates, int Agree, int Unused)> Fits(Func<ReadItem, string> way)
         {
             var letters = items.Select(way).Distinct().ToList();
             if (letters.Count > MostGroups) yield break;
@@ -51,9 +60,8 @@ public static class ReceiptMath
                 decimal[] each = [.. items.Select(item => chosen[way(item)])];
                 var sums = rates.ToDictionary(rate => rate, rate => decimal.Round(items.Where((_, i) => each[i] == rate).Sum(item => item.Price) * rate / 100, 2, MidpointRounding.AwayFromZero));
                 // Some registers round each item, which can be a cent off.
-                var off = Math.Abs(sums.Values.Sum() - paid);
-                if (off > 0.01m) continue;
-                yield return (each, rates.Count(rate => printed.Any(one => one.Rate == rate && one.Amount == sums[rate])), off, rates.Except(each).Count(), items.Where((_, i) => each[i] == 0).Sum(item => item.Price));
+                if (Math.Abs(sums.Values.Sum() - paid) > 0.01m) continue;
+                yield return (each, rates.Count(rate => printed.Any(one => one.Rate == rate && one.Amount == sums[rate])), rates.Except(each).Count());
             }
         }
     }

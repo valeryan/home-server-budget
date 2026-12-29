@@ -12,7 +12,7 @@ else if (entry is { Category: { } category })
 else if (entry is not null)
 {
     <EntryDrawer @key="entry" Data="Data" View="View" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due" RuleFirst="entry.RuleFirst" Receipt="entry.Receipt"
-                 OnPick="pick => Sort(pick.Item1, new Suggester(Data).For(pick.Item1, pick.Item2), ruleFirst: true)"
+                 OnPick="pick => Show(new Entry(Bank: pick.Item1, Suggestion: new Suggester(Data).For(pick.Item1, pick.Item2), RuleFirst: true, Receipt: pick.Item3))"
                  OnClose="Close" OnDone="Done" OnPlan="() => Show(new Entry(Plan: View.LineFor(entry!.Due!.Item.Id, entry.Due.Scheduled)))" />
 }
 

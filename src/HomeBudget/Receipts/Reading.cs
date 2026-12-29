@@ -148,10 +148,11 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
             var receipt = await db.Receipts.Include(r => r.Lines).SingleOrDefaultAsync(r => r.Id == id, stop);
             // Someone removed it, or saved without waiting for this.
             if (receipt is not { State: ReceiptState.Waiting }) return;
-            receipt.State = read is null ? ReceiptState.Failed : ReceiptState.Read;
-            receipt.Lines.Clear();
+            // When reading it again fails, what was read before is still better than nothing.
+            receipt.State = read is null && receipt.Lines.Count == 0 ? ReceiptState.Failed : ReceiptState.Read;
             if (read is not null)
             {
+                receipt.Lines.Clear();
                 var rates = ReceiptMath.Rates(read.Items, read.Taxes, read.Tax);
                 (receipt.Store, receipt.Total, receipt.Tax) = (read.Store, read.Total, read.Tax);
                 receipt.Date = read.Date is { } date && date <= clock.Today.AddDays(1) && date > clock.Today.AddYears(-3) ? date : null;

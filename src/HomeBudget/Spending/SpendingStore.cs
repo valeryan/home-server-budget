@@ -74,7 +74,12 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         await SettleAsync(db, transaction, form);
         await SetLinesAsync(db, transaction, form);
         if (bank is not null) Matcher.Link(bank, transaction);
-        if (form.ReceiptId is { } receiptId && await db.Receipts.FindAsync(receiptId) is { } receipt) Attach(receipt, transaction);
+        if (form.ReceiptId is { } receiptId && await db.Receipts.FindAsync(receiptId) is { } receipt)
+        {
+            if (!receipt.IsLoose && (receipt.TransactionId is null || receipt.TransactionId != form.Id) && !transaction.BankTransactions.Exists(one => one.Id == receipt.BankTransactionId))
+                throw new SetupProblem("Someone else already used this receipt.");
+            Attach(receipt, transaction);
+        }
         await undo.SaveAsync(db);
 
         if (form.Rule is null)
@@ -223,8 +228,12 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
     /// <summary>A receipt goes with the bank's side, which is still there to be sorted again. Without one it goes too.</summary>
     private static async Task RemoveAsync(BudgetDb db, Transaction transaction, List<BankTransaction> inBank)
     {
-        foreach (var receipt in await db.Receipts.Include(r => r.Lines).Include(r => r.Photo).Where(r => r.TransactionId == transaction.Id).ToListAsync())
+        var bankIds = inBank.Select(bank => bank.Id).ToList();
+        foreach (var receipt in await db.Receipts.Include(r => r.Lines).Include(r => r.Photo).Where(r => r.TransactionId == transaction.Id || r.BankTransactionId != null && bankIds.Contains(r.BankTransactionId.Value)).ToListAsync())
         {
+            // What was read is still good for whatever takes its place.
+            if (receipt is { State: ReceiptState.Used, Lines.Count: > 0 }) receipt.State = ReceiptState.Read;
+            if (receipt.TransactionId is null) continue;
             if (inBank is [var bank, ..]) (receipt.TransactionId, receipt.BankTransactionId) = (null, bank.Id);
             else db.Receipts.Remove(receipt);
         }

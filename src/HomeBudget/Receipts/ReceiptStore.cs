@@ -1,6 +1,7 @@
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Setup;
+using HomeBudget.Spending;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomeBudget.Receipts;
@@ -53,10 +54,23 @@ public class ReceiptStore(IDbContextFactory<BudgetDb> databases, HomeClock clock
         changes.Announce();
     }
 
-    public async Task RemoveAsync(int id)
+    /// <summary>Someone looked at it and wants nothing more from it.</summary>
+    public async Task FinishAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        await db.Receipts.Where(r => r.Id == id).ExecuteDeleteAsync();
+        await db.Receipts.Where(r => r.Id == id && r.State == ReceiptState.Read).ExecuteUpdateAsync(set => set.SetProperty(r => r.State, ReceiptState.Used));
         changes.Announce();
+    }
+
+    /// <summary>Removes the photo and what was read from it. Null if someone else already did.</summary>
+    public async Task<Undo?> RemoveAsync(int id)
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        if (await db.Receipts.Include(r => r.Lines).Include(r => r.Photo).SingleOrDefaultAsync(r => r.Id == id) is not { } receipt) return null;
+        db.Receipts.Remove(receipt);
+        var undo = new Undo();
+        await undo.SaveAsync(db);
+        changes.Announce();
+        return undo;
     }
 }

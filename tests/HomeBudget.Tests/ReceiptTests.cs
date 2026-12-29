@@ -108,7 +108,16 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal([null, null], Rates("RT", 1.5m));
         Assert.Equal([null, null], ReceiptMath.Rates([new("A", 1), new("B", 2)], [new(9, 0.27m)], null));
         // Either letter could be the taxed one.
+        Assert.Equal([null, null], ReceiptMath.Rates([new("A", 10, "", "R"), new("B", 10.02m, "", "T")], [new(9, 0.90m)], 0.90m));
         Assert.Equal([null, null], ReceiptMath.Rates([new("A", 10, "", "R"), new("B", 10, "", "T")], [new(9, 0.90m)], 0.90m));
+    }
+
+    [Fact]
+    public void The_simplest_way_to_tell_items_apart_wins()
+    {
+        // Going by both letters explains the tax too, with less left untaxed, and would tax one N item but not the others.
+        ReadItem[] items = [new("A", 12.02m, "F", "N"), new("B", 4.51m, "F", "N"), new("C", 12.52m, "F", "R"), new("D", 12.61m, "H", "N"), new("E", 7.70m, "F", "T"), new("F", 17.81m, "H", "R"), new("G", 5.50m, "F", "N")];
+        Assert.Equal([0, 0, 8, 0, 9.25m, 8, 0], ReceiptMath.Rates(items, [new(8, 2.43m), new(9.25m, 0.71m)], 3.14m));
     }
 
     [Fact]
@@ -116,6 +125,9 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         var items = ReceiptMath.TakeOffDiscounts([new("SOAP", 5), new("BREAD", 2), new("COUPON", -3), new("BAG", 0), new("APPLES", 4), new("SALE", -1)]);
         Assert.Equal([("SOAP", 2m), ("BREAD", 2m), ("APPLES", 3m)], items.Select(item => (item.Name, item.Price)));
+        // Something free goes, and nothing else pays for it.
+        Assert.Equal([("SOAP", 12m)], ReceiptMath.TakeOffDiscounts([new("SOAP", 12), new("BREAD", 5), new("FREE ITEM", -5)]).Select(item => (item.Name, item.Price)));
+        Assert.Equal([("SOAP", 1m)], ReceiptMath.TakeOffDiscounts([new("SOAP", 3), new("BREAD", 2), new("COUPON", -4)]).Select(item => (item.Name, item.Price)));
     }
 
     [Fact]
@@ -211,6 +223,10 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
         var entry = (await spending.LoadAsync()).Transactions.Single();
         Assert.Equal(entry.Id, entry.Receipts.Single().TransactionId);
 
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(receipt), "Alex"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(receipt, bank: bankId), "Alex"));
+        Assert.Single((await spending.LoadAsync()).Transactions);
+
         var undo = await spending.DeleteAsync(entry.Id);
         Assert.Empty((await spending.LoadAsync()).Receipts);
         await spending.UndoAsync(undo);
@@ -221,7 +237,92 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
         var second = await receipts.AddAsync(Photo, null, null, entry.Id, read: false);
         Assert.Equal(bankId, (await receipts.FindAsync(second))!.BankTransactionId);
         await spending.DeleteAsync(entry.Id);
-        Assert.Equal([receipt.Id, second], (await spending.LoadAsync()).Bank.Single().Receipts.Select(one => one.Id));
+        Assert.Equal([(receipt.Id, ReceiptState.Read), (second, ReceiptState.Kept)], (await spending.LoadAsync()).Bank.Single().Receipts.Select(one => (one.Id, one.State)));
+    }
+
+    [Fact]
+    public async Task Removing_a_receipt_can_be_undone_and_does_not_get_in_the_way_of_other_undos()
+    {
+        var receipt = await ReadAsync(Shopping(), bank: bankId);
+        var saved = await spending.SaveAsync(Form(receipt, bank: bankId), "Robin");
+        var removed = await receipts.RemoveAsync(receipt.Id);
+        Assert.Empty((await spending.LoadAsync()).Receipts);
+        await spending.UndoAsync(removed!);
+        Assert.Equal(Photo, await receipts.PhotoAsync(receipt.Id));
+        Assert.Equal((bankId, 4), (await receipts.FindAsync(receipt.Id)) is { } back ? (back.BankTransactionId!.Value, back.Lines.Count) : default);
+
+        await receipts.RemoveAsync(receipt.Id);
+        await spending.UndoAsync(saved);
+        Assert.Empty((await spending.LoadAsync()).Transactions);
+        Assert.Null(await receipts.RemoveAsync(receipt.Id));
+    }
+
+    [Fact]
+    public async Task A_good_reading_survives_a_failed_one()
+    {
+        var receipt = await ReadAsync(Shopping());
+        await receipts.FinishAsync(receipt.Id);
+        await receipts.ReadAgainAsync(receipt.Id);
+        reader.Says.Enqueue(ReadReceipt.Nothing);
+        await reading.RunAsync(default);
+        receipt = (await receipts.FindAsync(receipt.Id))!;
+        Assert.Equal((ReceiptState.Read, 4, 32.60m), (receipt.State, receipt.Lines.Count, receipt.Total));
+    }
+
+    // The split on the page
+
+    private static Transaction Saved(SplitDraft draft) => new()
+    {
+        Lines = [.. draft.Forms.Zip(draft.Shares).Select(one => new SplitLine { Name = one.First.Name, Amount = one.First.Price!.Value + one.Second, Tax = one.First.IsTaxed ? one.Second : null, CategoryId = one.First.CategoryId, SpendingFundId = one.First.FundId })],
+    };
+
+    private static Receipt Two(params (decimal Price, decimal? Rate)[] lines) => new()
+    {
+        State = ReceiptState.Read, Tax = decimal.Round(lines.Sum(line => line.Price * (line.Rate ?? 9) / 100), 2), Lines = [.. lines.Select((line, i) => new ReceiptLine { Name = $"{i}", Price = line.Price, TaxRate = line.Rate, CategoryId = 7 })],
+    };
+
+    [Fact]
+    public void A_split_with_one_item_keeps_its_name_and_tax()
+    {
+        var again = SplitDraft.Of(Saved(SplitDraft.From(Two((10, 9)), [])));
+        Assert.Equal(("0", 10m, 0.90m, 7), (again!.Lines.Single().Name, again.Lines[0].Price, again.Tax, again.Lines[0].Toward.CategoryId));
+        Assert.Null(SplitDraft.Of(new Transaction { Lines = [new SplitLine { Amount = 10, CategoryId = 7 }] }));
+    }
+
+    [Fact]
+    public void Opening_a_split_again_changes_no_cents_and_shows_the_right_rates()
+    {
+        foreach (var receipt in new[] { Two((0.50m, 9), (0.50m, 9), (0.55m, 9), (3.33m, 8), (0.97m, 8), (7.77m, 0)), Two((1, null), (2.22m, null), (3.33m, null)) })
+        {
+            var first = SplitDraft.From(receipt, []);
+            var again = SplitDraft.Of(Saved(first))!;
+            again.Compare(receipt);
+            Assert.Equal(first.Shares, again.Shares);
+            Assert.Equal(first.Forms.Select(form => (form.Name, form.Price, form.IsTaxed)), again.Forms.Select(form => (form.Name, form.Price, form.IsTaxed)));
+            if (again.Rates.Count > 0) Assert.Equal([9, 9, 9, 8, 8], again.Lines.Where(line => line.IsTaxed).Select(again.ShownRate));
+        }
+    }
+
+    [Fact]
+    public void One_lines_tax_rate_leaves_the_others_alone()
+    {
+        var draft = new SplitDraft { Tax = 1.70m, Lines = [new() { Price = 10 }, new() { Price = 10 }] };
+        draft.Compare(Two((10, 9), (10, 8)));
+        SplitDraft.ChangeRate(draft.Lines[0], 8);
+        Assert.Equal([8, 9], draft.Lines.Select(draft.ShownRate));
+        Assert.Equal([0.80m, 0.90m], draft.Shares);
+        SplitDraft.ChangeRate(draft.Lines[0], null);
+        Assert.Equal([0, 1.70m], draft.Shares);
+    }
+
+    [Fact]
+    public void An_item_keeps_its_category_when_its_fund_covers_more_than_one()
+    {
+        var food = Item(ItemKind.SpendingFund, 100, On(Repeats.EveryBudget, "2026-12-18"), from: 1);
+        (food.CategoryId, food.MoreCategories) = (6, [new FundCategory { CategoryId = 7 }]);
+        var form = SplitDraft.From(Two((10, 9)), [food]).Forms.Single();
+        Assert.Equal((food.Id, 7), (form.FundId, form.CategoryId));
+        foreach (var toward in new Toward[] { default, new(3, 4), new(3, null), new(null, 4) }) Assert.Equal(toward, Toward.Parse(toward.ToString()));
     }
 
     [Fact]
