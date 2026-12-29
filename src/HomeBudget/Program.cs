@@ -39,8 +39,10 @@ builder.Services.AddSingleton<SpendingStore>();
 builder.Services.AddSingleton<RuleStore>();
 builder.Services.AddSingleton<IBankConnector, SimpleFin>();
 builder.Services.AddSingleton<BankSync>();
-builder.Services.AddSingleton<Plaid>(services => new(services.GetRequiredService<IConfiguration>()));
-builder.Services.AddSingleton<PlaidTryoutFile>();
+builder.Services.AddSingleton<Plaid>(_ => new());
+builder.Services.AddSingleton<PlaidVault>();
+builder.Services.AddSingleton<PlaidBanks>();
+builder.Services.AddHostedService<PlaidPickUp>();
 builder.Services.AddHostedService<ScheduledBankSync>();
 builder.Services.AddSingleton<WizardStore>();
 builder.Services.AddSingleton<Ollama>();
@@ -130,8 +132,6 @@ await using (var scope = app.Services.CreateAsyncScope())
 
 if (args is [CreateUserCommand.Name, .. var rest])
     return await CreateUserCommand.RunAsync(app.Services, rest);
-if (args is [TryPlaidCommand.Name, .. var tryPlaid])
-    return await TryPlaidCommand.RunAsync(app.Services, tryPlaid);
 
 app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment()) app.UseExceptionHandler("/error", createScopeForErrors: true);
@@ -151,6 +151,7 @@ app.MapPost("/logout", async (SignInManager<IdentityUser> signIn) =>
 
 app.MapGoogle();
 app.MapReceipts();
+app.MapPlaid();
 
 app.Run();
 return 0;

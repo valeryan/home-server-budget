@@ -25,7 +25,14 @@ public class SpendingData
 
     /// <summary>What someone said about patterns in the history, by their key.</summary>
     public Dictionary<string, PatternKind> Answers { get; init; } = [];
-    public BankConnection? Connection { get; init; }
+    public List<BankConnection> Connections { get; init; } = [];
+
+    /// <summary>What is wrong with any of the banks. Says which one if there are several.</summary>
+    public string? BankProblem => Connections.Where(c => c.Problem is not null).Select(c => Connections.Count == 1 ? c.Problem : $"{c.Name}: {c.Problem}").ToList() is { Count: > 0 } all
+        ? string.Join(" ", all) : null;
+
+    /// <summary>When every bank had been checked. Null if one never was.</summary>
+    public DateTimeOffset? BankChecked => Connections.Exists(c => c.LastChecked is null) ? null : Connections.Min(c => c.LastChecked);
 
     /// <summary>The accounts with a budget. Cash first, then debt.</summary>
     public List<Account> Budgeted => [.. Accounts.Where(a => a is { IsRetired: false, FirstBudgetStart: not null }).OrderBy(a => a.IsDebt).ThenBy(a => a.Type)];
@@ -56,7 +63,7 @@ public class SpendingData
             Labels = await db.Labels.ToListAsync(),
             Receipts = await db.Receipts.OrderBy(r => r.Id).ToListAsync(),
             Answers = await db.PatternAnswers.ToDictionaryAsync(answer => answer.Key, answer => answer.Kind),
-            Connection = await db.BankConnections.SingleOrDefaultAsync(),
+            Connections = await db.BankConnections.OrderBy(c => c.Id).ToListAsync(),
         };
     }
 

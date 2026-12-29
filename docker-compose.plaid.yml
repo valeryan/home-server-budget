@@ -1,0 +1,38 @@
+# A second copy beside the live app, with its own database, to try Plaid with. From a checkout of its own:
+#   podman-compose -f docker-compose.plaid.yml up -d --build
+# HOST in that checkout's .env is its own address. Everything else has its own name, so nothing of the live app is touched.
+name: home-budget-plaid
+
+services:
+  # Not "web", because the proxy's network would then have two containers by that name.
+  web-plaid:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: localhost/home-budget-plaid:latest
+    container_name: home-budget-plaid
+    restart: unless-stopped
+    volumes:
+      # Never delete this volume. It has the only way back into the banks connected here.
+      - data:/data
+    environment:
+      - VIRTUAL_HOST=${HOST}
+      - VIRTUAL_NETWORK=${PROXY_HOST}
+      - VIRTUAL_PORT=8080
+      - ACME_HOST=${HOST}
+      - ACME_EMAIL=${LE_EMAIL}
+    networks:
+      - proxy-net
+      - ai-net
+
+volumes:
+  data:
+
+networks:
+  # The live app's, so both use the one AI. It keeps nothing.
+  ai-net:
+    name: home-budget_ai-net
+    external: true
+  proxy-net:
+    name: ${PROXY_HOST}
+    external: true

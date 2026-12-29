@@ -1,43 +1,120 @@
 @inherits SetupPage
+@implements IDisposable
 @inject BankSync Bank
+@inject PlaidBanks Banks
 @inject BudgetChanges Changes
 
-@* Connecting the bank and choosing accounts, for its own page and for the setup guide. *@
+@* Connecting banks and choosing accounts, for its own page and for the setup guide. *@
 @if (loaded)
 {
-    <section class="card">
-        <div class="ch"><h2>@(connection is null ? "Connect the bank" : connection.Banks.Count == 0 ? "Your bank" : string.Join(", ", connection.Banks))</h2></div>
-        @if (connection is not null)
-        {
-            <p>@(connection.LastChecked is { } at ? $"Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}." : "Not checked yet.")</p>
-            @if (connection.Problem is not null) { <p class="amb">@connection.Problem</p> }
-            <div class="act gap">
-                <button type="button" class="@(IsGuide ? "sec" : "pri")" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Check now")</button>
-                <button type="button" class="sec" @onclick="() => reconnect = !reconnect">Use a new setup token</button>
-                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => asking = !asking">Disconnect</button>
-            </div>
-            @if (asking)
+    @if (isPractice)
+    {
+        <section class="card">
+            <div class="ch row"><h2 class="grow">Practice</h2><span class="pill need">Made-up banks</span></div>
+            <p>Add any bank you like and sign in with the name <b>user_good</b> and the password <b>pass_good</b>. If it asks for a code, use <b>1234</b>. It doesn't use up any connections.</p>
+            <div class="act gap"><button type="button" class="sec" disabled="@IsSaving" @onclick="() => ending = !ending">End practice</button></div>
+            @if (ending)
             {
-                <p class="gap">Everything already brought in stays. To connect again you'll need a new setup token.</p>
-                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="DisconnectAsync">Yes, disconnect</button><button type="button" class="sec" @onclick="() => asking = false">Keep it</button></div>
+                <p class="gap">This erases every account, budget, category and transaction here, so you can start clean with your real banks. Logins, email and Google stay. A backup is made first.</p>
+                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="EndPracticeAsync">@(IsSaving ? "Erasing" : "Yes, erase it all")</button><button type="button" class="sec" @onclick="() => ending = false">Keep practicing</button></div>
             }
-        }
-        @if (connection is null || reconnect)
-        {
-            <p class="gap">To read your bank, this app needs a <b>setup token</b>: a long code you copy from SimpleFIN, a paid service that passes on balances and transactions. It can't move money, and your bank password never comes here.</p>
+        </section>
+    }
+
+    @if (connections.Count > 0)
+    {
+        <section class="card">
+            <div class="ch row"><h2 class="grow">@(connections.Count == 1 ? "Your bank" : "Your banks")</h2>
+                <button type="button" class="@(IsGuide ? "sec" : "pri")" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Check now")</button></div>
+            <ul class="banks">
+                @foreach (var bank in connections)
+                {
+                    <li @key="bank.Id">
+                        <span class="who"><b>@bank.Name</b>
+                            @if (bank.Problem is not null) { <span class="amb">@bank.Problem</span> }
+                            <span class="sm mut">@State(bank)</span></span>
+                        <span class="act">
+                            @if (bank.Service == BankService.Plaid)
+                            {
+                                @SignIn(null, bank.Id, bank.NeedsSignIn ? "Sign in again" : "Change accounts", bank.NeedsSignIn && !IsGuide ? "pri" : "sec", bank.Name)
+                            }
+                            else { <button type="button" class="sec" @onclick="() => reconnect = !reconnect">Use a new setup token</button> }
+                            <button type="button" class="sec" aria-label="Disconnect @bank.Name" disabled="@IsSaving" @onclick="() => leaving = leaving == bank.Id ? null : bank.Id">Disconnect</button>
+                        </span>
+                        @if (leaving == bank.Id)
+                        {
+                            <div class="wide">
+                                <p>Everything already brought in stays. @(bank.Service != BankService.Plaid ? "To connect again you'll need a new setup token."
+                                    : isPractice ? "" : $"This ends the connection for good, and adding this bank again uses another of your {PlaidBanks.MostInTrial}. If something isn't working, {(bank.NeedsSignIn ? "sign in again" : "change accounts")} instead.")</p>
+                                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="() => DisconnectAsync(bank)">Yes, disconnect</button><button type="button" class="sec" @onclick="() => leaving = null">Keep it</button></div>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+            @if (reconnect) { @SimpleFinForm }
+            @if (!isChoosing && (isAboutBanks || plaid.Client is null)) { <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div> }
+        </section>
+    }
+
+    @if (plaid.Client is { } client)
+    {
+        <section class="card">
+            <div class="ch"><h2>Add a bank</h2></div>
+            <p>You sign in on Plaid's page, which opens in a new tab. Your bank password never comes here, and the app can't move money.</p>
+            @if (plaid.Kept.Count > 0)
+            {
+                <div class="hintbox gap"><span><b>@string.Join(", ", plaid.Kept.Select(kept => kept.Bank ?? "A bank"))</b> @(plaid.Kept.Count == 1 ? "was" : "were") connected before you started over. Using @(plaid.Kept.Count == 1 ? "it" : "them") again takes no new connection.</span>
+                    <button type="button" class="pri" disabled="@IsSaving" @onclick="UseKeptAsync">@(IsSaving ? "Working" : plaid.Kept.Count == 1 ? "Use it again" : "Use them again")</button></div>
+            }
+            <div class="act gap">
+                @SignIn("bank", null, "Add a bank or card", connections.Count == 0 && plaid.Kept.Count == 0 ? "pri" : "sec")
+                @SignIn("investments", null, "Add a 401k, HSA or investments", "sec")
+            </div>
+            @if (!isPractice) { <p class="sm mut gap">@plaid.Used of @PlaidBanks.MostInTrial trial connections used by this app. Each bank takes one for good, even if you disconnect it. Signing in again doesn't.</p> }
+            @foreach (var signIn in plaid.Waiting)
+            {
+                var isOpen = signIn.PageEnds > Clock.Now;
+                <div class="@($"hintbox gap{(signIn.Problem is null ? "" : " amb")}")" role="status">
+                    @if (signIn.Problem is null && isOpen && !signIn.IsLeft) { <i class="spin" aria-hidden="true"></i> }
+                    <span>@(signIn.Problem ?? (signIn.IsLeft ? "Nothing was connected on that page." : $"Waiting for you to finish{(connections.Find(c => c.Id == signIn.ConnectionId) is { } again ? $" with {again.Name}" : "")} on Plaid's page."))
+                        @(!isOpen ? "" : signIn.IsLeft || signIn.Problem is not null ? "You can go back to it, or start again here." : $"It works until {Clock.AtHome(signIn.PageEnds):h:mm tt}. This page fills in by itself when you're done.")</span>
+                </div>
+            }
+            <details class="gap"><summary class="lnk">Change the Plaid keys</summary>@KeysForm(client.IsPractice)</details>
+            @if ((isAboutBanks && connections.Count > 0) || (isChoosing && found.Count > 0)) { <div class="gap"><Notice Problem="@plaid.Problem" /></div> }
+            else { <div class="gap"><Notice Problem="@(Problem ?? (Done is null ? plaid.Problem : null))" Done="@Done" /></div> }
+        </section>
+    }
+    else if (connections.Count == 0 && !useSimpleFin)
+    {
+        <section class="card">
+            <div class="ch"><h2>Connect your banks</h2></div>
+            <p>This app reads your banks through <b>Plaid</b>. You sign in to each bank on Plaid's own page, so your bank password never comes here, and the app can't move money. First it needs the keys to your Plaid account.</p>
             <ol class="steps gap">
-                @if (connection is null) { <li>Sign up or sign in at SimpleFIN, and connect your bank there.</li> }
-                <li><a href="https://bridge.simplefin.org/simplefin/create" target="_blank" rel="noopener noreferrer">Create a setup token on SimpleFIN</a> and copy all of it.</li>
-                <li>Paste it here and press Connect. Then you choose which accounts to use.</li>
+                <li>Sign in to <a href="https://dashboard.plaid.com/developers/keys" target="_blank" rel="noopener noreferrer">Plaid's dashboard and open Keys</a>. A trial is free and connects @PlaidBanks.MostInTrial banks.</li>
+                <li>Copy the client ID, and the @(practice ? "Sandbox" : "Production") secret.</li>
+                <li>Paste them here. They're kept encrypted, and never shown again.</li>
             </ol>
-            <p class="sm mut">A token works once. After that the app stays connected without it.@(found.Count > 0 ? " What you already brought in stays, and nothing is brought in twice." : "")</p>
-            <form class="add gap" @onsubmit="ConnectAsync">
-                <label class="grow"><span class="lb">Paste the setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
-                <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Connecting" : "Connect")</button>
-            </form>
-        }
-        @if (!isChoosing || found.Count == 0) { <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div> }
-    </section>
+            @if (plaid.CanPractice)
+            {
+                <div class="gap"><Choice Label="Which banks" Options="@([(false, "My real banks"), (true, "Practice with made-up ones")])" @bind-Value="practice" /></div>
+                @if (practice) { <p class="hint gap">Practice works like the real thing and uses up no connections. It uses Plaid's Sandbox secret, which isn't the Production one. When you end practice, everything here is erased.</p> }
+            }
+            @KeysForm(practice)
+            <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div>
+            <button type="button" class="lnk" @onclick="() => useSimpleFin = true">Use SimpleFIN instead</button>
+        </section>
+    }
+    else if (connections.Count == 0)
+    {
+        <section class="card">
+            <div class="ch"><h2>Connect through SimpleFIN</h2></div>
+            @SimpleFinForm
+            <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div>
+            <button type="button" class="lnk" @onclick="() => useSimpleFin = false">Use Plaid instead</button>
+        </section>
+    }
 
     @if (found.Count > 0)
     {
@@ -51,8 +128,8 @@
                     <li @key="bank.Id" class="@(ours is null ? "no" : "")">
                         <span class="tick" aria-hidden="true">@if (ours is not null) { <Icon Name="check" /> }</span>
                         <span class="who"><span><b>@(ours is null || ours.Name == bank.Name ? bank.ShortName : ours.Name)</b>@if (ours is not null) { <button type="button" class="ed1" aria-label="Edit @ours.Name" @onclick="() => editing = ours"><Icon Name="pencil" /></button> }</span>
-                            <span class="sm mut">@Show.Label(TypeOf(bank))@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
-                            @if (bank.IsMissing) { <span class="sm amb">The bank isn't sending this one now.</span> }
+                            <span class="sm mut">@Show.Label(TypeOf(bank))@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(connections.Count > 1 && connections.Find(c => c.Id == bank.ConnectionId) is { } at ? $", {at.Name}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
+                            @if (bank.IsMissing) { <span class="sm amb">@(bank.ConnectionId is null ? "Its bank isn't connected any more." : "The bank isn't sending this one now.")</span> }
                             else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse, TypeOf(bank))}")</span> }
                             else if (NeedsDates(ours)) { @DatesFor(ours!) }
                             else if (ours is not null) { @ChangeDates(ours) }
@@ -78,13 +155,13 @@
             }
             else if (toLoad > 0 && !IsGuide)
             {
-                <div class="hintbox gap"><span>@(toLoad == 1 ? "1 account hasn't" : $"{toLoad} accounts haven't") been loaded yet. When you've picked them all, bring in the last 90 days.</span>
+                <div class="hintbox gap"><span>@(toLoad == 1 ? "1 account hasn't" : $"{toLoad} accounts haven't") been loaded yet. @(connections.Exists(c => c.IsCollecting) ? "Plaid is still collecting the history, which can take a few minutes." : "When you've picked them all, bring in their history.")</span>
                     <button type="button" class="pri" disabled="@IsSaving" @onclick="CheckAsync">@(IsSaving ? "Working" : "Bring them in")</button></div>
             }
             else if (IsGuide)
             {
                 <p class="hint gap">@(found.Exists(a => a is { IsUsed: true, Account.Use: AccountUse.Budgeted }) || ByHand.Any(a => a.Use == AccountUse.Budgeted)
-                    ? toLoad > 0 ? "When this looks right, press Next. That brings in the last 90 days, which can take a minute." : "This is all saved. Press Next when it looks right."
+                    ? toLoad > 0 ? "When this looks right, press Next. That brings in the history, which can take a few minutes." : "This is all saved. Press Next when it looks right."
                     : "Choose Budget for the account your bills are paid from, usually checking.")</p>
             }
             @* Next to what was pressed, because the other one is above a long list. *@
@@ -94,7 +171,7 @@
     @if (IsGuide || accounts.Exists(a => !a.IsConnected))
     {
         <section class="card">
-            <div class="ch"><h2>Not at this bank</h2></div>
+            <div class="ch"><h2>@(connections.Count == 0 ? "Accounts by hand" : "Not at these banks")</h2></div>
             @if (ByHand.Any())
             {
                 <ul class="uses">
@@ -124,8 +201,16 @@
     /// <summary>In the setup guide, budget dates are the next step.</summary>
     [Parameter] public bool IsGuide { get; set; }
 
-    private bool loaded, reconnect, asking, rejoined, isChoosing;
-    private BankConnection? connection;
+    private const string FirstKeys = "Plaid accepted the keys. Now add your first bank.";
+
+    /// <summary>What was just pressed is about the banks already here, so its message goes with them.</summary>
+    private bool isAboutBanks;
+
+    private bool loaded, reconnect, rejoined, isChoosing, ending, practice, useSimpleFin;
+    private List<BankConnection> connections = [];
+    private PlaidState plaid = new(null, [], 0, [], false, null);
+    private int? leaving;
+    private string? clientId, secret;
     private List<BankAccount> found = [];
     private List<Account> accounts = [];
     private int toLoad;
@@ -158,13 +243,60 @@
     private RenderFragment ChangeDates(Account account) =>
         @<text>@if (!IsGuide && account.FirstBudgetStart is not null) { <button type="button" class="lnk sm" @onclick="() => dating = account">Change its budget dates</button> }</text>;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    private bool isPractice => plaid.Client?.IsPractice == true;
+
+    private string State(BankConnection bank) => bank.IsCollecting && bank.LastChecked is not null && found.Exists(a => a.ConnectionId == bank.Id && a.IsUsed)
+        ? "Connected. Plaid is still collecting the older history." : bank.LastChecked is { } at ? $"Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}" : "Not checked yet";
+
+    /// <summary>A form of its own, because a browser only opens a new tab right after a press.</summary>
+    private RenderFragment SignIn(string? kind, int? connectionId, string label, string look, string? name = null) =>
+        @<form method="post" action="setup/bank/sign-in" target="_blank" data-enhance="false"><AntiforgeryToken />
+            @if (kind is not null) { <input type="hidden" name="kind" value="@kind" /> }
+            @if (connectionId is not null) { <input type="hidden" name="connection" value="@connectionId" /> }
+            <button type="submit" class="@look" aria-label="@(name is null ? null : $"{label}, {name}")" title="Opens a new tab">@label</button></form>;
+
+    private RenderFragment KeysForm(bool forPractice) =>
+        @<form class="add gap" @onsubmit="() => SaveKeysAsync(forPractice)">
+            <label><span class="lb">Client ID</span><input class="in" autocomplete="off" spellcheck="false" @bind="clientId" /></label>
+            <label><span class="lb">@(forPractice ? "Sandbox secret" : "Production secret")</span><input class="in" type="password" autocomplete="off" @bind="secret" /></label>
+            <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Checking" : "Save keys")</button>
+        </form>;
+
+    private RenderFragment SimpleFinForm => @<text>
+        <p class="gap">To read your bank, this app needs a <b>setup token</b>: a long code you copy from SimpleFIN, a paid service that passes on balances and transactions. It can't move money, and your bank password never comes here.</p>
+        <ol class="steps gap">
+            @if (connections.Count == 0) { <li>Sign up or sign in at SimpleFIN, and connect your bank there.</li> }
+            <li><a href="https://bridge.simplefin.org/simplefin/create" target="_blank" rel="noopener noreferrer">Create a setup token on SimpleFIN</a> and copy all of it.</li>
+            <li>Paste it here and press Connect. Then you choose which accounts to use.</li>
+        </ol>
+        <p class="sm mut">A token works once. After that the app stays connected without it.@(found.Count > 0 ? " What you already brought in stays, and nothing is brought in twice." : "")</p>
+        <form class="add gap" @onsubmit="ConnectAsync">
+            <label class="grow"><span class="lb">Paste the setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
+            <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Connecting" : "Connect")</button>
+        </form></text>;
+
+    protected override Task OnInitializedAsync()
+    {
+        Changes.Changed += Refresh;
+        return LoadAsync();
+    }
+
+    public void Dispose() => Changes.Changed -= Refresh;
+
+    /// <summary>A bank that was added on Plaid's page shows up without anyone pressing anything.</summary>
+    private void Refresh() => _ = InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        if (connections.Count > 0 && Done == FirstKeys) Done = null;
+        StateHasChanged();
+    });
 
     private async Task LoadAsync()
     {
         accounts = await Store.AccountsAsync();
-        (connection, found) = await Store.ReadAsync(async db => (
-            await db.BankConnections.SingleOrDefaultAsync(),
+        plaid = await Banks.FindAsync();
+        (connections, found) = await Store.ReadAsync(async db => (
+            await db.BankConnections.OrderBy(c => c.Id).ToListAsync(),
             await db.BankAccounts.Include(a => a.Account!.BudgetDates).OrderBy(a => a.Name).ToListAsync()));
         toLoad = found.Count(a => a is { IsUsed: true, IsMissing: false, LoadedThrough: null });
         loaded = true;
@@ -173,7 +305,7 @@
     private async Task ConnectAsync()
     {
         var pasted = token ?? "";
-        (token, isChoosing) = (null, false);
+        (token, isChoosing, isAboutBanks) = (null, false, false);
         if (await TryAsync(() => Bank.ConnectAsync(pasted), "Connected. Now choose the accounts to use.")) reconnect = false;
         await LoadAsync();
     }
@@ -181,19 +313,52 @@
     /// <summary>Reads the bank now. False if it didn't work, and then the page says why.</summary>
     public async Task<bool> CheckAsync()
     {
-        isChoosing = IsGuide;
+        (isChoosing, isAboutBanks) = (IsGuide, true);
         var isIn = await TryAsync(Bank.CheckNowAsync, "Everything the bank has is in.");
         if (isIn) rejoined = false;
         await LoadAsync();
+        // The reason is already next to the bank's name.
+        if (!isIn && !IsGuide && connections.Where(c => c.Problem is not null).Select(c => c.Name).ToList() is { Count: > 0 } names)
+            Problem = $"{string.Join(" and ", names)} couldn't be read.";
+        // The guide's next steps read the history, so it waits for that.
+        if (isIn && IsGuide && toLoad > 0)
+        {
+            isIn = false;
+            Problem = "Plaid is still collecting the history from your bank. It comes in by itself, usually within a few minutes. Then press Next again.";
+        }
         StateHasChanged();
         return isIn;
     }
 
-    private async Task DisconnectAsync()
+    private async Task SaveKeysAsync(bool forPractice)
     {
-        isChoosing = false;
-        await TryAsync(Bank.DisconnectAsync, "Disconnected.");
-        asking = false;
+        (isChoosing, isAboutBanks) = (false, false);
+        if (await TryAsync(() => Banks.SaveKeysAsync(clientId, secret, forPractice), FirstKeys)) clientId = null;
+        secret = null;
+        await LoadAsync();
+        if (connections.Count > 0 && Done is not null) Done = "Plaid accepted the keys.";
+    }
+
+    private async Task UseKeptAsync()
+    {
+        (isChoosing, isAboutBanks) = (false, false);
+        await TryAsync(Banks.UseKeptAsync, "Connected again. Now choose the accounts to use.");
+        await LoadAsync();
+    }
+
+    private async Task EndPracticeAsync()
+    {
+        (isChoosing, isAboutBanks) = (false, false);
+        await TryAsync(Banks.EndPracticeAsync, "Practice is over and everything from it is erased. Now add the keys for your real banks.");
+        (ending, practice) = (false, false);
+        await LoadAsync();
+    }
+
+    private async Task DisconnectAsync(BankConnection bank)
+    {
+        (isChoosing, isAboutBanks) = (false, true);
+        await TryAsync(() => bank.Service == BankService.Plaid ? Banks.DisconnectAsync(bank.Id) : Bank.ForgetAsync(bank.Id), "Disconnected.");
+        leaving = null;
         await LoadAsync();
     }
 

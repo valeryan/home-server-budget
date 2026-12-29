@@ -3,6 +3,7 @@ using System.Text;
 using HomeBudget.Bank;
 using HomeBudget.Budgeting;
 using HomeBudget.Components.Wizard;
+using HomeBudget.Connections;
 using HomeBudget.Data;
 using HomeBudget.Rules;
 using HomeBudget.Setup;
@@ -72,7 +73,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         var clock = new HomeClock(time, config);
         var changes = new BudgetChanges(NullLogger<BudgetChanges>.Instance);
         (setup, spending, rules) = (new(this), new(this, clock, changes), new(this, changes));
-        sync = new(this, bank, new EphemeralDataProtectionProvider(), clock, changes, config, NullLogger<BankSync>.Instance);
+        var protection = new EphemeralDataProtectionProvider();
+        sync = new(this, bank, new Plaid(), new Secrets(protection), protection, clock, changes, config, NullLogger<BankSync>.Instance);
         using var db = CreateDbContext();
         db.Database.Migrate();
     }
@@ -175,18 +177,18 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         bank.Sends("C", 5, Sent("2", "2026-12-21", -99, "SHOP"));
         Assert.Equal("The bank is closed.", (await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync)).Message);
         var data = await spending.LoadAsync();
-        Assert.Equal(("The bank is closed.", 1, 1000m), (data.Connection!.Problem, data.Bank.Count, data.Accounts.Single(a => a.Id == checking).Balance));
+        Assert.Equal(("The bank is closed.", 1, 1000m), (data.Connections.Single().Problem, data.Bank.Count, data.Accounts.Single(a => a.Id == checking).Balance));
 
         bank.Refuses = null;
         await sync.CheckNowAsync();
-        Assert.Null((await spending.LoadAsync()).Connection!.Problem);
+        Assert.Null((await spending.LoadAsync()).Connections.Single().Problem);
     }
 
     [Fact]
     public async Task The_bank_is_never_asked_more_than_the_daily_limit()
     {
         await ConnectAsync();
-        var used = (await spending.LoadAsync()).Connection!.RequestCount;
+        var used = (await spending.LoadAsync()).Connections.Single().RequestCount;
         for (var i = used; i < 20; i++) await sync.CheckNowAsync();
         bank.Asked.Clear();
         await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync);
@@ -199,7 +201,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task The_way_in_to_the_bank_is_not_readable_in_the_database()
     {
         await ConnectAsync();
-        Assert.DoesNotContain("secret", (await spending.LoadAsync()).Connection!.ProtectedSecret);
+        Assert.DoesNotContain("secret", (await spending.LoadAsync()).Connections.Single().ProtectedSecret);
         Assert.DoesNotContain("the secret", Encoding.UTF8.GetString(await File.ReadAllBytesAsync(Path.Combine(folder, "budget.db"))));
     }
 
@@ -273,7 +275,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         var data = await spending.LoadAsync();
         Assert.Equal("n1", data.Bank.Single().ExternalId);
         Assert.Equal(2, data.Accounts.Count);
-        Assert.Null(data.Connection!.Problem);
+        Assert.Null(data.Connections.Single().Problem);
     }
 
     [Theory]
@@ -349,7 +351,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal(["n1", "n2", "n3", "n4", "n5", "old"], data.Bank.Select(b => b.ExternalId).Order());
         Assert.Equal("For the party", data.Bank.Single(b => b.ExternalId == "n1").Transaction!.Notes);
         Assert.Equal(900, data.Accounts.Single(a => a.Id == checking).Balance);
-        Assert.Null(data.Connection!.Problem);
+        Assert.Null(data.Connections.Single().Problem);
 
         // And the same again changes nothing.
         await sync.CheckNowAsync();
@@ -367,7 +369,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await sync.ConnectAsync("another token");
         var data = await spending.LoadAsync();
         Assert.Equal("1", data.Bank.Single().ExternalId);
-        Assert.Contains("Checking", data.Connection!.Problem);
+        Assert.Contains("Checking", data.Connections.Single().Problem);
     }
 
     [Fact]

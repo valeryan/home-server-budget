@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using HomeBudget.Budgeting;
+using HomeBudget.Connections;
 using HomeBudget.Data;
 using HomeBudget.Rules;
 using HomeBudget.Setup;
@@ -10,13 +11,22 @@ namespace HomeBudget.Bank;
 
 /// <summary>Brings in what the bank has and runs the rules on it. One check at a time.</summary>
 public class BankSync(
-    IDbContextFactory<BudgetDb> databases, IBankConnector bank, IDataProtectionProvider protection, HomeClock clock,
+    IDbContextFactory<BudgetDb> databases, IBankConnector bank, Plaid plaid, Secrets secrets, IDataProtectionProvider protection, HomeClock clock,
     BudgetChanges changes, IConfiguration config, ILogger<BankSync> log)
 {
     /// <summary>Asked for again each time, because a bank can post something days late.</summary>
     private const int OverlapDays = 14;
 
-    private readonly IDataProtector protector = protection.CreateProtector("Bank connection");
+    /// <summary>What Plaid sends for years back is more than the app has a use for.</summary>
+    private const int DaysFromPlaid = 365;
+
+    /// <summary>After this long without anything from the bank, someone should know.</summary>
+    private const int DaysOfSilence = 4;
+
+    /// <summary>What a connection's secret is encrypted for.</summary>
+    public const string Purpose = "Bank connection";
+
+    private readonly IDataProtector protector = protection.CreateProtector(Purpose);
     private readonly SemaphoreSlim one = new(1, 1);
     private readonly int mostPerDay = config.GetValue("Bank:MostRequestsPerDay", 20);
 
@@ -29,8 +39,9 @@ public class BankSync(
         var secret = await bank.ConnectAsync(pasted);
 
         await using var db = await databases.CreateDbContextAsync();
-        var connection = await db.BankConnections.SingleOrDefaultAsync()
-            ?? db.BankConnections.Add(new BankConnection { ProtectedSecret = "" }).Entity;
+        if (await db.PlaidClients.AnyAsync(client => client.IsPractice)) throw new BankProblem("End practice first. That erases the made-up banks.");
+        var connection = await db.BankConnections.SingleOrDefaultAsync(c => c.Service == BankService.SimpleFin)
+            ?? db.BankConnections.Add(new BankConnection { ProtectedSecret = "", Added = clock.Now }).Entity;
         connection.ProtectedSecret = protector.Protect(secret);
         connection.Problem = null;
         // Saved before anything else can go wrong, because the token can't be used twice.
@@ -45,31 +56,68 @@ public class BankSync(
         }
     });
 
-    /// <summary>Checks now, because someone asked. Says why if it can't.</summary>
-    public Task CheckNowAsync() => OneAtATimeAsync(async () =>
-    {
-        await using var db = await databases.CreateDbContextAsync();
-        var connection = await db.BankConnections.SingleOrDefaultAsync() ?? throw new BankProblem("The bank isn't connected yet.");
-        await CheckAsync(db, connection);
-    });
+    /// <summary>Checks every bank now, because someone asked. Says why if one can't be read, after trying the others.</summary>
+    public Task CheckNowAsync() => OneAtATimeAsync(() => CheckAsync(_ => true));
 
-    /// <summary>Checks if it's time to. Returns without doing anything if the bank isn't connected.</summary>
+    /// <summary>Checks one bank, after whatever is being checked now.</summary>
+    public Task CheckAsync(int connectionId) => OneAtATimeAsync(() => CheckAsync(connection => connection.Id == connectionId), wait: true);
+
+    /// <summary>Checks the banks that it's time for. Returns without doing anything if there are none.</summary>
     public async Task CheckIfDueAsync(TimeSpan every)
     {
         await using (var db = await databases.CreateDbContextAsync())
         {
-            var connection = await db.BankConnections.AsNoTracking().SingleOrDefaultAsync();
-            if (connection is null || clock.Now - connection.LastChecked < every) return;
+            if (!(await db.BankConnections.AsNoTracking().ToListAsync()).Exists(IsDue)) return;
         }
-        await CheckNowAsync();
+        await OneAtATimeAsync(() => CheckAsync(IsDue));
+
+        bool IsDue(BankConnection connection)
+        {
+            // One that didn't work waits, so a bank that is down isn't asked all the time.
+            if (connection.Problem is not null && clock.Now - connection.LastTried < TimeSpan.FromHours(2)) return false;
+            if (connection.LastChecked is not { } last || clock.Now - last >= every) return true;
+            // The first history comes in minutes, and someone is probably waiting for it.
+            var isNew = clock.Now - connection.Added < TimeSpan.FromHours(2);
+            return connection.IsCollecting && clock.Now - last >= TimeSpan.FromMinutes(isNew ? 1 : 30);
+        }
     }
 
-    /// <summary>Forgets the connection. Everything that was brought in stays.</summary>
-    public Task DisconnectAsync() => OneAtATimeAsync(async () =>
+    private async Task CheckAsync(Func<BankConnection, bool> which)
+    {
+        List<BankConnection> all;
+        await using (var db = await databases.CreateDbContextAsync()) all = await db.BankConnections.AsNoTracking().OrderBy(c => c.Id).ToListAsync();
+        if (all.Count == 0) throw new BankProblem("The bank isn't connected yet.");
+        var problems = new List<string>();
+        foreach (var id in all.Where(which).Select(connection => connection.Id))
+        {
+            await using var db = await databases.CreateDbContextAsync();
+            if (await db.BankConnections.FindAsync(id) is not { } connection) continue;
+            var name = connection.Name;
+            try
+            {
+                await CheckAsync(db, connection);
+            }
+            catch (BankProblem problem)
+            {
+                problems.Add(all.Count == 1 ? problem.Message : $"{name}: {problem.Message}");
+            }
+        }
+        if (problems.Count > 0) throw new BankProblem(string.Join(" ", problems));
+    }
+
+    /// <summary>Forgets a connection. Everything that was brought in stays, and another connection to the same bank can carry on with it.</summary>
+    public Task ForgetAsync(int connectionId) => OneAtATimeAsync(async () =>
     {
         await using var db = await databases.CreateDbContextAsync();
-        await db.BankConnections.ExecuteDeleteAsync();
-    });
+        await using var all = await db.Database.BeginTransactionAsync();
+        await db.BankAccounts.Where(a => a.ConnectionId == connectionId).ExecuteUpdateAsync(set => set.SetProperty(a => a.IsMissing, true).SetProperty(a => a.ConnectionId, (int?)null));
+        await db.PlaidSignIns.Where(s => s.ConnectionId == connectionId).ExecuteDeleteAsync();
+        await db.BankConnections.Where(c => c.Id == connectionId).ExecuteDeleteAsync();
+        await all.CommitAsync();
+    }, wait: true);
+
+    /// <summary>Does something no check may run through.</summary>
+    public Task WithoutChecksAsync(Func<Task> work) => OneAtATimeAsync(work, wait: true);
 
     /// <summary>
     /// Ties one of the bank's accounts to one of ours, or to none. If ours was tied to one the bank no longer lists, this
@@ -145,6 +193,7 @@ public class BankSync(
             db.BankAccounts.Remove(account);
             await db.SaveChangesAsync();
             (before.ExternalId, before.Name, before.Balance, before.IsMissing) = (account.ExternalId, account.Name, account.Balance, false);
+            (before.ConnectionId, before.SaidType, before.HasAll) = (account.ConnectionId, account.SaidType, false);
             await db.SaveChangesAsync();
             if (all is not null) await all.CommitAsync();
             return;
@@ -155,9 +204,9 @@ public class BankSync(
         await db.SaveChangesAsync();
     }
 
-    private async Task OneAtATimeAsync(Func<Task> work)
+    private async Task OneAtATimeAsync(Func<Task> work, bool wait = false)
     {
-        if (!await one.WaitAsync(TimeSpan.Zero)) throw new SetupProblem("The bank is being checked right now. Try again in a minute.");
+        if (!await one.WaitAsync(wait ? Timeout.InfiniteTimeSpan : TimeSpan.Zero)) throw new SetupProblem("The bank is being checked right now. Try again in a minute.");
         try
         {
             await work();
@@ -177,14 +226,17 @@ public class BankSync(
     {
         try
         {
-            var feeds = await ReadAsync(db, connection);
+            connection.LastTried = clock.Now;
+            var feeds = connection.Service == BankService.Plaid ? [await ReadPlaidAsync(db, connection)] : await ReadAsync(db, connection);
             await SaveAsync(db, connection, feeds);
             log.LogInformation("Checked the bank");
         }
         catch (BankProblem problem)
         {
             db.ChangeTracker.Clear();
-            await db.BankConnections.ExecuteUpdateAsync(set => set.SetProperty(c => c.Problem, problem.Message));
+            var (now, needsSignIn) = (clock.Now, problem is PlaidRefusal { NeedsSignIn: true });
+            await db.BankConnections.Where(c => c.Id == connection.Id).ExecuteUpdateAsync(set => set.SetProperty(c => c.Problem, problem.Message)
+                .SetProperty(c => c.LastTried, now).SetProperty(c => c.NeedsSignIn, needsSignIn));
             throw;
         }
     }
@@ -218,6 +270,72 @@ public class BankSync(
         return feeds;
     }
 
+    private async Task<BankFeed> ReadPlaidAsync(BudgetDb db, BankConnection connection)
+    {
+        PlaidKeys keys;
+        string token;
+        try
+        {
+            keys = await PlaidBanks.KeysAsync(db, secrets);
+            token = protector.Unprotect(connection.ProtectedSecret);
+        }
+        catch (CryptographicException)
+        {
+            throw new BankProblem("The saved bank connection can't be opened with this server's keys. Disconnect it, and add the bank again.");
+        }
+        catch (SetupProblem problem)
+        {
+            throw new BankProblem(problem.Message);
+        }
+
+        var today = clock.Today;
+        var item = await plaid.ItemAsync(keys, token);
+        if (item.Error is not null) throw new PlaidRefusal(item.Error);
+        var accounts = await plaid.AccountsAsync(keys, token);
+        var used = await db.BankAccounts.Where(a => a.ConnectionId == connection.Id && a.Account != null && !a.Account.IsRetired).ToDictionaryAsync(a => a.ExternalId);
+        var isNew = clock.Now - connection.Added < TimeSpan.FromDays(2);
+        // One that wasn't in use has missed what came before the cursor.
+        var (all, oldest) = (used.Values.Any(a => !a.HasAll), today.AddDays(1 - DaysFromPlaid));
+
+        var (sent, gone, isCollecting) = (new List<PlaidTransaction>(), new List<string>(), false);
+        if (accounts.Any(account => used.ContainsKey(account.Id) && !account.IsInvestment))
+        {
+            var update = await plaid.ReadAsync(keys, token, all ? null : connection.Cursor);
+            sent.AddRange(update.Sent.Where(one => one.Transaction.Date >= oldest));
+            gone.AddRange(update.Removed);
+            (connection.Cursor, isCollecting) = (update.Cursor, !update.IsComplete);
+        }
+        if (accounts.Any(account => used.ContainsKey(account.Id) && account.IsInvestment))
+        {
+            try
+            {
+                var moves = await plaid.ReadInvestmentsAsync(keys, token, all || isNew ? oldest : today.AddDays(-2 * OverlapDays), today);
+                sent.AddRange(moves);
+                // Plaid can start with only the last month, and doesn't say so.
+                isCollecting |= clock.Now - connection.Added < TimeSpan.FromMinutes(30) && !moves.Any(one => one.Transaction.Date < today.AddDays(-35));
+            }
+            catch (PlaidRefusal problem) when (problem.Code == "PRODUCT_NOT_READY")
+            {
+                isCollecting = true;
+            }
+        }
+
+        var problems = new List<string>();
+        var updated = item.LastUpdate is { } last ? DateOnly.FromDateTime(clock.AtHome(last).DateTime) : today;
+        if (updated > today) updated = today;
+        if (updated < today.AddDays(-DaysOfSilence)) problems.Add($"Plaid hasn't got anything new from the bank since {updated:MMM d}.");
+        connection.NeedsSignIn = item.Ends is { } ends && ends < clock.Now.AddDays(14);
+        if (connection.NeedsSignIn) problems.Add($"The bank wants someone to sign in again by {clock.AtHome(item.Ends!.Value):MMM d}.");
+        var byAccount = sent.ToLookup(one => one.AccountId, one => one.Transaction);
+        return new([.. accounts.Select(account => new BankFeedAccount(account.Id, NameOf(account), account.Balance, updated, [.. byAccount[account.Id]], account.Kind))],
+            problems, connection.Banks, all ? null : gone, isCollecting);
+    }
+
+    /// <summary>With the last digits the way banks write them, so two with the same name can be told apart.</summary>
+    private static string NameOf(PlaidAccount account) =>
+        account.LastDigits is { Length: >= 2 and <= 6 } digits && digits.All(char.IsAsciiDigit) && !account.Name.Contains(digits, StringComparison.Ordinal)
+            ? $"{(account.Name.Length > 180 ? account.Name[..180] : account.Name)} ({digits})" : account.Name;
+
     private async Task CountRequestAsync(BudgetDb db, BankConnection connection, DateOnly today)
     {
         if (connection.RequestDay != today) (connection.RequestDay, connection.RequestCount) = (today, 0);
@@ -229,35 +347,47 @@ public class BankSync(
 
     private async Task SaveAsync(BudgetDb db, BankConnection connection, List<BankFeed> feeds)
     {
-        var known = await db.BankAccounts.Include(a => a.Account).ToDictionaryAsync(a => a.ExternalId);
+        var known = await db.BankAccounts.Include(a => a.Account).Where(a => a.ConnectionId == connection.Id || a.ConnectionId == null).ToDictionaryAsync(a => a.ExternalId);
+        var isCollecting = feeds.Exists(feed => feed.IsCollecting);
         // The newest request comes last, so its balance is the one that stays.
         foreach (var from in feeds.SelectMany(feed => feed.Accounts))
         {
             if (!known.TryGetValue(from.Id, out var account))
                 known[from.Id] = account = db.BankAccounts.Add(new BankAccount { ExternalId = from.Id, Name = from.Name }).Entity;
-            (account.Name, account.Balance) = (from.Name, from.Balance);
+            (account.Connection, account.Name, account.SaidType) = (connection, from.Name, from.Type);
+            account.Balance = from.Balance ?? account.Balance;
+            account.HasAll = account.IsUsed;
             if (!account.IsUsed) continue;
-            account.Account!.Balance = from.Balance;
-            account.Account.BalanceDate = from.BalanceDate;
-            await KnownBalance.KeepAsync(db, account.Account);
-            account.LoadedThrough = clock.Today;
+            if (from.Balance is { } balance)
+            {
+                account.Account!.Balance = balance;
+                account.Account.BalanceDate = from.BalanceDate;
+                await KnownBalance.KeepAsync(db, account.Account);
+            }
+            // The setup guide waits for all of the history, but not for longer than a day.
+            if (!isCollecting || clock.Now - connection.Added > TimeSpan.FromDays(1)) account.LoadedThrough = clock.Today;
         }
 
+        // Only Plaid says what is gone. Without that, it's whatever is missing.
+        var gone = feeds.Exists(feed => feed.Gone is not null) ? feeds.SelectMany(feed => feed.Gone ?? []).ToHashSet() : null;
         foreach (var group in feeds.SelectMany(feed => feed.Accounts).GroupBy(from => from.Id))
         {
             var account = known[group.Key];
             if (!account.IsUsed) continue;
-            await SaveTransactionsAsync(db, account, group.SelectMany(from => from.Transactions).DistinctBy(from => from.Id).ToList());
+            await SaveTransactionsAsync(db, account, group.SelectMany(from => from.Transactions).DistinctBy(from => from.Id).ToList(), gone);
         }
 
-        foreach (var account in known.Values) account.IsMissing = feeds.All(feed => feed.Accounts.All(from => from.Id != account.ExternalId));
+        foreach (var account in known.Values.Where(a => a.Connection == connection)) account.IsMissing = feeds.All(feed => feed.Accounts.All(from => from.Id != account.ExternalId));
         connection.LastChecked = clock.Now;
+        connection.IsCollecting = isCollecting;
         var banks = string.Join('\n', feeds.SelectMany(feed => feed.Banks ?? []).Distinct());
         if (banks.Length is > 0 and <= 500) connection.BankNames = banks;
         var problems = feeds.SelectMany(feed => feed.Problems).Distinct().ToList();
-        var missing = known.Values.Where(a => a is { IsUsed: true, IsMissing: true }).Select(a => a.Account!.Name).Order().ToList();
+        var missing = known.Values.Where(a => a is { IsUsed: true, IsMissing: true } && a.Connection == connection).Select(a => a.Account!.Name).Order().ToList();
         if (missing.Count > 0)
-            problems.Add($"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, say which one each is under Setup, Bank and accounts.");
+            problems.Add(connection.Service == BankService.Plaid
+                ? $"The bank didn't send {string.Join(", ", missing)}. If it wasn't shared, press Change accounts under Setup, Bank and accounts."
+                : $"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, say which one each is under Setup, Bank and accounts.");
         var problem = string.Join(" ", problems);
         connection.Problem = problem.Length == 0 ? null : problem.Length > 500 ? problem[..500] : problem;
 
@@ -286,12 +416,13 @@ public class BankSync(
         }
     }
 
-    private static async Task SaveTransactionsAsync(BudgetDb db, BankAccount account, List<BankFeedTransaction> sent)
+    private static async Task SaveTransactionsAsync(BudgetDb db, BankAccount account, List<BankFeedTransaction> sent, HashSet<string>? gone)
     {
         var ids = sent.Select(from => from.Id).ToHashSet();
         var since = sent.Count == 0 ? DateOnly.MaxValue : sent.Min(from => from.Date);
         var had = await db.BankTransactions.Where(t => t.BankAccountId == account.Id && (t.IsPending || t.Date >= since || ids.Contains(t.ExternalId))).ToDictionaryAsync(t => t.ExternalId);
-        KeepIds(sent, had);
+        // With only the changes, one that isn't sent again is still there, so a look-alike is another purchase.
+        if (gone is null) KeepIds(sent, had);
         foreach (var from in sent)
         {
             if (!had.TryGetValue(from.Id, out var transaction))
@@ -302,14 +433,18 @@ public class BankSync(
             {
                 // Only the spacing between words can differ, from before that was kept.
                 if (RuleText.Clean(transaction.Description) == RuleText.Clean(from.Description)) transaction.Description = from.Description;
-                continue;
+                // Plaid can correct one. What someone recorded for it has to keep adding up, so then it stays.
+                if (gone is null || transaction.TransactionId is not null) continue;
             }
             (transaction.Date, transaction.Amount, transaction.Description, transaction.Payee, transaction.IsPending) =
                 (from.Date, from.Amount, from.Description, from.Payee, from.IsPending);
         }
 
         // Nothing is ever linked to a pending one. If the bank drops it, or posts it under a new id, it goes.
-        db.BankTransactions.RemoveRange(had.Values.Where(t => t.IsPending && !ids.Contains(t.ExternalId)));
+        if (gone is null) db.BankTransactions.RemoveRange(had.Values.Where(t => t.IsPending && !ids.Contains(t.ExternalId)));
+        else if (gone.Count > 0)
+            db.BankTransactions.RemoveRange((await db.BankTransactions.Where(t => t.BankAccountId == account.Id && t.TransactionId == null).ToListAsync())
+                .Where(t => gone.Contains(t.ExternalId) && !ids.Contains(t.ExternalId)));
     }
 }
 
@@ -322,16 +457,16 @@ public class ScheduledBankSync(BankSync sync, IConfiguration config, ILogger<Sch
     {
         while (!stopping.IsCancellationRequested)
         {
-            var wait = TimeSpan.FromMinutes(5);
+            // Often, because a new bank's history comes in minutes. A bank that didn't work isn't due again for a while.
+            var wait = TimeSpan.FromMinutes(1);
             try
             {
                 await sync.CheckIfDueAsync(every);
             }
             catch (SetupProblem problem)
             {
-                // Spending shows it too. Waits longer, so a bank that is down doesn't use up the day's requests.
+                // Spending shows it too.
                 log.LogWarning("The bank check didn't work: {Problem}", problem.Message);
-                wait = TimeSpan.FromHours(2);
             }
             catch (Exception problem)
             {

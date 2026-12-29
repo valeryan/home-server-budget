@@ -15,6 +15,8 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
     public DbSet<RecurringItem> RecurringItems => Set<RecurringItem>();
     public DbSet<Transaction> Transactions => Set<Transaction>();
     public DbSet<BankConnection> BankConnections => Set<BankConnection>();
+    public DbSet<PlaidClient> PlaidClients => Set<PlaidClient>();
+    public DbSet<PlaidSignIn> PlaidSignIns => Set<PlaidSignIn>();
     public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
     public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
     public DbSet<Rule> Rules => Set<Rule>();
@@ -38,6 +40,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         // SQLite has no decimal type. Whole cents keep money exact and let the database add it up.
         configuration.Properties<decimal>().HaveConversion<CentsConverter>();
         configuration.Properties<AccountType>().HaveConversion<string>();
+        configuration.Properties<BankService>().HaveConversion<string>();
         configuration.Properties<AccountUse>().HaveConversion<string>();
         configuration.Properties<BudgetLength>().HaveConversion<string>();
         configuration.Properties<MoneyType>().HaveConversion<string>();
@@ -89,8 +92,10 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         builder.Entity<BankAccount>(account =>
         {
             account.HasIndex(a => a.ExternalId).IsUnique();
+            account.HasOne(a => a.Connection).WithMany(c => c.Accounts).HasForeignKey(a => a.ConnectionId);
             account.HasOne(a => a.Account).WithOne(a => a.BankAccount).HasForeignKey<BankAccount>(a => a.AccountId);
         });
+        builder.Entity<BankConnection>().HasIndex(c => c.ItemId).IsUnique();
         builder.Entity<BankTransaction>(bank =>
         {
             bank.HasIndex(b => new { b.BankAccountId, b.ExternalId }).IsUnique();
@@ -117,6 +122,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
                 || key.DeclaringEntityType.ClrType == typeof(KnownBalance)
                 || key.DeclaringEntityType.ClrType == typeof(InvestmentPlan)
                 || key.DeclaringEntityType.ClrType == typeof(InvestmentLoan)
+                || key.DeclaringEntityType.ClrType == typeof(PlaidSignIn)
                 || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
                 || (key.DeclaringEntityType.ClrType == typeof(FundCategory) && key.PrincipalEntityType.ClrType == typeof(RecurringItem))
@@ -124,7 +130,8 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
                 || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));
             var isLogin = key.PrincipalEntityType.ClrType == typeof(IdentityUser);
             // What the AI guessed can lose its category. A receipt can lose what it was for, and then someone is asked again.
-            if (!isPart && key.DeclaringEntityType.ClrType is var type && (type == typeof(Label) || type == typeof(Receipt) || type == typeof(ReceiptLine))) key.DeleteBehavior = DeleteBehavior.SetNull;
+            if (key.PrincipalEntityType.ClrType == typeof(BankConnection) && !isPart) key.DeleteBehavior = DeleteBehavior.SetNull;
+            else if (!isPart && key.DeclaringEntityType.ClrType is var type && (type == typeof(Label) || type == typeof(Receipt) || type == typeof(ReceiptLine))) key.DeleteBehavior = DeleteBehavior.SetNull;
             else if (!isPart && !isLogin) key.DeleteBehavior = DeleteBehavior.Restrict;
         }
     }

@@ -41,14 +41,15 @@
 
 @code {
     private bool loaded;
-    private BankConnection? connection;
+    private List<string> banks = [];
 
-    private string BanksAndAccounts => connection is null && accounts == 0 ? "Connect your bank, or add accounts by hand"
+    private string BanksAndAccounts => banks.Count == 0 && accounts == 0 ? "Connect your bank, or add accounts by hand"
         : $"{Banks}. {(accounts == 1 ? "1 account" : $"{accounts} accounts")} in use{(unused > 0 ? $", {unused} not used" : "")}.";
 
-    private string Banks => connection is null ? "No bank connected yet" : connection.Banks.Count switch
+    private string Banks => banks.Count switch
     {
-        0 or 1 => $"1 bank connected{(connection.Banks.Count == 1 ? $", {connection.Banks[0]}" : "")}",
+        0 => "No bank connected yet",
+        1 => $"1 bank connected{(banks[0] == "Your bank" ? "" : $", {banks[0]}")}",
         var several => $"{several} banks connected",
     };
 
@@ -67,7 +68,7 @@
             await db.Categories.CountAsync(c => !c.IsRetired),
             await db.Payees.CountAsync(p => !p.IsRetired),
             await db.Users.CountAsync()));
-        connection = await Store.ReadAsync(db => db.BankConnections.SingleOrDefaultAsync());
+        banks = [.. (await Store.ReadAsync(db => db.BankConnections.ToListAsync())).SelectMany(c => c.Banks.Count == 0 ? [c.Name] : c.Banks)];
         await ReadLatestAsync();
         loaded = true;
     }

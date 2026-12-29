@@ -5,7 +5,7 @@
 <section class="card col">
     <div class="cr"><h2>Recurring</h2><button type="button" class="sec" @onclick="() => adding = ItemKind.Bill"><Icon Name="plus" />Add one</button></div>
     <p>Anything on a schedule, from every week to once a year. The app checks what came at least 3 times on a steady schedule and looks like a bill, a payment on a debt or a transfer. Check the rest yourself if they belong here, or open one to change it.</p>
-    <p class="sm mut">The bank's history is only about 90 days, so add what comes less often yourself, such as car registration or a yearly membership.</p>
+    <p class="sm mut">The bank's history can miss what comes less often, so add that yourself, such as car registration or a yearly membership.</p>
     <div>
         @foreach (var (item, draft, _) in rows)
         {

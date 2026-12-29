@@ -79,9 +79,9 @@ encrypted in the database and never shown.
 
 ## Bank sync
 
-Setup, Bank and accounts connects to [SimpleFIN](https://www.simplefin.org) with a setup token. The app trades the token
-for a link, which it keeps only in the database, encrypted, and never shows. The key to it is in `/data/keys` and
-isn't part of the backups on the server, so after a restore without that folder the app asks for a new token.
+Setup, Bank and accounts connects banks through [Plaid](https://plaid.com) with your own Plaid keys, or through
+[SimpleFIN](https://www.simplefin.org) with a setup token. Keys and links are kept encrypted and never shown. The key to
+them is in `/data/keys` and isn't part of the backups on the server, so after a restore without that folder the app asks for new ones.
 
 - The app checks every `Bank:CheckEvery` and when someone presses "Check now", up to `Bank:MostRequestsPerDay`.
 - What the bank sent is never edited. Money that nobody has explained still counts, and waits for review.
@@ -91,22 +91,23 @@ isn't part of the backups on the server, so after a restore without that folder 
 
 To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
 
-### Trying Plaid
+### Plaid
 
-[Plaid](https://plaid.com) may take over from SimpleFIN, so that banks can be connected from inside the app. Until then,
-one command connects a real bank and says what Plaid can read there. It runs beside the live app, with a volume of its own:
+- You sign in on Plaid's page, in a new tab. The app picks up the result by itself, even if its own page was closed.
+- A free trial connects 10 banks for good. Disconnecting doesn't give one back, and signing in again doesn't take one.
+- The way back in to each bank is also in `/data/plaid-connections.key`, encrypted, so an emptied database can use the same
+  connections again. Keep that file and `/data/keys` together. Without both, every bank has to be connected as a new one.
+- "Practice with made-up ones" uses Plaid's Sandbox secret and takes no connections. It's only offered before a real bank is
+  added, and ending it erases everything but logins, email and Google.
+
+To try it beside the live app, with an empty database of its own, use a second checkout with its own address as `HOST` in `.env`:
 
 ```sh
-podman build -t localhost/home-budget-plaid .
-podman run --rm -it -v home-budget-plaid_data:/data localhost/home-budget-plaid try-plaid find "Bank name"
-podman run --rm -it -v home-budget-plaid_data:/data localhost/home-budget-plaid try-plaid bank   # or: investments, check, keys
+podman-compose -f docker-compose.plaid.yml up -d --build
+podman exec -it home-budget-plaid dotnet HomeBudget.dll create-user NAME
 ```
 
-- It asks for the Plaid keys the first time, and keeps them encrypted in that volume.
-- Below the dashed line it prints no amounts, names or account numbers, so that part can be shared. The sign-in address above it can't.
-- Each bank uses one of a trial's 10 connections for good, and the way back in is only in that volume, in
-  `plaid-tryout.key` and `keys`. Never delete the volume. A clean copy of the app that uses it starts with the same connections.
-- To try it with made-up banks and a Sandbox secret first, add `-e Plaid__Address=https://sandbox.plaid.com` after `-it`.
+Never delete that copy's volume while its banks are connected.
 
 ## Receipts
 

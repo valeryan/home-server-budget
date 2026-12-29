@@ -3,10 +3,22 @@ using System.Text.RegularExpressions;
 
 namespace HomeBudget.Data;
 
-/// <summary>The link to the service that reads the bank. There is at most one.</summary>
+/// <summary>A service that reads banks for the app.</summary>
+public enum BankService
+{
+    /// <summary>One connection reaches every bank someone added there.</summary>
+    SimpleFin,
+
+    /// <summary>One connection for each bank.</summary>
+    Plaid,
+}
+
+/// <summary>A link to a service that reads the bank.</summary>
 public class BankConnection
 {
     public int Id { get; set; }
+
+    public BankService Service { get; set; }
 
     /// <summary>What the service needs to let us in, encrypted. Whoever has it can read every transaction.</summary>
     [MaxLength(4000)]
@@ -31,6 +43,72 @@ public class BankConnection
 
     /// <summary>Someone went through the accounts it reaches and moved on, so the setup guide can too.</summary>
     public bool AccountsChosen { get; set; }
+
+    /// <summary>When it was made. Null if that was before the app kept track.</summary>
+    public DateTimeOffset? Added { get; set; }
+
+    /// <summary>The last time it was checked, also if that didn't work.</summary>
+    public DateTimeOffset? LastTried { get; set; }
+
+    /// <summary>The bank stopped letting the service in, and only a person can fix that.</summary>
+    public bool NeedsSignIn { get; set; }
+
+    /// <summary>Plaid's own name for the connection.</summary>
+    [MaxLength(200)]
+    public string? ItemId { get; set; }
+
+    /// <summary>How far Plaid's changes have been read.</summary>
+    [MaxLength(1000)]
+    public string? Cursor { get; set; }
+
+    /// <summary>Plaid is still getting the first history from the bank.</summary>
+    public bool IsCollecting { get; set; }
+
+    public List<BankAccount> Accounts { get; set; } = [];
+
+    public string Name => Banks.Count == 0 ? "Your bank" : string.Join(", ", Banks);
+}
+
+/// <summary>What Plaid knows this app by. There is at most one.</summary>
+public class PlaidClient
+{
+    public int Id { get; set; }
+
+    [MaxLength(200)]
+    public required string ClientId { get; set; }
+
+    [MaxLength(2000)]
+    public required string ProtectedSecret { get; set; }
+
+    /// <summary>For Plaid's made-up banks. Everything in the budget is practice too then, and gets erased before real banks.</summary>
+    public bool IsPractice { get; set; }
+}
+
+/// <summary>A page at Plaid that someone may still finish on. It's kept until Plaid has forgotten it, so a finished sign-in can't be missed.</summary>
+public class PlaidSignIn
+{
+    public int Id { get; set; }
+
+    [MaxLength(2000)]
+    public required string ProtectedLinkToken { get; set; }
+
+    public DateTimeOffset Started { get; set; }
+
+    /// <summary>The bank that is being signed in to again. Null for a new one.</summary>
+    public int? ConnectionId { get; set; }
+    public BankConnection? Connection { get; set; }
+
+    /// <summary>Someone closed the page without connecting anything. They can still go back to it.</summary>
+    public bool IsLeft { get; set; }
+
+    [MaxLength(500)]
+    public string? Problem { get; set; }
+
+    /// <summary>Plaid's page works for half an hour.</summary>
+    public DateTimeOffset PageEnds => Started.AddMinutes(30);
+
+    /// <summary>Plaid remembers what came of it for six hours after that.</summary>
+    public DateTimeOffset Ends => Started.AddHours(7);
 }
 
 /// <summary>An account the bank told us about. It is only used while it is tied to one of ours that isn't retired.</summary>
@@ -45,6 +123,16 @@ public partial class BankAccount
     public required string Name { get; set; }
 
     public decimal Balance { get; set; }
+
+    /// <summary>What reaches it. Null once that was disconnected.</summary>
+    public int? ConnectionId { get; set; }
+    public BankConnection? Connection { get; set; }
+
+    /// <summary>What the service says it is, if it does.</summary>
+    public AccountType? SaidType { get; set; }
+
+    /// <summary>Everything up to its connection's cursor was brought in. Not so if it wasn't in use for a while.</summary>
+    public bool HasAll { get; set; }
 
     public int? AccountId { get; set; }
     public Account? Account { get; set; }
@@ -70,7 +158,8 @@ public partial class BankAccount
     /// <summary>A guess from what the bank says, which people can change.</summary>
     /// <remarks>An HSA often has a card, but "Ira" on a card or a line of credit is somebody's name.</remarks>
     public AccountType LikelyType =>
-        CanBeInvestment && HealthSavings().IsMatch(Name) ? AccountType.HealthSavings
+        SaidType is { } said ? said
+        : CanBeInvestment && HealthSavings().IsMatch(Name) ? AccountType.HealthSavings
         : Card().IsMatch(Name) ? AccountType.CreditCard
         : CreditLine().IsMatch(Name) ? AccountType.LineOfCredit
         : CanBeInvestment && Retirement().IsMatch(Name) ? AccountType.Retirement

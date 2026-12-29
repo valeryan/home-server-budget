@@ -194,6 +194,12 @@ select.in { appearance: none; padding-right: 34px; background-image: url("data:i
 .seg button.on.yes { background: var(--pri); color: var(--prit); }
 
 /* Accounts and what each is used for */
+.banks { margin: 0; padding: 0; list-style: none; }
+.banks > li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 0; border-top: 1px solid var(--l1); }
+.banks > li:last-child { padding-bottom: 0; }
+.banks .who { display: grid; gap: 2px; flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.banks .wide { flex: 1 1 100%; }
+details > summary.lnk { cursor: pointer; list-style: none; }
 .uses { margin: 12px 0 0; padding: 0; list-style: none; }
 .uses > li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 318px; gap: 6px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--l1); }
 .uses .who { display: grid; gap: 2px; justify-items: start; overflow-wrap: anywhere; }

@@ -36,6 +36,23 @@ public class MigrationTests
         Assert.Equal("SpendingLimit 1 1|out|CORNER MARKET|", command.ExecuteScalar());
     }
 
+    [Fact]
+    public void Accounts_from_before_several_banks_belong_to_the_connection_there_was()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using var db = new BudgetDb(new DbContextOptionsBuilder<BudgetDb>().UseSqlite(connection).Options);
+        var migrator = db.GetService<IMigrator>();
+        migrator.Migrate("Investments");
+        Add(connection, "BankConnections", ("Id", 3), ("ProtectedSecret", "kept"), ("RequestDay", "2026-12-28"));
+        Add(connection, "BankAccounts", ("Id", 1), ("ExternalId", "C"), ("Name", "Checking"));
+
+        migrator.Migrate();
+
+        var kept = db.BankConnections.Include(c => c.Accounts).Single();
+        Assert.Equal((BankService.SimpleFin, "kept", "C"), (kept.Service, kept.ProtectedSecret, Assert.Single(kept.Accounts).ExternalId));
+    }
+
     /// <summary>A row as an older version wrote it, with something plain in every other column that needs a value.</summary>
     private static void Add(SqliteConnection connection, string table, params (string Column, object Value)[] values)
     {
