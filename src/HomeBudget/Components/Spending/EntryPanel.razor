@@ -5,6 +5,10 @@
 {
     <PlanDrawer @key="entry" View="View" Line="plan" OnClose="Close" OnDone="Done" OnOpen="t => Show(new Entry(Transaction: t))" />
 }
+else if (entry is { Category: { } category })
+{
+    <CategoryDrawer @key="entry" View="View" Total="category" OnClose="Close" OnOpen="t => Show(new Entry(Transaction: t))" />
+}
 else if (entry is not null)
 {
     <EntryDrawer @key="entry" Data="Data" View="View" Transaction="entry.Transaction" Bank="entry.Bank" Suggestion="entry.Suggestion" Due="entry.Due"
@@ -22,13 +26,14 @@ else if (entry is not null)
 
 @code {
     /// <summary>What the side panel is showing. With nothing set, it adds something new.</summary>
-    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null)
+    private sealed class Entry(Transaction? Transaction = null, BankTransaction? Bank = null, Occurrence? Due = null, BudgetLine? Plan = null, Suggestion? Suggestion = null, CategoryTotal? Category = null)
     {
         public Transaction? Transaction { get; } = Transaction;
         public BankTransaction? Bank { get; } = Bank;
         public Occurrence? Due { get; } = Due;
         public BudgetLine? Plan { get; } = Plan;
         public Suggestion? Suggestion { get; } = Suggestion;
+        public CategoryTotal? Category { get; } = Category;
     }
 
     [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
@@ -56,6 +61,8 @@ else if (entry is not null)
         else if (Data.Transactions.Find(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled) is { } paid) Show(new(Transaction: paid));
         else Show(new(Due: new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, line.Note)));
     }
+
+    public void Open(CategoryTotal total) => Show(new(Category: total));
 
     /// <summary>Makes a change without the panel, then says so or says why not.</summary>
     public async Task RunAsync(Func<Task<Undo?>> change, string message)

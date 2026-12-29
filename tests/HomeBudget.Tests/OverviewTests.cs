@@ -274,4 +274,64 @@ public class OverviewTests
         Assert.Equal("Added to SpendingFund", view.Lines.Single(l => l.Effect == 100).Detail);
         Assert.NotNull(bill);
     }
+
+    private static readonly Category Family = new() { Id = 3, Name = "Family", IsIncome = true }, Debts = new() { Id = 4, Name = "Debts" };
+
+    private static Transaction Aside(Transaction transaction, Category toward, Category? category = null)
+    {
+        transaction.Lines = [new SplitLine { Amount = transaction.Amount, Category = category, CategoryId = category?.Id, TowardCategory = toward, TowardCategoryId = toward.Id }];
+        return transaction;
+    }
+
+    [Fact]
+    public void Money_set_aside_for_a_category_is_its_plan_and_never_counts_twice()
+    {
+        var data = Budget().Data;
+        var before = View(data, "2027-01-07").Budget.ExpectedLeft;
+        data = Budget().Data;
+        data.Transactions.AddRange([Aside(Move("2027-01-02", 300, to: Checking), Debts, Family), Aside(Move("2027-01-03", 50, Savings, Checking), Debts)]);
+
+        // Nothing is spent yet, so all of it is still expected to go.
+        var view = View(data, "2027-01-07");
+        Assert.Equal((before, 2350m, 350m, view.PlannedLeft), (view.Budget.ExpectedLeft, view.Income, view.SetAside, view.Budget.ExpectedLeft));
+        Assert.Equal((490m, view.Budget.ExpectedLeft), (view.LeftToSpend, view.Balances.Ahead[^1]));
+        Assert.Equal(new CategoryTotal("Debts", 350, 0, 350), view.Categories.Single(total => total.Name == "Debts"));
+        Assert.Equal("Set aside for Debts", view.Lines.Single(line => line.Effect == 300).Detail);
+
+        // Going over takes only the part that went over.
+        data = new() { Accounts = data.Accounts, Items = data.Items, Transactions = [.. data.Transactions, For(Move("2027-01-05", 240, Checking), Debts), For(Move("2027-01-06", 130, Checking), Debts)] };
+        view = View(data, "2027-01-07");
+        Assert.Equal((before - 20, 140m), (view.Budget.ExpectedLeft, view.LeftToSpend));
+        Assert.Equal(new CategoryTotal("Debts", 350, 370, 350), view.Categories.Single(total => total.Name == "Debts"));
+        Assert.Equal([(-1, 130m), (-1, 240m), (1, 50m), (1, 300m)], view.PartsOf("Debts").Select(part => (part.IsSetAside ? 1 : -1, part.Amount)));
+
+        // It's for this budget only.
+        Assert.Empty(View(data, "2027-01-07", "2027-01-15").Budget.SetAside);
+    }
+
+    [Fact]
+    public void Money_set_aside_for_a_category_with_a_fund_goes_into_the_fund_once()
+    {
+        var (data, _, fund) = Budget();
+        fund.CategoryId = Food.Id;
+        data.Transactions.Add(Aside(Move("2027-01-05", 100, to: Checking), Food, Family));
+        var view = View(data, "2027-01-07");
+        var line = view.Funds.Single();
+        Assert.Equal((380m, 100m, 140m, 240m), (line.Planned, line.Added, line.Actual!.Value, line.Remaining));
+        Assert.Empty(view.Budget.SetAside);
+        Assert.Equal((2420m, 2420m), (view.Budget.ExpectedLeft, view.PlannedLeft));
+        Assert.Equal(new CategoryTotal("Groceries", 380, 140, 100), view.Categories.Single(total => total.Name == "Groceries"));
+    }
+
+    [Fact]
+    public void Income_can_go_into_a_fund_and_a_refund_only_takes_off_what_was_spent()
+    {
+        var (data, _, fund) = Budget();
+        data.Transactions.Add(For(Move("2027-01-05", 100, to: Checking), Family, fund));
+        data.Transactions.Add(For(Move("2027-01-06", 40, to: Checking), Food, fund));
+        var view = View(data, "2027-01-07");
+        var line = view.Funds.Single();
+        Assert.Equal((380m, 100m, 100m, 280m), (line.Planned, line.Added, line.Actual!.Value, line.Remaining));
+        Assert.Equal((2100m, 100m, 100m), (view.Income, view.SetAside, view.Spent));
+    }
 }

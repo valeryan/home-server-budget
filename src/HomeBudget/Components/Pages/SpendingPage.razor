@@ -60,7 +60,7 @@ else if (view is not null)
         else
         {
             <section class="card tile"><span class="lb2">@(budget.IsOver ? "Left at the end" : $"Left on {Show.Day(view.Period.End)}")</span><span class="num @(budget.ExpectedLeft < 0 ? "neg" : "pos")">@Show.Money(budget.ExpectedLeft)</span><span class="sm mut">@(budget.IsOver ? "" : data.ToReview(view.Account) > 0 ? "if the rest goes to plan. Reviewing what's new may change it." : "if the rest goes to plan")</span></section>
-            <section class="card tile"><span class="lb2">Income</span><span class="num pos">@Show.Money(view.Income)</span><span class="sm mut">of @Show.Money(view.PlannedIncome) planned</span><Bar Value="view.Income" Of="view.PlannedIncome" Color="full" /></section>
+            <section class="card tile"><span class="lb2">Income</span><span class="num pos">@Show.Money(view.Income - view.SetAside)</span><span class="sm mut">of @Show.Money(view.PlannedIncome) planned@(view.SetAside > 0 ? $", and {Show.Money(view.SetAside)} set aside" : "")</span><Bar Value="view.Income - view.SetAside" Of="view.PlannedIncome" Color="full" /></section>
             <section class="card tile"><span class="lb2">Expenses</span><span class="num neg">@Show.Money(spent)</span><span class="sm mut">of @Show.Money(toSpend) budgeted</span><Bar Value="spent" Of="toSpend" Color="over" /></section>
             @Payments
         }
@@ -111,7 +111,7 @@ else if (view is not null)
                     break;
             }
         </div>
-        <SideColumn Data="data" View="view" OnOpen="line => panel!.Open(line)" OnPlan="PlanPaymentAsync" IsBusy="@(panel?.IsBusy == true)" />
+        <SideColumn Data="data" View="view" OnOpen="line => panel!.Open(line)" OnCategory="total => panel!.Open(total)" OnPlan="PlanPaymentAsync" IsBusy="@(panel?.IsBusy == true)" />
     </div>
 
     <EntryPanel @ref="panel" Data="data!" View="view" />

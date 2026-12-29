@@ -192,7 +192,11 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         if (form.Kind != ItemKind.Income && from is null) throw new SetupProblem("Choose the account it comes from.");
         if (form.Kind is ItemKind.Income or ItemKind.Transfer && to is null) throw new SetupProblem("Choose the account it goes to.");
         if (from is not null && from == to) throw new SetupProblem("A payment or transfer needs two different accounts.");
-        if (form.Kind != ItemKind.Transfer && form.CategoryId is null) throw new SetupProblem("Choose a category.");
+        if (form.Kind != ItemKind.Transfer)
+        {
+            if (form.CategoryId is null) throw new SetupProblem("Choose a category.");
+            foreach (var category in (form.MoreCategories ?? []).Prepend(form.CategoryId.Value)) await CheckCategoryAsync(db, category, form.Kind == ItemKind.Income);
+        }
 
         if (form.Schedule.Repeats == Repeats.NoSchedule && form.Kind != ItemKind.Income) throw new SetupProblem("Choose how often it comes.");
         if (form.Schedule.Repeats == Repeats.EveryBudget &&
@@ -218,6 +222,13 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         item.EndsOn = form.EndsOn;
         item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount ?? 0, form.Schedule);
         return item;
+    }
+
+    /// <summary>Income and expenses each have their own categories.</summary>
+    public static async Task CheckCategoryAsync(BudgetDb db, int? id, bool isIncome)
+    {
+        if (id is null || await db.Categories.FindAsync(id) is not { } category || category.IsIncome == isIncome) return;
+        throw new SetupProblem(isIncome ? $"{category.Name} is an expense category. Choose an income category." : $"{category.Name} is an income category. Choose an expense category.");
     }
 
     public async Task DeleteItemAsync(int id)
@@ -247,7 +258,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
     /// <summary>The ids that something points to. Anything else can be deleted outright.</summary>
     public Task<HashSet<int>> UsedCategoriesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.CategoryId)
-        .Union(db.SplitLines.Select(l => l.CategoryId)).Union(db.Rules.Select(r => r.CategoryId)).Union(db.Set<FundCategory>().Select(more => (int?)more.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
+        .Union(db.SplitLines.Select(l => l.CategoryId)).Union(db.SplitLines.Select(l => l.TowardCategoryId)).Union(db.Rules.Select(r => r.CategoryId)).Union(db.Rules.Select(r => r.TowardCategoryId)).Union(db.Set<FundCategory>().Select(more => (int?)more.CategoryId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
 
     public Task<HashSet<int>> UsedPayeesAsync() => ReadAsync(async db => (await db.RecurringItems.Select(i => i.PayeeId)
         .Union(db.Transactions.Select(t => t.PayeeId)).Union(db.Rules.Select(r => r.PayeeId)).Where(id => id != null).Select(id => id!.Value).ToListAsync()).ToHashSet());
@@ -288,8 +299,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     public async Task DeleteCategoryAsync(int id)
     {
         await using var db = await databases.CreateDbContextAsync();
-        if (await db.RecurringItems.AnyAsync(i => i.CategoryId == id) || await db.SplitLines.AnyAsync(l => l.CategoryId == id)
-            || await db.Rules.AnyAsync(r => r.CategoryId == id) || await db.Set<FundCategory>().AnyAsync(more => more.CategoryId == id))
+        if (await db.RecurringItems.AnyAsync(i => i.CategoryId == id) || await db.SplitLines.AnyAsync(l => l.CategoryId == id || l.TowardCategoryId == id)
+            || await db.Rules.AnyAsync(r => r.CategoryId == id || r.TowardCategoryId == id) || await db.Set<FundCategory>().AnyAsync(more => more.CategoryId == id))
             throw new SetupProblem("This category is in use, so it can be retired but not deleted.");
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
     }
@@ -319,6 +330,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await more.Where(m => m.CategoryId == into && db.RecurringItems.Any(i => i.Id == m.RecurringItemId && i.CategoryId == into)).ExecuteDeleteAsync();
         await db.SplitLines.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
         await db.Rules.Where(r => r.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.CategoryId, into));
+        await db.SplitLines.Where(l => l.TowardCategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.TowardCategoryId, into));
+        await db.Rules.Where(r => r.TowardCategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(r => r.TowardCategoryId, into));
         await db.Labels.Where(l => l.CategoryId == id).ExecuteUpdateAsync(set => set.SetProperty(l => l.CategoryId, into));
         await db.Categories.Where(c => c.Id == id).ExecuteDeleteAsync();
         await all.CommitAsync();

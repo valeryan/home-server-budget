@@ -27,11 +27,11 @@
             else
             {
                 <div><dt>Payee</dt><dd>@(Suggestion.Payee ?? "None")</dd></div>
-                <div><dt>Category</dt><dd>@(Suggestion.Category?.Name ?? "Choose one")</dd></div>
+                <div><dt>@(Suggestion.IsRefund ? "Refund for" : "Category")</dt><dd>@(Suggestion.Category?.Name ?? "Choose one")</dd></div>
             }
             <div>
-                <dt>Recurring item</dt>
-                <dd>@(Suggestion.Due?.Item.Name ?? Suggestion.Fund?.Name ?? "None")
+                <dt>Counts toward</dt>
+                <dd>@(Suggestion.Due?.Item.Name ?? Suggestion.Fund?.Name ?? Suggestion.Toward?.Name ?? "Nothing")
                     @if (Suggestion.Due is { } due) { <span>Due @Show.Day(due.Date)</span> } else if (Suggestion.Fund is not null) { <span>Spending fund</span> }</dd>
             </div>
         </dl>

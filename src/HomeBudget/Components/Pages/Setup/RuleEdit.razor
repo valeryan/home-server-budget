@@ -24,9 +24,10 @@ else if (loaded)
             </div>
             <div class="fd">
                 <label for="type">Type</label>
-                <select id="type" class="in" @bind="type" @bind:after="ChangeTypeAsync">
+                <select id="type" class="in" value="@(isRefund ? Refund : type.ToString())" @onchange="change => ChangeTypeAsync((string)change.Value!)">
                     <option value="@MoneyType.Expense">Expense: money going out</option>
                     <option value="@MoneyType.Income">Income: money coming in</option>
+                    <option value="@Refund">Refund: money back for something you bought</option>
                     <option value="@MoneyType.Transfer">Payment or transfer: money between your accounts</option>
                 </select>
             </div>
@@ -36,7 +37,7 @@ else if (loaded)
             <legend>Then</legend>
             <div class="fd">
                 <label for="item">Record it as (optional)</label>
-                <select id="item" class="in" @bind="itemId" @bind:after="ChangeItemAsync">
+                <select id="item" disabled="@isRefund" class="in" @bind="itemId" @bind:after="ChangeItemAsync">
                     <option value="">Nothing recurring</option>
                     @foreach (var item in items.Where(i => i.Kind == Kind && (i.EndsOn is null || i.EndsOn >= Clock.Today || i.Id == rule?.RecurringItemId))) { <option value="@item.Id">@item.Name</option> }
                 </select>
@@ -61,15 +62,25 @@ else if (loaded)
                     </select>
                 </div>
             }
+            @if (itemId is null && fundId is null && (IsIncome || type == MoneyType.Transfer))
+            {
+                <div class="fd">
+                    <label for="toward">Set it aside for an expense category (optional)</label>
+                    <select id="toward" class="in" @bind="towardId">
+                        <option value="">Nothing</option>
+                        @foreach (var category in categories.Where(c => !c.IsIncome && (!c.IsRetired || c.Id == towardId))) { <option value="@category.Id">@category.Name</option> }
+                    </select>
+                </div>
+            }
             @if (type != MoneyType.Transfer)
             {
                 <div class="two">
                     <div class="fd"><label for="payee">Payee</label><input id="payee" class="in" list="payees" maxlength="100" autocomplete="off" @bind="payee" />
                         <datalist id="payees">@foreach (var known in payees.Where(p => !p.IsRetired)) { <option value="@known.Name"></option> }</datalist></div>
-                    <div class="fd"><label for="category">Category</label>
+                    <div class="fd"><label for="category">@(isRefund ? "Refund for" : "Category")</label>
                         <select id="category" class="in" @bind="categoryId">
                             <option value="">Choose one</option>
-                            @foreach (var category in categories.Where(c => (c.IsIncome == (type == MoneyType.Income) || type == MoneyType.Income) && (!c.IsRetired || c.Id == categoryId)).OrderByDescending(c => c.IsIncome)) { <option value="@category.Id">@category.Name</option> }
+                            @foreach (var category in categories.Where(c => c.IsIncome == IsIncome && (!c.IsRetired || c.Id == categoryId))) { <option value="@category.Id">@category.Name</option> }
                         </select></div>
                 </div>
             }
@@ -113,12 +124,16 @@ else if (loaded)
     private RulePreview? preview;
 
     private string? name, contains, payee;
+    private const string Refund = "Refund";
+
     private MoneyType type;
+    private bool isRefund;
+    private bool IsIncome => type == MoneyType.Income && !isRefund;
     private decimal? smallest, largest;
-    private int? itemId, fundId, otherId, categoryId;
+    private int? itemId, fundId, otherId, categoryId, towardId;
 
     private ItemKind Kind => type switch { MoneyType.Income => ItemKind.Income, MoneyType.Transfer => ItemKind.Transfer, _ => ItemKind.Bill };
-    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId);
+    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId, towardId);
 
     protected override Task OnParametersSetAsync() => LoadAsync();
 
@@ -132,7 +147,8 @@ else if (loaded)
         if (rule is not null)
         {
             (name, contains, type, smallest, largest, payee) = (rule.Name, rule.Contains, rule.Type, rule.SmallestAmount, rule.LargestAmount, rule.Payee?.Name);
-            (itemId, fundId, otherId, categoryId) = (rule.RecurringItemId, rule.SpendingFundId, rule.OtherAccountId, rule.CategoryId);
+            (itemId, fundId, otherId, categoryId, towardId) = (rule.RecurringItemId, rule.SpendingFundId, rule.OtherAccountId, rule.CategoryId, rule.TowardCategoryId);
+            isRefund = type == MoneyType.Income && categories.Find(c => c.Id == categoryId) is { IsIncome: false };
             await PreviewAsync();
         }
         loaded = true;
@@ -140,9 +156,11 @@ else if (loaded)
 
     private async Task PreviewAsync() => preview = RuleText.Clean(contains).Length < 3 ? null : await RuleBook.PreviewAsync(Id, Form);
 
-    private Task ChangeTypeAsync()
+    private Task ChangeTypeAsync(string next)
     {
-        (itemId, fundId, otherId, categoryId) = (null, null, null, null);
+        isRefund = next == Refund;
+        type = isRefund ? MoneyType.Income : Enum.Parse<MoneyType>(next);
+        (itemId, fundId, otherId, categoryId, towardId) = (null, null, null, null, null);
         return PreviewAsync();
     }
 
@@ -154,7 +172,7 @@ else if (loaded)
 
     private void ChangeFund()
     {
-        if (items.Find(i => i.Id == fundId) is { } fund && !fund.Covers(categoryId)) categoryId = fund.CategoryId;
+        if (!IsIncome && items.Find(i => i.Id == fundId) is { } fund && !fund.Covers(categoryId)) categoryId = fund.CategoryId;
     }
 
     private async Task SaveAsync()

@@ -1,0 +1,25 @@
+@* The entries behind a fund or a category: what came in for it, and what it was spent on. *@
+@foreach (var (title, parts) in new[] { (Into, Parts.Where(part => part.IsSetAside)), (OutOf, Parts.Where(part => !part.IsSetAside)) })
+{
+    if (!parts.Any()) continue;
+    <div>
+        <div class="cr"><span class="lb">@title</span><span class="num sm">@Show.Money(parts.Sum(part => part.Amount))</span></div>
+        @foreach (var part in parts)
+        {
+            var t = part.Transaction;
+            var isBack = !part.IsSetAside && part.Amount < 0;
+            <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(t)">
+                <span class="grow"><b>@(t.RecurringItem?.Name ?? t.Payee?.Name ?? (t.IsTransfer ? t.ToAccountId == AccountId ? $"From {t.FromAccount?.Name}" : Show.MoveTo(t.ToAccount) : "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(isBack ? ", refund" : "")@(Math.Abs(part.Amount) != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
+                <span class="am @(part.IsSetAside || isBack ? "pos" : "")">@(part.IsSetAside || isBack ? "+" : "")@Show.Money(Math.Abs(part.Amount))</span>
+            </button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Part> Parts { get; set; } = [];
+    [Parameter, EditorRequired] public int AccountId { get; set; }
+    [Parameter] public string Into { get; set; } = "Set aside for it";
+    [Parameter] public string OutOf { get; set; } = "Spent on it";
+    [Parameter] public EventCallback<Transaction> OnOpen { get; set; }
+}

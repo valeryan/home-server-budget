@@ -15,11 +15,12 @@ public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? Category
 /// <param name="ItemId">The bill, income or transfer it settles, together with <paramref name="Scheduled"/>.</param>
 /// <param name="Lines">How it's split. Null when it isn't.</param>
 /// <param name="NextAmount">What to budget for the item from the next time on. Null to leave it.</param>
+/// <param name="TowardId">For money coming in, the expense category it will be spent on.</param>
 /// <param name="Rule">Also save this as a rule.</param>
 public record TransactionForm(
     int? Id, int? BankId, MoneyType Type, DateOnly? Date, decimal? Amount, int? FromAccountId, int? ToAccountId, string? Payee = null,
     int? CategoryId = null, int? FundId = null, int? ItemId = null, DateOnly? Scheduled = null, string? Notes = null,
-    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NextAmount = null, RuleForm? Rule = null);
+    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NextAmount = null, RuleForm? Rule = null, int? TowardId = null);
 
 /// <summary>Records and changes spending. Everything it does can be undone with what it returns.</summary>
 public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock clock, BudgetChanges changes)
@@ -126,18 +127,24 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         {
             var item = form.ItemId is { } id ? await db.RecurringItems.FindAsync(id) : null;
             var category = transaction.IsTransfer && form.FundId is null ? null : form.CategoryId ?? item?.CategoryId;
-            lines = transaction.IsTransfer && form.FundId is null ? []
-                : [new SplitLine { Amount = transaction.Amount, CategoryId = category, SpendingFundId = form.FundId }];
+            // A recurring item or a fund already says what it's for, and only money that comes in can be set aside.
+            var toward = form.FundId is null && item is null && transaction.ToAccountId is not null ? form.TowardId : null;
+            await SetupStore.CheckCategoryAsync(db, toward, isIncome: false);
+            if (toward is not null && !transaction.IsTransfer) await SetupStore.CheckCategoryAsync(db, category, isIncome: true);
+            lines = transaction.IsTransfer && form.FundId is null && toward is null ? []
+                : [new SplitLine { Amount = transaction.Amount, CategoryId = category, SpendingFundId = form.FundId, TowardCategoryId = toward }];
         }
 
         foreach (var line in lines)
         {
-            if (line.SpendingFundId is { } fund) line.CategoryId ??= funds.GetValueOrDefault(fund)?.CategoryId;
-            if (line.CategoryId is null) throw new SetupProblem(lines.Count > 1 ? "Choose what each line counts toward." : "Choose a category.");
+            // Money in can be income or a refund, and only a person knows which.
+            if (transaction.FromAccountId is not null) await SetupStore.CheckCategoryAsync(db, line.CategoryId, isIncome: false);
+            if (transaction.FromAccountId is not null && line.SpendingFundId is { } fund) line.CategoryId ??= funds.GetValueOrDefault(fund)?.CategoryId;
+            if (line.CategoryId is null && !(transaction.IsTransfer && line.TowardCategoryId is not null)) throw new SetupProblem(lines.Count > 1 ? "Choose what each line counts toward." : "Choose a category.");
         }
 
         // Left alone when nothing about them changed, so an edited note doesn't replace every line.
-        static object Parts(SplitLine line) => (line.Name, line.Amount, line.Tax, line.CategoryId, line.SpendingFundId);
+        static object Parts(SplitLine line) => (line.Name, line.Amount, line.Tax, line.CategoryId, line.SpendingFundId, line.TowardCategoryId);
         if (transaction.Lines.Select(Parts).SequenceEqual(lines.Select(Parts))) return;
         db.SplitLines.RemoveRange(transaction.Lines);
         transaction.Lines.Clear();

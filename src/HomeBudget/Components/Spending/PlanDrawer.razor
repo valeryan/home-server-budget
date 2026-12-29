@@ -6,7 +6,7 @@
         <div class="fd"><label for="planned">@(IsFund ? "Set aside" : "Budget")</label><MoneyInput Id="planned" @bind-Value="amount" /></div>
         @if (IsFund)
         {
-            @if (Line.Added > 0) { <div><span class="lb">Moved in for it</span><div class="num">@Show.Money(Line.Added)</div></div> }
+            @if (Line.Added > 0) { <div><span class="lb">Added to it</span><div class="num">@Show.Money(Line.Added)</div></div> }
             <div><span class="lb">Spent so far</span><div class="num">@Show.Money(Line.Actual ?? 0)</div></div>
             @if (amount + Line.Added is { } set) { <p class="@(Line.Actual > set ? "neg" : "pos")">@Show.Money(Math.Abs(set - (Line.Actual ?? 0))) @(Line.Actual > set ? "over" : "left to spend")</p> }
         }
@@ -29,19 +29,9 @@
         }
     </div>
 
-    @if (IsFund && View.CountedToward(Line.Item.Id) is { Count: > 0 } counted)
+    @if (IsFund)
     {
-        <div>
-            <span class="lb">What counted toward it</span>
-            @foreach (var t in counted)
-            {
-                var part = t.Lines.Where(line => line.SpendingFundId == Line.Item.Id).Sum(line => line.Amount);
-                <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(t)">
-                    <span class="grow"><b>@(t.Payee?.Name ?? (t.IsTransfer ? Show.MoveTo(t.ToAccount) : "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(part != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
-                    <span class="am @(t.EffectOn(View.Account.Id) > 0 ? "pos" : "")">@(t.EffectOn(View.Account.Id) > 0 ? "+" : "")@Show.Money(part)</span>
-                </button>
-            }
-        </div>
+        <EntryParts Parts="View.PartsOf(Line.Item)" AccountId="View.Account.Id" Into="Added to it" OutOf="Spent from it" OnOpen="OnOpen" />
     }
 </Drawer>
 

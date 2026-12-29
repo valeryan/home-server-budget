@@ -85,7 +85,7 @@ public class Draft
     private Agreed Describe(DateOnly since)
     {
         var (pattern, suggestion) = (Finding.Pattern, Finding.Suggestion);
-        var rule = suggestion.Rule with { Name = Name, Payee = Payee, CategoryId = CategoryId, SpendingFundId = null, RecurringItemId = null, OtherAccountId = suggestion.Other?.Id };
+        var rule = suggestion.Rule with { Name = Name, Payee = Payee, CategoryId = CategoryId, SpendingFundId = null, RecurringItemId = null, OtherAccountId = suggestion.Other?.Id, TowardCategoryId = null };
         if (ItemId is not null) return new(rule, ItemId: ItemId);
         if (Repeats == Repeats.NoSchedule) return new(rule, new(Name ?? "", ItemKind.Income, null, new Schedule { Repeats = Repeats, First = since }, null, null, null, AccountId, CategoryId, null));
         if (Repeats == Repeats.EveryBudget) return new(rule, new(Name ?? "", ItemKind.Transfer, Amount, new Schedule { Repeats = Repeats, First = since }, null, null,

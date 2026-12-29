@@ -8,8 +8,16 @@ namespace HomeBudget.Budgeting;
 /// <param name="Remaining">What is still expected to move.</param>
 public record BudgetLine(RecurringItem Item, DateOnly Scheduled, DateOnly Date, decimal Planned, decimal? Actual, decimal Remaining, string? Note)
 {
-    /// <summary>For a spending fund, money moved in from another account for it. It's part of <see cref="Planned"/>.</summary>
+    /// <summary>For a spending fund, income and money from other accounts that was put into it. It's part of <see cref="Planned"/>.</summary>
     public decimal Added { get; init; }
+}
+
+/// <summary>Money that came in to be spent on a category that has no fund. It only lasts for one budget.</summary>
+/// <param name="Spent">What went to the category, apart from recurring items, which have their own plan.</param>
+public record SetAside(Category Category, decimal Added, decimal Spent)
+{
+    /// <summary>What is still expected to go out for it.</summary>
+    public decimal Remaining => Math.Max(0, Added - Math.Max(0, Spent));
 }
 
 /// <param name="StartingBalance">The account's balance as the budget begins. Money owed is negative.</param>
@@ -21,6 +29,8 @@ public record Budget(
     BudgetPeriod Period, decimal StartingBalance, decimal MoneyIn, decimal MoneyOut,
     IReadOnlyList<BudgetLine> Lines, IReadOnlyList<BudgetLine> Late, bool IsOver)
 {
+    public IReadOnlyList<SetAside> SetAside { get; init; } = [];
+
     /// <summary>What should be in the account when the budget ends, or what was in it.</summary>
     public decimal ExpectedLeft => StartingBalance + MoneyIn - MoneyOut;
 }
@@ -78,8 +88,21 @@ public class BudgetBook(
             + expected.Where(line => line.Item.ToAccountId == account.Id).Sum(line => line.Remaining);
         var moneyOut = moved.Sum(t => Math.Max(0, -Cash(t, account)))
             + expected.Where(line => line.Item.FromAccountId == account.Id).Sum(line => line.Remaining);
-        return new Budget(period, StartingBalance(account, calendar, period), moneyIn, moneyOut, lines, late, isOver);
+        var setAside = ForCategories(account.Id, period, moved);
+        if (!isOver) moneyOut += setAside.Sum(aside => aside.Remaining);
+        return new Budget(period, StartingBalance(account, calendar, period), moneyIn, moneyOut, lines, late, isOver) { SetAside = setAside };
     }
+
+    /// <summary>The fund on an account that covers a category in a budget, which takes whatever is set aside for the category.</summary>
+    public RecurringItem? FundFor(int accountId, BudgetPeriod period, int categoryId) => items.FirstOrDefault(item => item.Kind == ItemKind.SpendingFund
+        && item.FromAccountId == accountId && item.Covers(categoryId) && Occurrences.Of(item, CalendarFor(item), period.Start, period.End).Any());
+
+    private List<SetAside> ForCategories(int accountId, BudgetPeriod period, List<Transaction> moved) =>
+        [.. moved.Where(t => t.ToAccountId == accountId).SelectMany(t => t.Lines).Where(line => line.TowardCategory is not null)
+            .GroupBy(line => line.TowardCategory!).Where(group => FundFor(accountId, period, group.Key.Id) is null)
+            .Select(group => new SetAside(group.Key, group.Sum(line => line.Amount), moved.Where(t => t.RecurringItemId is null)
+                .Sum(t => -Math.Sign(t.EffectOn(accountId)) * t.Lines.Where(line => line.CategoryId == group.Key.Id && line.SpendingFundId is null).Sum(line => line.Amount))))
+            .OrderBy(aside => aside.Category.Name)];
 
     private List<BudgetLine> AllLines(int accountId, BudgetPeriod period, List<Transaction> moved) =>
         [.. items
@@ -108,10 +131,11 @@ public class BudgetBook(
             // A weekly fund in a two-week budget is one fund of twice the size.
             var setAside = expected.Sum(occurrence => occurrence.Amount);
             // Money coming back, such as a refund, frees up the fund again.
-            decimal Toward(Transaction t) => t.Lines.Where(line => line.SpendingFundId == item.Id).Sum(line => line.Amount);
-            bool IsMovedIn(Transaction t) => t.IsTransfer && t.ToAccountId == accountId;
-            var spent = moved.Where(t => !IsMovedIn(t)).Sum(t => -Math.Sign(t.EffectOn(accountId)) * Toward(t));
-            var added = moved.Where(IsMovedIn).Sum(Toward);
+            bool IsFor(SplitLine line) => line.SpendingFundId == item.Id
+                || line.TowardCategoryId is { } category && item.Covers(category) && FundFor(accountId, period, category) == item;
+            var toward = moved.SelectMany(t => t.Lines.Where(line => IsFor(line) && (line.TowardCategoryId is null || t.ToAccountId == accountId)).Select(line => (Transaction: t, Line: line))).ToLookup(one => one.Transaction.SetsAside(one.Line, accountId));
+            var spent = toward[false].Sum(one => -Math.Sign(one.Transaction.EffectOn(accountId)) * one.Line.Amount);
+            var added = toward[true].Sum(one => one.Line.Amount);
             setAside += added;
             var note = string.Join(" ", expected.Select(occurrence => occurrence.Note).OfType<string>());
             return [new(item, expected[0].Scheduled, expected[0].Date, setAside, spent, Math.Max(0, setAside - spent), note == "" ? null : note) { Added = added }];

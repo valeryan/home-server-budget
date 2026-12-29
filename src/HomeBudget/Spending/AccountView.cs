@@ -34,7 +34,12 @@ public record LedgerLine(
         .Any(part => part?.Contains(text, StringComparison.CurrentCultureIgnoreCase) == true);
 }
 
-public record CategoryTotal(string Name, decimal Planned, decimal Spent);
+/// <param name="SetAside">Money that came in for it. It's part of what is planned.</param>
+public record CategoryTotal(string Name, decimal Planned, decimal Spent, decimal SetAside);
+
+/// <summary>What one entry did for a fund or category.</summary>
+/// <param name="IsSetAside">It put money in, rather than using it.</param>
+public record Part(Transaction Transaction, decimal Amount, bool IsSetAside);
 
 /// <summary>One account's budget as the Spending page shows it, worked out from the same math as everything else.</summary>
 public class AccountView
@@ -88,10 +93,13 @@ public class AccountView
         var detail = isOverdue ? "The bank hasn't sent this"
             : t.RecurringItem is { } item ? t.IsTransfer ? Direction(t.FromAccountId, other) : t.Payee?.Name ?? Show.Schedule(item.TermsOn(t.Scheduled ?? t.Date).Schedule)
             : t.Lines.Count > 1 ? $"Split: {string.Join(", ", t.Lines.Select(l => l.SpendingFund?.Name ?? l.Category?.Name).OfType<string>().Distinct())}"
-            : funds.Count > 0 ? $"{(t.IsTransfer && t.ToAccountId == Account.Id ? "Added to" : "Counts toward")} {funds[0]}"
+            : funds.Count > 0 ? $"{(t.Lines.Exists(l => t.SetsAside(l, Account.Id)) ? "Added to" : t.IsRefund ? "Given back to" : "Counts toward")} {funds[0]}"
+            : t.ToAccountId == Account.Id && t.Lines.Find(l => l.TowardCategory is not null) is { } aside ? $"Set aside for {aside.TowardCategory!.Name}"
             : t.IsPayment ? "Pays down what you owe"
             : t.IsTransfer ? "Between your accounts"
-            : t.FromAccountId is null ? "" : "Not in the budget";
+            : t.IsRefund ? "Refund" : t.FromAccountId is null ? ""
+            : Budget.SetAside.FirstOrDefault(one => t.Lines.Exists(l => l.CategoryId == one.Category.Id)) is { } used ? $"Counts toward {used.Category.Name}"
+            : "Not in the budget";
         var name = t.RecurringItem?.Name
             ?? (t.IsTransfer ? $"{(t.IsPayment ? "Payment" : "Transfer")} {char.ToLower(Direction(t.FromAccountId, other)[0])}{Direction(t.FromAccountId, other)[1..]}" : t.Payee?.Name)
             ?? t.BankTransactions.FirstOrDefault()?.Description ?? t.Lines.FirstOrDefault()?.Category?.Name ?? "No payee";
@@ -147,25 +155,29 @@ public class AccountView
 
     // Totals
 
-    /// <summary>Money coming back for something that was bought, rather than money earned.</summary>
-    private bool IsRefund(Transaction t) => t is { FromAccountId: null } && t.Lines.Exists(line => line.Category is { IsIncome: false });
-
     private decimal Effects(Func<Transaction, bool> which) => moved.Where(which).Sum(t => t.EffectOn(Account.Id));
 
-    public decimal Income => Effects(t => t.EffectOn(Account.Id) > 0 && !IsRefund(t)) + unsorted.Where(b => b.IsMoneyIn).Sum(b => b.Amount);
-    public decimal Expenses => -Effects(t => t.EffectOn(Account.Id) < 0 || IsRefund(t)) - unsorted.Where(b => !b.IsMoneyIn).Sum(b => b.Amount);
+    /// <summary>Everything that came in, whatever it was for.</summary>
+    public decimal Income => Effects(t => t.EffectOn(Account.Id) > 0 && !t.IsRefund) + unsorted.Where(b => b.IsMoneyIn).Sum(b => b.Amount);
+    public decimal Expenses => -Effects(t => t.EffectOn(Account.Id) < 0 || t.IsRefund) - unsorted.Where(b => !b.IsMoneyIn).Sum(b => b.Amount);
+
+    /// <summary>The part of <see cref="Income"/> that was set aside for a fund or an expense category, so it isn't ordinary income.</summary>
+    public decimal SetAside => moved.SelectMany(t => t.Lines.Where(line => t.SetsAside(line, Account.Id))).Sum(line => line.Amount);
 
     /// <summary>What was bought or paid for. Moving money between accounts isn't spending, unless it counts toward a fund.</summary>
-    private IEnumerable<Transaction> Spending => moved.Where(t => t.EffectOn(Account.Id) < 0 ? !t.IsTransfer || CountsHere(t) : IsRefund(t));
+    private IEnumerable<Transaction> Spending => moved.Where(t => t.EffectOn(Account.Id) < 0 ? !t.IsTransfer || CountsHere(t) : t.IsRefund);
 
     /// <summary>Whether a transfer out counts as spending here. One that adds to a fund on the other account doesn't.</summary>
-    private bool CountsHere(Transaction t) => t.Lines.Exists(line => line.SpendingFund is null || line.SpendingFund.FromAccountId == Account.Id);
+    private bool CountsHere(Transaction t) => t.Lines.Exists(line => line.TowardCategoryId is null && (line.SpendingFund is null || line.SpendingFund.FromAccountId == Account.Id));
 
     private decimal SpentBy(DateOnly day) => -Spending.Where(t => t.Date <= day).Sum(t => t.EffectOn(Account.Id))
         - unsorted.Where(b => !b.IsMoneyIn && b.Date <= day).Sum(b => b.Amount);
 
     public decimal Spent => SpentBy(Period.End);
-    public decimal PlannedSpending => Budget.Lines.Where(line => line.Item.Kind is ItemKind.Bill or ItemKind.SpendingFund).Sum(line => line.Planned);
+    public decimal PlannedSpending => ForCategories + Budget.Lines.Where(line => line.Item.Kind is ItemKind.Bill or ItemKind.SpendingFund).Sum(line => line.Planned);
+
+    /// <summary>Set aside for categories without a fund, which is a plan to spend it.</summary>
+    private decimal ForCategories => Budget.SetAside.Sum(aside => aside.Added);
 
     /// <summary>What went from here into a debt. One that counts toward a fund is in <see cref="Spent"/> already.</summary>
     public decimal DebtPayments => -Effects(t => t.IsPayment && t.FromAccountId == Account.Id && !CountsHere(t));
@@ -175,7 +187,7 @@ public class AccountView
     /// <summary>Bills, payments and transfers that still have to leave this account.</summary>
     public decimal StillToPay => Lines.Where(line => line.State == LineState.ToRecord && line.Line!.Item.FromAccountId == Account.Id).Sum(line => line.Line!.Remaining);
 
-    public decimal LeftToSpend => Budget.IsOver ? 0 : Funds.Sum(line => line.Remaining);
+    public decimal LeftToSpend => Budget.IsOver ? 0 : Funds.Sum(line => line.Remaining) + Budget.SetAside.Sum(aside => aside.Remaining);
 
     /// <summary>What <see cref="Spent"/> went to, biggest first. The category is null for what nobody has sorted yet, which comes last.</summary>
     public IReadOnlyList<(string? Category, decimal Amount)> WhereItWent
@@ -193,13 +205,32 @@ public class AccountView
     }
 
     public decimal PlannedIncome => Budget.Lines.Where(line => line.Item.ToAccountId == Account.Id).Sum(line => line.Planned);
-    public decimal PlannedExpenses => Budget.Lines.Where(line => line.Item.FromAccountId == Account.Id).Sum(line => line.Planned);
+    public decimal PlannedExpenses => ForCategories + Budget.Lines.Where(line => line.Item.FromAccountId == Account.Id).Sum(line => line.Planned);
     public int LeftToRecord => Lines.Count(line => line.State == LineState.ToRecord);
 
     public IEnumerable<BudgetLine> Funds => Budget.Lines.Where(line => line.Item.Kind == ItemKind.SpendingFund);
 
-    public IReadOnlyList<Transaction> CountedToward(int fundId) =>
-        [.. moved.Where(t => t.Lines.Exists(line => line.SpendingFundId == fundId)).OrderByDescending(t => t.Date)];
+    /// <summary>What went into and out of a fund, newest first.</summary>
+    public IReadOnlyList<Part> PartsOf(RecurringItem fund) => PartsWhere(line => (line.SpendingFund ?? Covering(line.TowardCategoryId)) == fund);
+
+    /// <summary>What was set aside for and spent on a category, by the name it has in <see cref="Categories"/>. Newest first.</summary>
+    public IReadOnlyList<Part> PartsOf(string category) => PartsWhere(line => Heading(line) == category);
+
+    private List<Part> PartsWhere(Func<SplitLine, bool> which) =>
+        [.. from t in moved
+            from isAside in new[] { true, false }
+            let lines = t.Lines.Where(line => which(line) && t.SetsAside(line, Account.Id) == isAside && (isAside || line.TowardCategoryId is null)).ToList()
+            where lines.Count > 0
+            orderby t.Date descending
+            select new Part(t, (isAside ? 1 : -Math.Sign(t.EffectOn(Account.Id))) * lines.Sum(line => line.Amount), isAside)];
+
+    private RecurringItem? Covering(int? category) => category is { } id ? data.Book.FundFor(Account.Id, Period, id) : null;
+
+    /// <summary>Where a line is listed under categories. Null for ordinary income.</summary>
+    private string? Heading(SplitLine line) => (line.SpendingFund ?? Covering(line.TowardCategoryId)) is { Category: { } main } fund ? Heading(fund, main)
+        : line.TowardCategory?.Name ?? (line.Category is { IsIncome: false } category ? category.Name : null);
+
+    private static string Heading(RecurringItem item, Category category) => item is { MoreCategories.Count: > 0 } ? item.Name : category.Name;
 
     /// <summary>
     /// Planned and spent for each category, biggest plan first. A fund for several categories has one plan for all of
@@ -210,14 +241,16 @@ public class AccountView
         get
         {
             var planned = Budget.Lines.Where(line => line.Item is { Kind: ItemKind.Bill or ItemKind.SpendingFund, Category: not null })
-                .GroupBy(line => Heading(line.Item, line.Item.Category!)).ToDictionary(group => group.Key, group => group.Sum(line => line.Planned));
-            var spent = moved.Where(t => !t.IsTransfer || t.FromAccountId == Account.Id && CountsHere(t)).SelectMany(t => t.Lines.Where(line => line.Category is { IsIncome: false })
-                    .Select(line => (Name: Heading(line.SpendingFund, line.Category!), Amount: -Math.Sign(t.EffectOn(Account.Id)) * line.Amount)))
-                .GroupBy(line => line.Name).ToDictionary(group => group.Key, group => group.Sum(line => line.Amount));
-            return [.. planned.Keys.Union(spent.Keys).Select(name => new CategoryTotal(name, planned.GetValueOrDefault(name), spent.GetValueOrDefault(name)))
+                .Select(line => (Name: Heading(line.Item, line.Item.Category!), Amount: line.Planned))
+                .Concat(Budget.SetAside.Select(aside => (aside.Category.Name, Amount: aside.Added)))
+                .GroupBy(plan => plan.Name).ToDictionary(group => group.Key, group => group.Sum(plan => plan.Amount));
+            var used = moved.Where(t => !t.IsTransfer || t.ToAccountId == Account.Id || CountsHere(t))
+                .SelectMany(t => t.Lines.Select(line => (Name: Heading(line), IsSetAside: t.SetsAside(line, Account.Id), Amount: line.Amount * -Math.Sign(t.EffectOn(Account.Id)))))
+                .Where(use => use.Name is not null).ToLookup(use => use.IsSetAside);
+            var spent = used[false].GroupBy(use => use.Name!).ToDictionary(group => group.Key, group => group.Sum(use => use.Amount));
+            var aside = used[true].GroupBy(use => use.Name!).ToDictionary(group => group.Key, group => -group.Sum(use => use.Amount));
+            return [.. planned.Keys.Union(spent.Keys).Select(name => new CategoryTotal(name, planned.GetValueOrDefault(name), spent.GetValueOrDefault(name), aside.GetValueOrDefault(name)))
                 .OrderByDescending(total => total.Planned).ThenByDescending(total => total.Spent)];
-
-            static string Heading(RecurringItem? item, Category category) => item is { MoreCategories.Count: > 0 } ? item.Name : category.Name;
         }
     }
 
@@ -230,7 +263,7 @@ public class AccountView
         {
             var days = Period.End.DayNumber - Period.Start.DayNumber + 1;
             var bills = Budget.Lines.Where(line => line.Item.Kind == ItemKind.Bill).ToList();
-            var funds = Funds.Sum(line => line.Planned);
+            var funds = Funds.Sum(line => line.Planned) + ForCategories;
             var spent = new List<decimal> { 0 };
             var planned = new List<decimal> { 0 };
             for (var i = 0; i < days; i++)
@@ -244,7 +277,7 @@ public class AccountView
     }
 
     /// <summary>What the account would have at the end if everything had gone as planned.</summary>
-    public decimal PlannedLeft => Budget.StartingBalance + PlannedIncome + Funds.Sum(line => line.Added) - PlannedExpenses;
+    public decimal PlannedLeft => Budget.StartingBalance + PlannedIncome + ForCategories + Funds.Sum(line => line.Added) - PlannedExpenses;
 
     /// <summary>
     /// The balance at the end of each day, starting with what the budget began with: as it was, as it should go from

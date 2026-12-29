@@ -33,6 +33,10 @@ public class Rule
     public int? SpendingFundId { get; set; }
     public RecurringItem? SpendingFund { get; set; }
 
+    /// <summary>For money coming in, the expense category it will be spent on.</summary>
+    public int? TowardCategoryId { get; set; }
+    public Category? TowardCategory { get; set; }
+
     /// <summary>For a transfer, the account on the other side.</summary>
     public int? OtherAccountId { get; set; }
     public Account? OtherAccount { get; set; }

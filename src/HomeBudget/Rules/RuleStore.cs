@@ -9,7 +9,7 @@ namespace HomeBudget.Rules;
 /// <param name="Payee">A name. A new one is added to the list.</param>
 public record RuleForm(
     string? Name, string? Contains, MoneyType Type, decimal? SmallestAmount = null, decimal? LargestAmount = null, string? Payee = null,
-    int? CategoryId = null, int? RecurringItemId = null, int? SpendingFundId = null, int? OtherAccountId = null);
+    int? CategoryId = null, int? RecurringItemId = null, int? SpendingFundId = null, int? OtherAccountId = null, int? TowardCategoryId = null);
 
 /// <param name="Waiting">Need review now, so the rule would sort them.</param>
 /// <param name="Sorted">Already sorted, or from before the first budget. Saving leaves them alone.</param>
@@ -81,8 +81,12 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
         };
         if (item is null && type == MoneyType.Transfer && form.OtherAccountId is null) throw new SetupProblem("Choose the account the money moves to or from.");
         var category = type == MoneyType.Transfer && form.SpendingFundId is null ? null : form.CategoryId ?? item?.CategoryId;
-        if (form.SpendingFundId is { } fundId)
+        await SetupStore.CheckCategoryAsync(db, type == MoneyType.Income ? null : category, isIncome: false);
+        if (form.SpendingFundId is { } fundId && type != MoneyType.Income)
             category ??= (await db.RecurringItems.FindAsync(fundId) ?? throw Gone()).CategoryId;
+        var toward = type == MoneyType.Expense || item is not null || form.SpendingFundId is not null ? null : form.TowardCategoryId;
+        await SetupStore.CheckCategoryAsync(db, toward, isIncome: false);
+        if (toward is not null && type == MoneyType.Income) await SetupStore.CheckCategoryAsync(db, category, isIncome: true);
         if (type != MoneyType.Transfer && category is null) throw new SetupProblem("Choose a category for the rule.");
 
         var rule = id is null
@@ -94,6 +98,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
         rule.Payee = type == MoneyType.Transfer ? null : await SpendingStore.PayeeAsync(db, form.Payee);
         if (rule.Payee is null) rule.PayeeId = type == MoneyType.Transfer ? null : item?.PayeeId;
         rule.CategoryId = category;
+        rule.TowardCategoryId = toward;
         rule.RecurringItemId = item?.Id;
         rule.SpendingFundId = item is null ? form.SpendingFundId : null;
         rule.OtherAccountId = type == MoneyType.Transfer && item is null ? form.OtherAccountId : null;

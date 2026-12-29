@@ -47,7 +47,7 @@ else if (data is not null && view is not null)
     <div class="g21">
         <section class="card" aria-labelledby="against">
             <div class="ch row"><h2 id="against" class="grow">Budget against actual</h2><a class="lnk" href="@Spending">Open spending</a></div>
-            @if (view.Categories is { Count: > 0 } totals) { <div class="cc2"><CategoryTotals Totals="totals" /></div> }
+            @if (view.Categories is { Count: > 0 } totals) { <div class="cc2"><CategoryTotals Totals="totals" OnOpen="total => panel!.Open(total)" /></div> }
             else { <p class="mut">Nothing is planned or spent in this budget. <a href="setup/recurring/new">Add an expense or a spending fund</a></p> }
         </section>
         <section class="card up" aria-labelledby="next">

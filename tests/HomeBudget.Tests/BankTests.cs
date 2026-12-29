@@ -1163,4 +1163,42 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         var last = AccountView.On(data, view.Account, D("2026-12-28"), D("2027-01-02"))!;
         Assert.Equal((true, 1000m), (last.Budget.IsOver, last.Budget.ExpectedLeft));
     }
+
+    [Fact]
+    public async Task Money_that_comes_in_can_be_set_aside_for_an_expense_category()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", 300, "TRANSFER FROM COUSIN"), Sent("2", "2026-12-21", 80, "TRANSFER FROM COUSIN"));
+        var family = await setup.SaveCategoryAsync(null, "Family", isIncome: true);
+        var first = await BankAsync("1");
+        TransactionForm Form(MoneyType type, int? category, int? toward, RuleForm? rule = null) => new(null, first.Id, type, first.Date, null,
+            null, checking, "Cousin", category, TowardId: toward, Rule: rule);
+
+        // Each kind of money keeps to its own categories, and a refund isn't income to set aside.
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, family, family), "Kat"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, groceries, utilities), "Kat"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, null, utilities), "Kat"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-20"), 5, checking, null, "Shop", family), "Kat"));
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(null, new("Fund", ItemKind.SpendingFund, 5, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, family, null)));
+
+        // A rule sets the next one aside too.
+        await spending.SaveAsync(Form(MoneyType.Income, family, utilities, new(null, "FROM COUSIN", MoneyType.Income, Payee: "Cousin", CategoryId: family, TowardCategoryId: utilities)), "Kat");
+        var view = await ViewAsync();
+        Assert.Equal((380m, 380m), (view.SetAside, view.Budget.SetAside.Single().Remaining));
+
+        // The category can be merged, and not deleted while it's used for this.
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.DeleteCategoryAsync(utilities));
+        var power = await setup.SaveCategoryAsync(null, "Power", isIncome: false);
+        await setup.MergeCategoryAsync(utilities, power);
+        Assert.Equal("Power", (await ViewAsync()).Budget.SetAside.Single().Category.Name);
+    }
+
+    [Fact]
+    public async Task A_transfer_can_be_set_aside_for_an_expense_category()
+    {
+        await ConnectAsync();
+        var undo = await spending.SaveAsync(new(null, null, MoneyType.Transfer, D("2026-12-20"), 140, savings, checking, TowardId: utilities), "Kat");
+        Assert.Equal(140, (await ViewAsync()).Budget.SetAside.Single().Added);
+        await spending.UndoAsync(undo);
+        Assert.Empty((await ViewAsync()).Budget.SetAside);
+    }
 }

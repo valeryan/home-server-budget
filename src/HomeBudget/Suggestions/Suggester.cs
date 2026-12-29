@@ -23,9 +23,10 @@ public enum SuggestedBy
 /// <summary>What something from the bank probably was, and the rule that would say so next time. Nothing happens until a person agrees.</summary>
 /// <param name="Due">The bill, income or transfer it seems to settle.</param>
 /// <param name="Other">For a transfer, the other account.</param>
+/// <param name="Toward">For money coming in, the expense category it will be spent on.</param>
 public partial record Suggestion(
     Pattern Pattern, SuggestedBy By, MoneyType Type, string Reason, string? Payee = null, Category? Category = null,
-    RecurringItem? Fund = null, Occurrence? Due = null, Account? Other = null)
+    RecurringItem? Fund = null, Occurrence? Due = null, Account? Other = null, Category? Toward = null)
 {
     /// <summary>It settles something that is planned on another account, so no rule can say so next time.</summary>
     public bool IsElsewhere => !Pattern.IsMoneyIn && Due is { Item.FromAccountId: { } planned } && planned != Pattern.Account.Id;
@@ -34,6 +35,9 @@ public partial record Suggestion(
     /// <summary>For a transfer, where the money goes.</summary>
     public Account? To => Type != MoneyType.Transfer ? null : Pattern.IsMoneyIn ? Pattern.Account : Other;
     public bool IsPayment => To?.IsDebt == true;
+
+    /// <summary>Money back for something that was bought, so it's in an expense category.</summary>
+    public bool IsRefund => Type == MoneyType.Income && Category is { IsIncome: false };
 
     public bool IsComplete => Type == MoneyType.Transfer ? Other is not null : Category is not null;
 
@@ -44,11 +48,11 @@ public partial record Suggestion(
     private static partial Regex ManyThings();
 
     public RuleForm Rule => new(Due?.Item.Name ?? Payee, Pattern.Text.Length > 200 ? Pattern.Text[..200] : Pattern.Text, Type, Pattern.Smallest, Pattern.Largest,
-        Payee, Category?.Id, Due?.Item.Id, Fund?.Id, Due is null ? Other?.Id : null);
+        Payee, Category?.Id, Due?.Item.Id, Fund?.Id, Due is null ? Other?.Id : null, Toward?.Id);
 
     public TransactionForm For(BankTransaction bank, bool asRule) => new(null, bank.Id, Type, bank.Date, null,
         bank.IsMoneyIn ? Other?.Id : bank.BankAccount.AccountId, bank.IsMoneyIn ? bank.BankAccount.AccountId : Other?.Id,
-        Payee, Category?.Id, Fund?.Id, Due?.Item.Id, Due?.Scheduled, Rule: asRule ? Rule : null);
+        Payee, Category?.Id, Fund?.Id, Due?.Item.Id, Due?.Scheduled, Rule: asRule ? Rule : null, TowardId: Toward?.Id);
 }
 
 /// <summary>Puts together what the history shows, what people said before and what the AI thinks.</summary>
@@ -88,8 +92,14 @@ public class Suggester
         if (LastTime(pattern) is { } before)
         {
             return new(pattern, SuggestedBy.LastTime, type, $"You sorted one like it this way on {Show.Day(before.Date)}. {pattern.Reason}",
-                before.Payee?.Name, before.Lines[0].Category, before.Lines[0].SpendingFund is { } fund && IsOpen(fund, pattern) ? fund : null);
+                before.Payee?.Name, before.Lines[0].Category, before.Lines[0].SpendingFund is { } fund && IsOpen(fund, pattern) ? fund : null,
+                Toward: before.Lines[0].TowardCategory is { IsRetired: false } toward ? toward : null);
         }
+
+        // A store that sends money back is refunding what was bought there.
+        if (pattern.IsMoneyIn && pattern.Rhythm is null && All.FirstOrDefault(other => !other.IsMoneyIn && other.Other is null && other.Text == pattern.Text && other.Account == pattern.Account) is { } purchases
+            && For(purchases) is { Category: not null } bought)
+            return new(pattern, SuggestedBy.Pattern, type, $"You've bought things there, so it looks like a refund. {pattern.Reason}", bought.Payee, bought.Category, bought.Fund);
 
         var label = LabelFor(pattern);
         var name = label?.Payee ?? Tidy(pattern.Last.Payee);
@@ -126,7 +136,7 @@ public class Suggester
 
     private static Suggestion Settling(Suggestion suggestion, Occurrence due) => suggestion with
     {
-        By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Fund = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
+        By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Fund = null, Toward = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
         Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}{(due.Item.FromAccount is { } planned && !suggestion.Pattern.IsMoneyIn && planned != suggestion.Pattern.Account ? $", which you planned to pay from {planned.Name}" : "")}. {suggestion.Pattern.Reason}",
     };
 

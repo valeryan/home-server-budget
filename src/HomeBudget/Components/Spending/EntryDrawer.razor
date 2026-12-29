@@ -35,7 +35,7 @@
     {
         @if (Due is null && settled is null)
         {
-            <Choice Label="Type" T="MoneyType" Value="type" ValueChanged="ChangeType" Options="Types" />
+            <Choice Label="Type" T="(MoneyType, bool)" Value="(type, isRefund)" ValueChanged="ChangeType" Options="Types" />
         }
         @if (planned is { } budgeted)
         {
@@ -91,31 +91,29 @@
 
         @if (lines is null)
         {
-            @if (Due is null && funds.Count + intoFunds.Count + due.Count > 0)
+            @if (Due is null && funds.Count + intoFunds.Count + aims.Count + due.Count > 0)
             {
                 <div class="fd">
-                    <label for="link">@(IsTransfer ? "Counts toward (optional)" : type == MoneyType.Income ? "Recurring item (optional)" : "Recurring item or fund")</label>
+                    <label for="link">Counts toward (optional)</label>
                     <select id="link" class="in" value="@link" @onchange="change => ChangeLink((string?)change.Value ?? string.Empty)">
                         <option value="">@(IsTransfer ? IsPayment ? "Nothing, just a payment" : "Nothing, just moving money" : "None")</option>
-                        @if (funds.Count > 0) { <optgroup label="@(type == MoneyType.Income ? "Give back to a spending fund" : IsTransfer ? "Take it out of a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
+                        @if (funds.Count > 0) { <optgroup label="@(isRefund ? "Give it back to a spending fund" : IsIncome ? "Put it into a spending fund" : IsTransfer ? "Take it out of a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
                         @if (intoFunds.Count > 0) { <optgroup label="Add it to a spending fund">@foreach (var fund in intoFunds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
+                        @if (aims.Count > 0) { <optgroup label="Set it aside for an expense category">@foreach (var aim in aims) { <option value="c@(aim.Id)">@aim.Name</option> }</optgroup> }
                         @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)@(IsElsewhere(one) ? $", planned from {one.Item.FromAccount?.Name}" : "")</option> }</optgroup> }
                     </select>
-                    @if (intoFunds.Exists(fund => $"l{fund.Id}" == link)) { <span class="sm mut">That fund has this much more to spend in this budget.</span> }
+                    @if (link.StartsWith('l') && (IsIncome || intoFunds.Exists(fund => $"l{fund.Id}" == link))) { <span class="sm mut">That fund has this much more to spend in this budget.</span> }
+                    else if (link.StartsWith('c')) { <span class="sm mut">It's set aside to spend on that in this budget@(IsTransfer ? "." : ", so it isn't counted as ordinary income.")</span> }
+                    else if (link.StartsWith('l') && isRefund) { <span class="sm mut">This comes off what you spent from that fund.</span> }
                 </div>
             }
             @if (!IsTransfer)
             {
                 <div class="fd">
-                    <label for="category">Category</label>
+                    <label for="category">@(isRefund ? "Refund for" : "Category")</label>
                     <select id="category" class="in" value="@categoryId" @onchange="change => ChangeCategory(Id(change.Value))">
                         <option value="">Choose one</option>
-                        @if (type == MoneyType.Income || fromId is null)
-                        {
-                            <optgroup label="Income">@CategoryOptions(true)</optgroup>
-                            <optgroup label="Money back for">@CategoryOptions(false)</optgroup>
-                        }
-                        else { @CategoryOptions(false) }
+                        @CategoryOptions(IsIncome)
                     </select>
                 </div>
             }
@@ -260,7 +258,8 @@
     [Parameter] public EventCallback OnPlan { get; set; }
     [Parameter] public EventCallback<(string Message, Undo Undo)> OnDone { get; set; }
 
-    private static readonly (MoneyType, string)[] Types = [(MoneyType.Expense, "Expense"), (MoneyType.Income, "Income"), (MoneyType.Transfer, "Payment or transfer")];
+    private static readonly ((MoneyType, bool IsRefund), string)[] Types =
+        [((MoneyType.Expense, false), "Expense"), ((MoneyType.Income, false), "Income"), ((MoneyType.Income, true), "Refund"), ((MoneyType.Transfer, false), "Payment or transfer")];
 
     private string title = "", subtitle = "";
     private string? problem;
@@ -269,6 +268,9 @@
     private Occurrence? settled;
 
     private MoneyType type;
+
+    /// <summary>Money back for something that was bought. It has an expense category, which is how it's told from income.</summary>
+    private bool isRefund;
     private decimal? amount, tax;
     private DateOnly? date;
     private int? fromId, toId, categoryId, sameId, inBankId;
@@ -281,6 +283,9 @@
 
     /// <summary>For a transfer, the funds on the account it goes to. Moving money in can give one of them more.</summary>
     private List<RecurringItem> intoFunds = [];
+
+    /// <summary>For money coming in, the expense categories it can be set aside for. One that has a fund goes through the fund.</summary>
+    private List<Category> aims = [];
     private List<Occurrence> due = [];
     private List<Transaction> waiting = [];
     private List<BankTransaction> unmatched = [];
@@ -291,6 +296,7 @@
     private RulePreview? preview;
 
     private bool IsTransfer => type == MoneyType.Transfer && fromId is not null && toId is not null;
+    private bool IsIncome => !isRefund && (type == MoneyType.Income || type == MoneyType.Transfer && fromId is null);
     private bool IsPayment => IsTransfer && Data.Accounts.Find(a => a.Id == toId)?.IsDebt == true;
     private bool CanBeRule => linked is not null && lines is null && !(chosen?.Item is { FromAccountId: { } on } && on != fromId);
     private (bool, string)[] Reach => [(false, "Just this one"), (true, "Future ones too")];
@@ -298,7 +304,7 @@
     /// <summary>The rule that sorted this already does what is chosen here, so there is nothing to ask.</summary>
     private bool RuleAgrees => linked?.Rule is { IsOff: false } rule && Rule is var wanted && Transaction is not null && rule.Type == wanted.Type
         && (IsTransfer || string.IsNullOrWhiteSpace(wanted.Payee) || string.Equals(PayeeOf(rule), wanted.Payee.Trim(), StringComparison.OrdinalIgnoreCase))
-        && (IsTransfer && wanted.SpendingFundId is null || rule.CategoryId == wanted.CategoryId) && rule.SpendingFundId == wanted.SpendingFundId && rule.RecurringItemId == wanted.RecurringItemId
+        && (IsTransfer && wanted.SpendingFundId is null || rule.CategoryId == wanted.CategoryId) && rule.SpendingFundId == wanted.SpendingFundId && rule.TowardCategoryId == wanted.TowardCategoryId && rule.RecurringItemId == wanted.RecurringItemId
         && (rule.RecurringItemId is not null || rule.OtherAccountId == wanted.OtherAccountId)
         && !showRule;
 
@@ -330,7 +336,8 @@
             isOverdue = SpendingData.IsOverdue(t, View.Account);
             categoryId = t.Lines.FirstOrDefault()?.CategoryId;
             if (t is { RecurringItem: { } item, Scheduled: { } scheduled }) settled = Occurrences.At(item, Data.Book.CalendarFor(item), scheduled);
-            link = settled is not null ? Key(settled) : t.Lines is [{ SpendingFundId: { } fund }] ? $"l{fund}" : "";
+            isRefund = t.IsRefund;
+            link = settled is not null ? Key(settled) : t.Lines is [{ SpendingFundId: { } fund }] ? $"l{fund}" : t.Lines is [{ TowardCategoryId: { } aim }] ? $"c{aim}" : "";
             if (t.Lines.Count > 1)
             {
                 tax = t.Lines.Sum(line => line.Tax ?? 0);
@@ -353,8 +360,8 @@
             if (bank.IsMoneyIn) (fromId, toId) = (null, View.Account.Id);
             if (Suggestion is { By: not SuggestedBy.Nobody } filled)
             {
-                (type, payee, categoryId) = (filled.Type, filled.Payee ?? payee, filled.Category?.Id);
-                link = filled.Due is { } settles ? Key(settles) : filled.Fund is { } fund ? $"l{fund.Id}" : "";
+                (type, isRefund, payee, categoryId) = (filled.Type, filled.IsRefund, filled.Payee ?? payee, filled.Category?.Id);
+                link = filled.Due is { } settles ? Key(settles) : filled.Fund is { } fund ? $"l{fund.Id}" : filled.Toward is { } aim ? $"c{aim.Id}" : "";
                 if (type == MoneyType.Transfer) (fromId, toId) = bank.IsMoneyIn ? (filled.Other?.Id, (int?)View.Account.Id) : (View.Account.Id, filled.Other?.Id);
             }
             waiting = [.. Data.Waiting(bank, 30)];
@@ -400,15 +407,20 @@
         List<RecurringItem> FundsOn(int? id) => [.. Data.Items.Where(i => i.Kind == ItemKind.SpendingFund && i.FromAccountId == id && (i.EndsOn is null || i.EndsOn >= day || used.Contains(i.Id)))];
         funds = FundsOn(account);
         intoFunds = IsTransfer && toId != account ? FundsOn(toId) : [];
-        due = [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.TakesFrom(type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId))
+        var receives = (IsIncome || IsTransfer && !IsPayment) && Data.Budgeted.Exists(a => a.Id == toId);
+        aims = !receives ? [] : [.. Data.Categories.Where(c => !c.IsIncome && ($"c{c.Id}" == link || !c.IsRetired && !funds.Concat(intoFunds).Any(fund => fund.FromAccountId == toId && fund.Covers(c.Id))))];
+        due = isRefund ? [] : [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.TakesFrom(type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId))
             .SelectMany(i => Data.Open(i, day, 35)).OrderBy(one => IsElsewhere(one)).ThenBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
         if (settled is not null && !due.Exists(one => Key(one) == Key(settled)) && settled.Item.TakesFrom(fromId, toId)) due.Insert(0, settled);
-        if (link.Length > 0 && Due is null && !funds.Concat(intoFunds).Any(fund => $"l{fund.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
+        if (link.Length > 0 && Due is null && !funds.Concat(intoFunds).Any(fund => $"l{fund.Id}" == link) && !aims.Exists(aim => $"c{aim.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
+        // Income and expenses each have their own categories.
+        if (!IsTransfer && Data.Categories.Find(c => c.Id == categoryId) is { } category && category.IsIncome != IsIncome) categoryId = null;
     }
 
-    private Task ChangeType(MoneyType next)
+    private Task ChangeType((MoneyType, bool) choice)
     {
-        type = next;
+        (type, isRefund) = choice;
+        var next = type;
         int? account = linked?.BankAccount.AccountId ?? View.Account.Id;
         (fromId, toId) = next switch
         {
@@ -431,7 +443,7 @@
         var item = chosen?.Item ?? funds.Concat(intoFunds).FirstOrDefault(fund => $"l{fund.Id}" == link);
         if (item is not null)
         {
-            if (item.Kind != ItemKind.SpendingFund || !item.Covers(categoryId)) categoryId = item.CategoryId ?? categoryId;
+            if (item.Kind != ItemKind.SpendingFund || !IsIncome && !item.Covers(categoryId)) categoryId = item.CategoryId ?? categoryId;
             if (Bank is null && string.IsNullOrWhiteSpace(payee)) payee = item.Payee?.Name;
             if (Bank is not null && item.Payee is not null) payee = item.Payee.Name;
         }
@@ -442,7 +454,7 @@
     {
         categoryId = id;
         // A bill keeps its place. Otherwise the category's own fund is nearly always the right one.
-        if (Due is not null || link.StartsWith('o') || type == MoneyType.Income) return;
+        if (Due is not null || link.StartsWith('o') || IsIncome) return;
         link = funds.Where(fund => fund.Covers(id)).ToList() is [var only] ? $"l{only.Id}" : "";
     }
 
@@ -463,13 +475,15 @@
         (null, { } high) => $", up to {Show.Money(high)}",
     };
 
+    private int? Toward => link.StartsWith('c') ? Id(link[1..]) : null;
+
     private RuleForm Rule
     {
         get
         {
             var ends = IsTransfer ? MoneyType.Transfer : fromId is null || type == MoneyType.Income ? MoneyType.Income : MoneyType.Expense;
             return new(ruleName, contains, ends, smallest, largest, IsTransfer ? null : payee, categoryId, chosen?.Item.Id,
-                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null);
+                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, Toward);
         }
     }
 
@@ -489,7 +503,7 @@
                 categoryId, lines is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
                 lines?.Select(line => new LineForm(line.Name, line.Price, line.IsTaxed,
                     line.Toward.StartsWith('c') ? Id(line.Toward[1..]) : null, line.Toward.StartsWith('l') ? Id(line.Toward[1..]) : null)).ToList(),
-                tax, useNext && planned is not null && amount != planned ? amount : null, isRule ? Rule : null), user);
+                tax, useNext && planned is not null && amount != planned ? amount : null, isRule ? Rule : null, lines is null ? Toward : null), user);
         }, isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.");
     }
 

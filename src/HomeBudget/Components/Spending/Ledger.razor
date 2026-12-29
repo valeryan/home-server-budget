@@ -133,7 +133,7 @@
         @if (Search.Length == 0 && State is null && View.LeftToSpend > 0)
         {
             <div class="lg ob">
-                <span><b>Spending funds</b><span class="sm mut">Still set aside, for any day until @Show.Day(View.Period.End)</span></span>
+                <span><b>Still to spend</b><span class="sm mut">What you set aside, for any day until @Show.Day(View.Period.End)</span></span>
                 <span class="hp"></span><span class="hp"></span><span class="hp"></span>
                 <span class="r am mut">@Show.Money(View.LeftToSpend)</span><span class="hp"></span>
             </div>

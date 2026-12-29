@@ -61,6 +61,16 @@ public class Transaction
     /// <summary>Money going into a debt pays it down. Between other accounts it's only moved.</summary>
     public bool IsPayment => IsTransfer && ToAccount?.IsDebt == true;
 
+    /// <summary>
+    /// Whether a line sets money that came into an account aside for a fund or an expense category. Income and money
+    /// moved in can. A refund is in an expense category itself, and only takes something off what was spent.
+    /// </summary>
+    public bool SetsAside(SplitLine line, int accountId) => ToAccountId == accountId
+        && (line.TowardCategoryId is not null || line.SpendingFundId is not null && (IsTransfer || line.Category is { IsIncome: true }));
+
+    /// <summary>Money coming back for something that was bought, rather than money earned.</summary>
+    public bool IsRefund => FromAccountId is null && Lines.Exists(line => line.Category is { IsIncome: false });
+
     public BankTransaction? InBank(int accountId) => BankTransactions.Find(bank => bank.BankAccount.AccountId == accountId);
 
     /// <summary>Changes the amount and keeps the lines adding up to it, each with the share it had.</summary>
@@ -93,7 +103,11 @@ public class SplitLine
     public int? CategoryId { get; set; }
     public Category? Category { get; set; }
 
-    /// <summary>The spending fund it uses up, if any.</summary>
+    /// <summary>The spending fund it uses up or adds to, if any.</summary>
     public int? SpendingFundId { get; set; }
     public RecurringItem? SpendingFund { get; set; }
+
+    /// <summary>For money coming in, the expense category it will be spent on. Null if it goes into a fund or isn't for anything yet.</summary>
+    public int? TowardCategoryId { get; set; }
+    public Category? TowardCategory { get; set; }
 }

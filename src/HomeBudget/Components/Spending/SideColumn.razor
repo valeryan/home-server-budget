@@ -46,7 +46,7 @@
     {
         <section class="card">
             <h2>Categories</h2>
-            <CategoryTotals Totals="categories" />
+            <CategoryTotals Totals="categories" OnOpen="OnCategory" />
         </section>
     }
 </aside>
@@ -56,5 +56,6 @@
     [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
     [Parameter] public bool IsBusy { get; set; }
     [Parameter] public EventCallback<BudgetLine> OnOpen { get; set; }
+    [Parameter] public EventCallback<CategoryTotal> OnCategory { get; set; }
     [Parameter] public EventCallback<(BudgetLine Line, decimal Amount)> OnPlan { get; set; }
 }

@@ -1,0 +1,17 @@
+@* Where the money for a category came from and what it went to. *@
+<Drawer Title="@Total.Name" Subtitle="@($"Category, {Show.Period(View.Period)}")" OnClose="OnClose">
+    <div class="vs">
+        <div><span class="lb">Planned</span><div class="num">@Show.Money(Total.Planned)</div></div>
+        <div><span class="lb">Spent</span><div class="num">@Show.Money(Total.Spent)</div></div>
+        <p class="@(Total.Spent > Total.Planned ? "neg" : "pos")">@(Total.Spent == Total.Planned ? "On budget" : $"{Show.Money(Math.Abs(Total.Planned - Total.Spent))} {(Total.Spent > Total.Planned ? "over" : "left")}")</p>
+    </div>
+    <EntryParts Parts="View.PartsOf(Total.Name)" AccountId="View.Account.Id" OnOpen="OnOpen" />
+    <p class="sm mut">To set money aside for a category, open the income or transfer it came from and choose the category under "Counts toward".</p>
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter, EditorRequired] public CategoryTotal Total { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<Transaction> OnOpen { get; set; }
+}

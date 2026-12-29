@@ -508,6 +508,9 @@ namespace HomeBudget.Data.Migrations
                     b.Property<int?>("SpendingFundId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("TowardCategoryId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Type")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -523,6 +526,8 @@ namespace HomeBudget.Data.Migrations
                     b.HasIndex("RecurringItemId");
 
                     b.HasIndex("SpendingFundId");
+
+                    b.HasIndex("TowardCategoryId");
 
                     b.ToTable("Rules");
                 });
@@ -549,6 +554,9 @@ namespace HomeBudget.Data.Migrations
                     b.Property<long?>("Tax")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("TowardCategoryId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("TransactionId")
                         .HasColumnType("INTEGER");
 
@@ -557,6 +565,8 @@ namespace HomeBudget.Data.Migrations
                     b.HasIndex("CategoryId");
 
                     b.HasIndex("SpendingFundId");
+
+                    b.HasIndex("TowardCategoryId");
 
                     b.HasIndex("TransactionId");
 
@@ -911,6 +921,11 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("SpendingFundId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("HomeBudget.Data.Category", "TowardCategory")
+                        .WithMany()
+                        .HasForeignKey("TowardCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Category");
 
                     b.Navigation("OtherAccount");
@@ -920,6 +935,8 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("RecurringItem");
 
                     b.Navigation("SpendingFund");
+
+                    b.Navigation("TowardCategory");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.SplitLine", b =>
@@ -934,6 +951,11 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("SpendingFundId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("HomeBudget.Data.Category", "TowardCategory")
+                        .WithMany()
+                        .HasForeignKey("TowardCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("HomeBudget.Data.Transaction", null)
                         .WithMany("Lines")
                         .HasForeignKey("TransactionId")
@@ -943,6 +965,8 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("Category");
 
                     b.Navigation("SpendingFund");
+
+                    b.Navigation("TowardCategory");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.Transaction", b =>
