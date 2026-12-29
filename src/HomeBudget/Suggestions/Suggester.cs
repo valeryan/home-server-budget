@@ -147,7 +147,8 @@ public class Suggester
         return null;
     }
 
-    public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn ? null : labels.GetValueOrDefault(pattern.Text);
+    /// <summary>The AI can take "Internet Transfer" for an internet bill, so it has no say in what the bank calls a transfer to a numbered account.</summary>
+    public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn || RuleText.IsOwnMove(pattern.Last.Description) ? null : labels.GetValueOrDefault(pattern.Text);
 
     public Suggestion For(BankTransaction bank)
     {

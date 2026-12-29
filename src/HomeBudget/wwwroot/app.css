@@ -604,6 +604,7 @@ h3 { margin: 0; font-size: 17px; }
 .reconnect::backdrop { background: rgb(0 0 0 / .5); }
 
 @media (max-width: 720px) {
+    .nm { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .wrap { padding: 14px 16px 12px; gap: 16px; }
   main { gap: 16px; }
   .top { gap: 8px; }

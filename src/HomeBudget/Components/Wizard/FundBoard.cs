@@ -47,8 +47,11 @@ public class Place(string name, List<Draft> drafts)
     public int Times => drafts.Sum(draft => draft.Finding.Pattern.Seen.Count);
     public decimal Total => drafts.Sum(draft => draft.Finding.Pattern.Total);
 
-    /// <summary>A debt or an account that isn't connected here, so it isn't shopping. It only goes in a fund if someone says so.</summary>
-    public bool IsMove => !IsTransfer && drafts.TrueForAll(draft => draft.Finding.IsMove);
+    /// <summary>A debt or an account that isn't connected here, so it isn't shopping. It only goes in a fund if someone says so. The bank can write it several ways, and most of them decide.</summary>
+    public bool IsMove => !IsTransfer && drafts.Where(draft => draft.Finding.IsMove).Sum(Count) is > 0 and var moved
+        && moved >= drafts.Where(draft => !draft.Finding.IsMove && draft.CategoryId is not null).Sum(Count);
+
+    private static int Count(Draft draft) => draft.Finding.Pattern.Seen.Count;
 
     /// <summary>The service it was paid through, when nobody can tell what for.</summary>
     public string? Service => IsTransfer ? null : drafts[0].Finding.Suggestion.Service;

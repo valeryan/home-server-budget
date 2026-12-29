@@ -159,8 +159,10 @@ public class PatternTests
     [Fact]
     public void Another_policy_that_took_over_is_not_a_new_price()
     {
-        Sent("ACME INSURANCE", -350, Months(1, 7, 7));
+        Sent("ACME INSURANCE", -340, Months(1, 3, 7));
+        Sent("ACME INSURANCE", -350, Months(4, 7, 7));
         Sent("ACME INSURANCE", -110, Months(9, 12, 7));
+        Assert.Empty(new Findings(History(), checking).Everyday);
         var found = Listed();
         Assert.Equal([(110m, false, true), (350m, true, false)], found.Select(one => (one.Pattern.Usual, one.IsPast, one.IsLikely)).Order());
         Assert.Equal(121m, found.Single(one => !one.IsPast).Suggestion.Rule.LargestAmount);
@@ -297,6 +299,26 @@ public class PatternTests
         Assert.Equal(("PayPal", "PayPal", null), (rest.Service, rest.Payee, rest.Category));
         Assert.Null(RuleText.PaymentService("Movie Tickets", "PAYPAL *MOVIETICKETS"));
         Assert.Null(RuleText.PaymentService(null, "PAYPAL CREDIT PMT"));
+    }
+
+    [Fact]
+    public void A_transfer_to_an_account_that_is_not_here_is_not_an_internet_bill()
+    {
+        Sent("INTERNET TRANSFER TO : XXXX7777", -40, "2026-07-03", "2026-08-19");
+        labels.Add(new() { Text = "INTERNET TRANSFER TO : XXXX7777", Payee = "Internet", IsBill = true });
+        var found = new Findings(History(), checking);
+        Assert.Empty(found.Recurring);
+        Assert.Equal((true, null), (found.Everyday.Single().IsMove, found.Everyday.Single().Suggestion.Payee));
+    }
+
+    [Fact]
+    public void A_payment_plan_written_two_ways_is_still_a_debt()
+    {
+        Sent("PLANPAY 0412", -30, "2026-09-03", "2026-09-19", "2026-11-02");
+        Sent("PLANPAY LOANS 0412", -41, "2026-10-03");
+        labels.Add(new() { Text = "PLANPAY", Payee = "Planpay", CategoryId = 1, Category = new() { Id = 1, Name = "Debt Payments" } });
+        labels.Add(new() { Text = "PLANPAY LOANS", Payee = "Planpay", CategoryId = 2, Category = new() { Id = 2, Name = "Other" } });
+        Assert.True(new Place("Planpay", [.. new Findings(History(), checking).Everyday.Select(finding => new Draft(finding))]).IsMove);
     }
 
     [Fact]

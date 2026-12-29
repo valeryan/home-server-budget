@@ -136,7 +136,9 @@ public static class Patterns
         var steady = ByAmount(all.Seen).Select(group => TimedAlike(all with { Seen = group })).Where(part => part.Rhythm is not null).ToList();
         var groups = steady.Where(part => part.Seen.Count > 2).Select(part => part.Seen.ToList()).ToList();
         // Two monthly bills to one company can look like one that comes twice a month. One after the other, it's one bill with a new price.
-        var isAnother = Switched(all.Seen);
+        var switched = Switched(all.Seen);
+        if (switched > 0 && Halves(all, switched) is { } halves) return halves;
+        var isAnother = switched > 0;
         var isSeveral = isAnother || groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count
             && groups.Exists(one => groups.Exists(two => one != two && one[0].Date <= two[^1].Date && two[0].Date <= one[^1].Date));
         if (!isSeveral && Timed(all) is { Rhythm: not null } timed) return [timed];
@@ -223,12 +225,26 @@ public static class Patterns
     public static bool IsNowAndThen(IReadOnlyList<BankTransaction> seen) => seen.Count > 3 && AreAlike(seen.Select(bank => Math.Abs(bank.Amount)))
         && seen.Zip(seen.Skip(1), (one, next) => next.Date.DayNumber - one.Date.DayNumber).All(gap => gap is >= 12 and <= 50);
 
-    /// <summary>One steady amount took the place of a very different one, such as another policy with the same insurer. That's more than a new price.</summary>
-    private static bool Switched(IReadOnlyList<BankTransaction> seen)
+    /// <summary>One steady amount took the place of a very different one, such as another policy with the same insurer. That's more than a new price. Says where, or 0.</summary>
+    private static int Switched(IReadOnlyList<BankTransaction> seen)
     {
         var amounts = seen.Select(bank => Math.Abs(bank.Amount)).ToList();
-        return Enumerable.Range(2, Math.Max(0, amounts.Count - 3)).Any(i => AreAlike([amounts[i - 2], amounts[i - 1]]) && AreAlike([amounts[i], amounts[i + 1]])
+        return Enumerable.Range(2, Math.Max(0, amounts.Count - 3)).FirstOrDefault(i => AreAlike([amounts[i - 2], amounts[i - 1]]) && AreAlike([amounts[i], amounts[i + 1]])
             && Math.Abs(amounts[i] - amounts[i - 1]) > Math.Max(amounts[i], amounts[i - 1]) * MostChange);
+    }
+
+    /// <summary>What came before and after another bill took over, when both keep to a schedule. Small changes in the price stay with their own bill.</summary>
+    private static List<Pattern>? Halves(Pattern all, int at)
+    {
+        var (before, after) = (Timed(all with { Seen = [.. all.Seen.Take(at)] }), Timed(all with { Seen = [.. all.Seen.Skip(at)] }));
+        if (before.Rhythm is null || after.Rhythm is null || before.Run < before.Seen.Count || after.Run < after.Seen.Count) return null;
+        static (decimal Low, decimal High) Range(Pattern half, decimal part) => (decimal.Round(half.Seen.Min(b => Math.Abs(b.Amount)) * (1 - part), 2), decimal.Round(half.Seen.Max(b => Math.Abs(b.Amount)) * (1 + part), 2));
+        foreach (var part in new[] { 0.1m, 0 })
+        {
+            var (one, two) = (Range(before, part), Range(after, part));
+            if (one.High < two.Low || two.High < one.Low) return [before with { Smallest = one.Low, Largest = one.High }, after with { Smallest = two.Low, Largest = two.High }];
+        }
+        return null;
     }
 
     /// <summary>With its schedule. If one purchase only happens to cost almost the same, the ones with exactly one amount are tried without it.</summary>
