@@ -4,28 +4,16 @@ using HomeBudget.Rules;
 
 namespace HomeBudget.Data;
 
-/// <summary>A service that reads banks for the app.</summary>
-public enum BankService
-{
-    /// <summary>One connection reaches every bank someone added there.</summary>
-    SimpleFin,
-
-    /// <summary>One connection for each bank.</summary>
-    Plaid,
-}
-
-/// <summary>A link to a service that reads the bank.</summary>
+/// <summary>One bank that Plaid reads for the app.</summary>
 public class BankConnection
 {
     public int Id { get; set; }
 
-    public BankService Service { get; set; }
-
-    /// <summary>What the service needs to let us in, encrypted. Whoever has it can read every transaction.</summary>
+    /// <summary>What Plaid needs to let us in, encrypted. Whoever has it can read every transaction.</summary>
     [MaxLength(4000)]
     public required string ProtectedSecret { get; set; }
 
-    /// <summary>The banks it reaches, one on each line. Null if the service hasn't said.</summary>
+    /// <summary>The bank's name. Null if Plaid hasn't said. There can be several, one on each line.</summary>
     [MaxLength(500)]
     public string? BankNames { get; set; }
 
@@ -38,10 +26,6 @@ public class BankConnection
     [MaxLength(500)]
     public string? Problem { get; set; }
 
-    /// <summary>The service limits how often it can be asked in a day.</summary>
-    public DateOnly RequestDay { get; set; }
-    public int RequestCount { get; set; }
-
     /// <summary>Someone went through the accounts it reaches and moved on, so the setup guide can too.</summary>
     public bool AccountsChosen { get; set; }
 
@@ -51,12 +35,12 @@ public class BankConnection
     /// <summary>The last time it was checked, also if that didn't work.</summary>
     public DateTimeOffset? LastTried { get; set; }
 
-    /// <summary>The bank stopped letting the service in, and only a person can fix that.</summary>
+    /// <summary>The bank stopped letting Plaid in, and only a person can fix that.</summary>
     public bool NeedsSignIn { get; set; }
 
     /// <summary>Plaid's own name for the connection.</summary>
     [MaxLength(200)]
-    public string? ItemId { get; set; }
+    public required string ItemId { get; set; }
 
     /// <summary>How far Plaid's changes have been read.</summary>
     [MaxLength(1000)]
@@ -129,7 +113,7 @@ public partial class BankAccount
     public int? ConnectionId { get; set; }
     public BankConnection? Connection { get; set; }
 
-    /// <summary>What the service says it is, if it does.</summary>
+    /// <summary>What Plaid says it is. Null for one from before that.</summary>
     public AccountType? SaidType { get; set; }
 
     /// <summary>Everything up to its connection's cursor was brought in. Not so if it wasn't in use for a while.</summary>
@@ -176,6 +160,22 @@ public partial class BankAccount
         _ => AccountUse.Payoff,
     };
 
+    /// <summary>
+    /// Which one here this probably is under a new id. That happens when a bank is added again, or when Plaid can't match an
+    /// account up any more. Null if none or several could be. Only ever suggested, because names and digits can repeat.
+    /// </summary>
+    public BankAccount? LikelySame(IEnumerable<BankAccount> all)
+    {
+        if (AccountId is not null) return null;
+        var before = all.Where(CanReplace).ToList();
+        return before.Where(old => old.Name == Name).ToList() is [var named] ? named
+            : LastDigits is not null && before.Where(old => old.LastDigits == LastDigits && old.LikelyType == LikelyType).ToList() is [var alike] ? alike : null;
+    }
+
+    /// <summary>Whether this can take the place of one in use. A connection that still works keeps its own accounts, unless the same bank was added again.</summary>
+    public bool CanReplace(BankAccount old) => old.AccountId is not null && (old.IsMissing
+        || old.ConnectionId < ConnectionId && (old.Connection is { NeedsSignIn: true } || old.Connection?.BankNames is { } bank && bank == Connection?.BankNames));
+
     [GeneratedRegex(@"\s*\([Xx*•.\s-]*(?<end>\d{2,6})\)\s*$|\s+[Xx*•.]{2,}-?(?<end>\d{2,6})\s*$")]
     private static partial Regex HiddenNumber();
 
@@ -214,7 +214,7 @@ public class BankTransaction
     [MaxLength(500)]
     public required string Description { get; set; }
 
-    /// <summary>The service's guess at a tidy name for whoever was paid.</summary>
+    /// <summary>Plaid's guess at a tidy name for whoever was paid.</summary>
     [MaxLength(200)]
     public string? Payee { get; set; }
 

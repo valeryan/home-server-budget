@@ -7,10 +7,11 @@ using Microsoft.Data.Sqlite;
 
 namespace HomeBudget.Bank;
 
-/// <param name="Token">What lets the app in. Null once someone ended the connection, which still counts toward the trial.</param>
+/// <param name="Token">What lets the app in. Null once someone ended the connection, or if it was lost. Either way it still counts toward the trial.</param>
 /// <param name="From">Which sign-in it came from, so it's found again if the app stopped before the database had it.</param>
-/// <param name="IsEnded">Plaid doesn't know it any more.</param>
-public record KeptBank(string ItemId, string? Token, string? Bank, string? From = null, bool IsEnded = false);
+/// <param name="IsEnded">Someone ended it, or Plaid doesn't know it any more.</param>
+/// <param name="NotFor">The client ID of a Plaid account that it doesn't belong to.</param>
+public record KeptBank(string ItemId, string? Token, string? Bank, string? From = null, bool IsEnded = false, string? NotFor = null);
 
 /// <summary>
 /// Keeps every real bank connection in one encrypted file next to the database as well. A Plaid trial has 10 for good,
@@ -18,12 +19,13 @@ public record KeptBank(string ItemId, string? Token, string? Bank, string? From 
 /// </summary>
 public class PlaidVault(IConfiguration config, IDataProtectionProvider protection, HomeClock clock, ILogger<PlaidVault> log)
 {
+    public const string FileName = "plaid-connections.key";
+
     private bool isLogged;
 
     private readonly IDataProtector protector = protection.CreateProtector("Kept banks");
     private readonly Lock one = new();
-    private readonly string file = Path.Combine(
-        Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(config.GetConnectionString("Budget")).DataSource))!, "plaid-connections.key");
+    private readonly string file = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(config.GetConnectionString("Budget")).DataSource))!, FileName);
 
     public IReadOnlyList<KeptBank> Read()
     {
@@ -49,10 +51,16 @@ public class PlaidVault(IConfiguration config, IDataProtectionProvider protectio
     }
 
     /// <summary>The file in use first, then any that were put aside. Those may open again once the right keys are back.</summary>
-    private IEnumerable<string> Files() => new[] { file }.Where(File.Exists)
-        .Concat(Directory.GetFiles(Path.GetDirectoryName(file)!, $"{Path.GetFileName(file)}.*").Where(path => path != $"{file}.new").OrderDescending(StringComparer.Ordinal));
+    private IEnumerable<string> Files() => FilesIn(Path.GetDirectoryName(file)!);
 
-    private List<KeptBank> Open() => [.. Files().SelectMany(path => Open(path) ?? []).DistinctBy(bank => bank.ItemId)];
+    public static IEnumerable<string> FilesIn(string folder) => Directory.GetFiles(folder, $"{FileName}*")
+        .Where(path => !path.EndsWith(".new", StringComparison.Ordinal)).OrderBy(path => Path.GetFileName(path) != FileName).ThenByDescending(path => path, StringComparer.Ordinal);
+
+    /// <summary>Every file that opens, put together. A way in from an older one still counts if the newer one has none.</summary>
+    private List<KeptBank> Open() => [.. Files().SelectMany(path => Open(path) ?? []).GroupBy(bank => bank.ItemId).Select(same => same.First() with
+    {
+        Token = same.Select(bank => bank.Token).FirstOrDefault(token => token is not null), IsEnded = same.Any(bank => bank.IsEnded),
+    })];
 
     /// <summary>Null if this server's keys can't open it. It stays where it is, because the right keys may come back.</summary>
     private List<KeptBank>? Open(string path)

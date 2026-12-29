@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using HomeBudget.Bank;
 using HomeBudget.Budgeting;
 using HomeBudget.Backups;
+using HomeBudget.Cli;
 using HomeBudget.Connections;
 using HomeBudget.Data;
 using HomeBudget.Spending;
@@ -86,8 +87,8 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         services?.Dispose();
         services = new ServiceCollection().AddLogging().AddSingleton(config).AddSingleton(protection)
             .AddSingleton<TimeProvider>(time).AddSingleton<HomeClock>().AddSingleton<BudgetChanges>().AddSingleton<IDbContextFactory<BudgetDb>>(new Databases(this))
-            .AddSingleton(new Plaid(fake)).AddSingleton<PlaidVault>().AddSingleton<Secrets>().AddSingleton<BackupStore>().AddSingleton<IBankConnector, SimpleFin>()
-            .AddSingleton<BankSync>().AddSingleton<PlaidBanks>().AddSingleton<SetupStore>().AddSingleton<SpendingStore>().BuildServiceProvider();
+            .AddSingleton(new Plaid(fake)).AddSingleton<PlaidVault>().AddSingleton<Secrets>().AddSingleton<BackupStore>()
+            .AddSingleton<BankSync>().AddSingleton<StartOver>().AddSingleton<PlaidBanks>().AddSingleton<SetupStore>().AddSingleton<SpendingStore>().BuildServiceProvider();
         using var db = CreateDbContext();
         db.Database.Migrate();
     }
@@ -642,23 +643,84 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.True(SpendingData.IsOverdue(data.Transactions.Single(), data.Accounts.Single()));
     }
 
-    [Fact]
-    public async Task An_amount_the_bank_corrects_wins_counts_once_and_goes_back_to_review()
+    [Theory]
+    [InlineData("X")]
+    [InlineData("Y")]
+    public async Task An_amount_the_bank_corrects_wins_and_it_stays_matched(string id)
     {
         await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
         await RecordAsync("X");
-        await ChangeAsync(modified: Sent("X", "2026-12-21", "25", "MARKET 7"));
-        var data = await LoadAsync();
-        var (bank, recorded) = (data.Bank.Single(), data.Transactions.Single());
-        Assert.Equal((-25m, D("2026-12-21"), "MARKET 7", null), (bank.Amount, bank.Date, bank.Description, bank.TransactionId));
-        Assert.Equal((25m, 20m, 25m), (recorded.Amount, recorded.RecordedAmount, recorded.Lines.Single().Amount));
-        Assert.Equal(recorded, data.CountedAs(bank));
-        Assert.True(data.LooksLike(bank) == recorded);
+        // The same one, or one that took its place. The bank's balance has it either way, so ours has to agree at every step.
+        foreach (var amount in new[] { "25", "30" })
+        {
+            await (id == "X" ? ChangeAsync(modified: Sent("X", "2026-12-21", amount, "MARKET")) : ChangeAsync(added: Sent(id + amount, "2026-12-21", amount, "MARKET"), removed: Gone(amount == "25" ? "X" : "Y25")));
+            var data = await LoadAsync();
+            var (bank, recorded) = (data.Bank.Single(), data.Transactions.Single());
+            Assert.Equal((-decimal.Parse(amount), recorded.Id), (bank.Amount, bank.TransactionId));
+            Assert.Equal((-bank.Amount, 20m, -bank.Amount), (recorded.Amount, recorded.RecordedAmount, recorded.Lines.Single().Amount));
+            Assert.Equal(100.5m, Spent(data));
+        }
+    }
 
-        // Saying that it's the same one is all it takes.
-        await Get<SpendingStore>().LinkAsync(bank.Id, recorded.Id);
+    [Fact]
+    public async Task Money_that_went_the_other_way_after_all_goes_back_to_review()
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        await ChangeAsync(modified: Sent("X", "2026-12-20", "-20", "MARKET"));
+        var data = await LoadAsync();
+        Assert.Empty(data.Transactions);
+        Assert.Equal((20m, null, true), (data.Bank.Single().Amount, data.Bank.Single().TransactionId, data.Bank.Single().IsLeftToPeople));
+        Assert.Equal(100.5m, Spent(data));
+    }
+
+    private const string CheckingAndSavings = """
+        {"accounts":[{"account_id":"A","name":"Everyday","type":"depository","subtype":"checking","balances":{"current":100.5}},
+         {"account_id":"B","name":"Rainy day","type":"depository","subtype":"savings","balances":{"current":200}}]}
+        """;
+
+    [Fact]
+    public async Task A_transfer_follows_corrections_on_either_side()
+    {
+        await AddAsync(CheckingAndSavings);
+        await UseAsync("B", AccountUse.BalanceOnly);
+        await ChangeAsync(added: Sent("X", "2026-12-20", "20", "TO SAVINGS") + "," + Sent("Y", "2026-12-20", "-20", "FROM CHECKING", account: "B"));
+        var data = await LoadAsync();
+        int Ours(string name) => data.Accounts.Single(a => a.Name == name).Id;
+        await Get<SpendingStore>().SaveAsync(new(null, data.Bank.Single(b => b.ExternalId == "X").Id, MoneyType.Transfer, D("2026-12-20"), null, Ours("Everyday"), Ours("Rainy day")), "sam");
+        Assert.All((await LoadAsync()).Bank, bank => Assert.NotNull(bank.TransactionId));
+
+        foreach (var (first, second) in new[] { ("X", "Y"), ("Y", "X") })
+        {
+            var amount = first == "X" ? "25" : "30";
+            foreach (var side in new[] { first, second })
+            {
+                await ChangeAsync(modified: side == "X" ? Sent("X", "2026-12-20", amount, "TO SAVINGS") : Sent("Y", "2026-12-20", "-" + amount, "FROM CHECKING", account: "B"));
+                data = await LoadAsync();
+                Assert.Equal(decimal.Parse(amount), data.Transactions.Single().Amount);
+                Assert.All(data.Bank, bank => Assert.NotNull(bank.TransactionId));
+                Assert.Equal((100.5m, 200m), (data.Book.BalanceOn(data.Accounts.Single(a => a.Name == "Everyday"), D("2026-12-28")), data.Book.BalanceOn(data.Accounts.Single(a => a.Name == "Rainy day"), D("2026-12-28"))));
+            }
+        }
+
+        await ChangeAsync(modified: Sent("X", "2026-12-20", "-30", "TO SAVINGS"));
         data = await LoadAsync();
-        Assert.Equal(data.Transactions.Single().Id, data.Bank.Single().TransactionId);
+        Assert.Empty(data.Transactions);
+        Assert.All(data.Bank, bank => Assert.Null(bank.TransactionId));
+    }
+
+    [Fact]
+    public async Task What_a_rule_made_goes_when_the_bank_takes_it_back()
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        await using (var db = CreateDbContext()) await db.Transactions.ExecuteUpdateAsync(set => set.SetProperty(t => t.IsByHand, false));
+        await ChangeAsync(modified: Sent("X", "2026-12-20", "21", "MARKET"));
+        Assert.Equal((21m, null), ((await LoadAsync()).Transactions.Single().Amount, (await LoadAsync()).Transactions.Single().RecordedAmount));
+        await ChangeAsync(removed: Gone("X"));
+        var data = await LoadAsync();
+        Assert.Empty(data.Transactions);
+        Assert.Empty(data.Bank);
     }
 
     [Fact]
@@ -735,7 +797,7 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal((true, 0), (state.IsLocked, state.Used));
         await Assert.ThrowsAsync<SetupProblem>(() => Banks.DisconnectAsync(1));
         await KeysAsync();
-        Assert.Contains("can't be opened", (await Assert.ThrowsAsync<SetupProblem>(() => Banks.DisconnectAsync(1))).Message);
+        Assert.Contains("another encryption key", (await Assert.ThrowsAsync<SetupProblem>(() => Banks.DisconnectAsync(1))).Message);
 
         // Looking didn't move the file, so the right keys open it again.
         protection = before;
@@ -841,5 +903,208 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         fake.Says("/transactions/sync", Page(string.Join(',',
             One("1", """[{"name":"Some App","type":"payment_app"},{"name":"Acme","type":"income_source"}]"""), One("2", "[]"), One("3", "null")), "c1"));
         Assert.Equal(["Acme", null, null], (await Plaid.ReadAsync(Keys, "access-1", null)).Sent.Select(one => one.Transaction.Payee));
+    }
+
+    // Keeping every connection
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_bank_added_again_can_carry_on_the_same_account(bool isRenamed)
+    {
+        await AddAsync(history: Sent("T1", "2026-12-20", "20", "MARKET") + "," + Sent("T2", "2026-12-21", "9", "KIOSK"));
+        await RecordAsync("T1");
+        var ours = (await LoadAsync()).Accounts.Single().Id;
+        // The old connection stopped working and is still listed.
+        fake.Forgets("/item/get").Says("/item/get", """{"item":{"error":{"error_code":"ITEM_LOGIN_REQUIRED"}}}""");
+        await Assert.ThrowsAsync<SetupProblem>(Sync.CheckNowAsync);
+        fake.Forgets("/item/get", "/link/token/get", "/item/public_token/exchange", "/accounts/get", "/transactions/sync").Says("/item/get", Fine).Says("/link/token/get", Done("2")).Says("/item/public_token/exchange", Access("2"))
+            .Says("/accounts/get", Accounts.Replace("\"A\"", "\"X\"").Replace("Everyday", isRenamed ? "Main checking" : "Everyday"))
+            .Says("/transactions/sync", Page(Sent("N1", "2026-12-21", "20", "MARKET", account: "X") + "," + Sent("N2", "2026-12-21", "9", "KIOSK", account: "X") + "," + Sent("N3", "2026-12-26", "5", "CAFE", account: "X"), "n1"));
+        await Banks.StartAsync(false, null);
+        await Banks.PickUpAsync();
+
+        await using var db = CreateDbContext();
+        await db.BankConnections.LoadAsync();
+        var all = await db.BankAccounts.ToListAsync();
+        var added = all.Single(a => a.ExternalId == "X");
+        Assert.Equal(ours, added.LikelySame(all)?.AccountId);
+        await Sync.ChooseAsync(added.Id, AccountUse.Budgeted, ours);
+        await Sync.CheckAsync(added.ConnectionId!.Value);
+        var data = await LoadAsync();
+        Assert.Equal(ours, data.Accounts.Single().Id);
+        Assert.Equal(["N1", "N2", "N3"], data.Bank.Select(b => b.ExternalId).Order());
+        Assert.Equal(data.Transactions.Single().Id, data.Bank.Single(b => b.ExternalId == "N1").TransactionId);
+    }
+
+    [Fact]
+    public void An_account_is_only_taken_for_another_when_nothing_else_fits()
+    {
+        static BankAccount Has(int id, string name, bool isMissing = true) => new() { Id = id, ExternalId = $"{id}", Name = name, AccountId = id, IsMissing = isMissing };
+        var added = new BankAccount { ExternalId = "new", Name = "Main checking (1234)" };
+        Assert.Equal(1, added.LikelySame([Has(1, "Everyday (1234)"), Has(2, "Other (5678)")])?.Id);
+        Assert.Null(added.LikelySame([Has(1, "Everyday (1234)"), Has(2, "Other (1234)")]));
+        Assert.Null(added.LikelySame([Has(1, "Everyday (1234)", isMissing: false)]));
+        Assert.Null(added.LikelySame([Has(1, "Rainy day savings (1234)")]));
+    }
+
+    [Fact]
+    public async Task A_bank_removed_here_without_its_key_is_offered_once_both_keys_are_there()
+    {
+        // Each folder has its own key, and the last one has both, as after putting the old one back beside the new one.
+        IDataProtectionProvider In(string name) => DataProtectionProvider.Create(Directory.CreateDirectory(Path.Combine(folder, name)));
+        protection = In("first");
+        Restart();
+        await AddAsync();
+        protection = In("second");
+        Restart();
+        await KeysAsync();
+        var problem = await Assert.ThrowsAsync<SetupProblem>(Sync.CheckNowAsync);
+        Assert.Contains("Don't disconnect", problem.Message);
+        await Banks.RemoveHereAsync(1);
+        Assert.Empty((await Banks.FindAsync()).Kept);
+
+        foreach (var from in new[] { "first", "second" })
+            foreach (var key in Directory.GetFiles(Path.Combine(folder, from))) File.Copy(key, Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "both")).FullName, Path.GetFileName(key)));
+        protection = In("both");
+        Restart();
+        var state = await Banks.FindAsync();
+        Assert.Equal((1, "access-1"), (state.Used, Assert.Single(state.Kept).Token));
+    }
+
+    [Fact]
+    public async Task Banks_of_two_plaid_accounts_come_back_each_with_its_own_keys()
+    {
+        await AddAsync();
+        await AddSecondAsync();
+        file = "new.db";
+        Restart();
+        await KeysAsync();
+        fake.Forgets("/item/get").Refuses("/item/get", "INVALID_ACCESS_TOKEN", "INVALID_INPUT").Says("/item/get", Fine);
+        await Banks.UseKeptAsync();
+        Assert.Empty((await Banks.FindAsync()).Kept);
+        await Banks.SaveKeysAsync("another client", "its secret", false);
+        Assert.Equal("item-1", Assert.Single((await Banks.FindAsync()).Kept).ItemId);
+    }
+
+    [Fact]
+    public async Task Other_keys_wait_for_a_sign_in_that_failed_first_and_then_worked()
+    {
+        await KeysAsync();
+        fake.Says("/link/token/create", Started).Says("/link/token/get", """{"link_sessions":[{"finished_at":"2026-12-28T10:00:00Z","exit":{"error":{"error_code":"INSTITUTION_DOWN"}}}]}""");
+        await Banks.StartAsync(false, null);
+        await Banks.PickUpAsync();
+        Assert.NotNull(Assert.Single((await Banks.FindAsync()).Waiting).Problem);
+        time.Now = time.Now.AddMinutes(31);
+        fake.Forgets("/link/token/get").Says("/link/token/get", Done());
+        Assert.Contains("still being picked up", (await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("another", "another", false))).Message);
+    }
+
+    // Starting over, and moving to another copy
+
+    [Fact]
+    public async Task Starting_over_erases_the_budget_and_keeps_the_app_and_the_banks()
+    {
+        await AddAsync(history: Sent("T1", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("T1");
+        await using (var db = CreateDbContext())
+        {
+            var user = db.Users.Add(new("Pat")).Entity;
+            db.UserLogins.Add(new() { LoginProvider = "Google", ProviderKey = "1", UserId = user.Id });
+            db.ProfilePictures.Add(new() { UserId = user.Id, Content = [1], Type = "image/png" });
+            db.EmailConnections.Add(new() { Host = "mail", Address = "a", ProtectedPassword = "b" });
+            db.GoogleClients.Add(new() { ClientId = "a", ProtectedSecret = "b" });
+            db.DriveConnections.Add(new() { ProtectedToken = "a" });
+            db.RecoveryKeys.Add(new() { ProtectedKey = "a" });
+            db.Invites.Add(new() { TokenHash = "a", InvitedBy = "Pat" });
+            db.Receipts.Add(new() { BankTransactionId = (await db.BankTransactions.SingleAsync()).Id, Photo = new() { Content = [1] }, Lines = [new() { Name = "Milk", Category = await db.Categories.SingleAsync() }] });
+            db.InvestmentPlans.Add(new() { AccountId = (await db.Accounts.SingleAsync()).Id, Loans = [new() { Name = "Loan" }] });
+            await db.SaveChangesAsync();
+        }
+        Dictionary<string, long> Rows()
+        {
+            using var db = CreateDbContext();
+#pragma warning disable EF1002 // The names come from the model.
+            return db.Model.GetEntityTypes().Select(type => type.GetTableName()).OfType<string>().Distinct()
+                .ToDictionary(table => table, table => db.Database.SqlQueryRaw<long>($"SELECT COUNT(*) AS Value FROM \"{table}\"").Single());
+#pragma warning restore EF1002
+        }
+        var before = Rows();
+        await Get<StartOver>().RunAsync();
+
+        string[] stays = ["AspNetUsers", "AspNetUserLogins", "ProfilePictures", "EmailConnections", "GoogleClients", "DriveConnections", "RecoveryKeys", "Invites", "PlaidClients", "BankConnections"];
+        // The bank's accounts are read again, ready to choose from.
+        Assert.Equal([.. stays.Append("BankAccounts").Order()], Rows().Where(table => table.Value > 0).Select(table => table.Key).Order());
+        Assert.All(stays, table => Assert.Equal(before[table], Rows()[table]));
+        Assert.StartsWith("before-starting-over-", Path.GetFileName(Assert.Single(Directory.GetFiles(Path.Combine(folder, "backups")))));
+
+        // Using it again brings the whole history in, with the connection there was.
+        await UseAsync("A", AccountUse.Budgeted);
+        fake.Forgets("/transactions/sync").Says("/transactions/sync", Page(Sent("T1", "2026-12-20", "20", "MARKET"), "c9"));
+        await Sync.CheckNowAsync();
+        Assert.Null(fake.Asked[^1].Body["cursor"]);
+        Assert.Equal("T1", (await LoadAsync()).Bank.Single().ExternalId);
+        Assert.Single(fake.Asked, one => one.Path == "/item/public_token/exchange");
+    }
+
+    [Fact]
+    public async Task Nothing_is_erased_without_a_backup()
+    {
+        await AddAsync();
+        await File.WriteAllTextAsync(Path.Combine(folder, "backups"), "in the way");
+        Assert.Contains("Nothing was erased", (await Assert.ThrowsAsync<SetupProblem>(Get<StartOver>().RunAsync)).Message);
+        Assert.Single((await LoadAsync()).Accounts);
+    }
+
+    [Fact]
+    public async Task Another_copy_takes_over_the_banks_under_its_own_key()
+    {
+        // This copy, with its own key in its own folder.
+        var other = Directory.CreateDirectory(Path.Combine(folder, "other")).FullName;
+        IDataProtectionProvider KeysIn(string where) => new ServiceCollection().AddDataProtection().SetApplicationName("HomeBudget").PersistKeysToFileSystem(Directory.CreateDirectory(Path.Combine(where, "keys")))
+            .Services.BuildServiceProvider().GetRequiredService<IDataProtectionProvider>();
+        protection = KeysIn(folder);
+        Restart();
+        await AddAsync();
+        await AddSecondAsync();
+        foreach (var name in new[] { "budget.db", PlaidVault.FileName }) File.Move(Path.Combine(folder, name), Path.Combine(other, name));
+        Directory.Move(Path.Combine(folder, "keys"), Path.Combine(other, "keys"));
+        var before = Directory.GetFiles(other, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
+
+        protection = KeysIn(folder);
+        Restart();
+        Get<Secrets>().Protect("so it has a key");
+        var (output, was) = (new StringWriter(), Console.Out);
+        Console.SetOut(output);
+        try
+        {
+            Assert.Equal(0, await TakeBanksCommand.RunAsync(services, [other]));
+        }
+        finally
+        {
+            Console.SetOut(was);
+        }
+        Assert.Contains("2 banks", output.ToString());
+        Assert.DoesNotContain("access-", output.ToString());
+        Assert.DoesNotContain(Keys.Secret, output.ToString());
+        // Nothing in the other one changed, and its key didn't come along.
+        Assert.Equal(before.Keys.Order(), Directory.GetFiles(other, "*", SearchOption.AllDirectories).Order());
+        Assert.All(before, one => Assert.Equal(one.Value, File.ReadAllBytes(one.Key)));
+        Assert.Single(Directory.GetFiles(Path.Combine(folder, "keys")));
+
+        Restart();
+        var state = await Banks.FindAsync();
+        Assert.Equal((2, 2, Keys.ClientId), (state.Used, state.Kept.Count, state.Client!.ClientId));
+        Assert.Null(await Banks.UseKeptAsync());
+        Assert.Equal(2, (await LoadAsync()).Connections.Count);
+        Assert.Equal(2, fake.Asked.Count(one => one.Path == "/item/public_token/exchange"));
+        Assert.DoesNotContain(fake.Asked, one => one.Path == "/item/remove");
+
+        // Again changes nothing, and another Plaid account's keys aren't replaced.
+        Assert.Equal(0, await TakeBanksCommand.RunAsync(services, [other]));
+        Assert.Equal(2, (await Banks.FindAsync()).Used);
+        await using (var db = CreateDbContext()) await db.PlaidClients.ExecuteUpdateAsync(set => set.SetProperty(client => client.ClientId, "another"));
+        Assert.Equal(1, await TakeBanksCommand.RunAsync(services, [other]));
+        Assert.Equal(1, await TakeBanksCommand.RunAsync(services, [Path.Combine(folder, "nowhere")]));
     }
 }

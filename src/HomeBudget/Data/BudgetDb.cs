@@ -40,7 +40,6 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         // SQLite has no decimal type. Whole cents keep money exact and let the database add it up.
         configuration.Properties<decimal>().HaveConversion<CentsConverter>();
         configuration.Properties<AccountType>().HaveConversion<string>();
-        configuration.Properties<BankService>().HaveConversion<string>();
         configuration.Properties<AccountUse>().HaveConversion<string>();
         configuration.Properties<BudgetLength>().HaveConversion<string>();
         configuration.Properties<MoneyType>().HaveConversion<string>();

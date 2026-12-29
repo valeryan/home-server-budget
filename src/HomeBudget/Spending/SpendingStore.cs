@@ -217,6 +217,9 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         await undo.SaveAsync(db);
     });
 
+    /// <summary>For when the bank says that it went another way than what was recorded, for the caller to save.</summary>
+    public static Task TakeBackAsync(BudgetDb db, Transaction transaction) => RemoveAsync(db, transaction, Release(transaction));
+
     private static List<BankTransaction> Release(Transaction transaction)
     {
         var inBank = transaction.BankTransactions.ToList();

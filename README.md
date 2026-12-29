@@ -47,10 +47,16 @@ podman run --rm -v home-budget_data:/data --entrypoint sh localhost/home-budget 
 podman start home-budget
 ```
 
+### Start over
+
+Setup has a button that erases the budget: accounts, transactions, categories, payees, rules, receipts and what was entered
+about investments. Logins, email, Google, backups and the bank connections stay. It first makes a backup called
+`before-starting-over-...`, which the nightly cleanup never removes. To undo it, go back to that file as above.
+
 ### Restore from Google Drive
 
 It takes two things: a file from the "Home budget backups" folder in Google Drive, and the recovery key that was
-saved in a password manager. The file also holds `/data/keys`, so logins, the bank, email and Google all work again
+saved in a password manager. The file also holds `/data/keys` and the kept bank connections, so logins, the bank, email and Google all work again
 without setting them up. On a new server, first follow "Run it on the server" up to `podman-compose build`.
 
 ```sh
@@ -79,17 +85,14 @@ encrypted in the database and never shown.
 
 ## Bank sync
 
-Setup, Bank and accounts connects banks through [Plaid](https://plaid.com) with your own Plaid keys, or through
-[SimpleFIN](https://www.simplefin.org) with a setup token. Keys and links are kept encrypted and never shown. The key to
-them is in `/data/keys` and isn't part of the backups on the server, so after a restore without that folder the app asks for new ones.
+Setup, Bank and accounts connects banks through [Plaid](https://plaid.com) with your own Plaid keys. Keys and connections are kept encrypted and never shown. The key to
+them is in `/data/keys` and isn't part of the backups on the server, so keep that folder. Without it no bank can be opened.
 
-- The app checks every `Bank:CheckEvery` and when someone presses "Check now", up to `Bank:MostRequestsPerDay`.
-- What the bank sent is never edited. Money that nobody has explained still counts, and waits for review.
+- The app checks every `Bank:CheckEvery` and when someone presses "Check now".
+- What the bank sent is never edited here. When the bank corrects an amount, what was recorded follows it. Money that nobody has explained still counts, and waits for review.
 - Rules run from the top down and the first match wins. Without a rule or a person, nothing gets linked.
 - When the bank's amount differs from what was entered, the bank's amount is used and the line shows both.
 - Something recorded that the bank hasn't sent after 10 days goes to review.
-
-To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
 
 ### Plaid
 
@@ -97,17 +100,20 @@ To use another bank service, write another `IBankConnector` in `src/HomeBudget/B
 - A free trial connects 10 banks for good. Disconnecting doesn't give one back, and signing in again doesn't take one.
 - The way back in to each bank is also in `/data/plaid-connections.key`, encrypted, so an emptied database can use the same
   connections again. Keep that file and `/data/keys` together. Without both, every bank has to be connected as a new one.
+- Now and then a bank wants someone to sign in again. That keeps the connection, its accounts and their history.
+- A bank that's added from scratch gets new account ids. The page suggests which of your accounts each one is, and picking it
+  carries on with its history instead of bringing it in twice.
 - "Practice with made-up ones" uses Plaid's Sandbox secret and takes no connections. It's only offered while the budget is
   empty, so before the setup guide, and ending it erases everything but logins, email and Google.
 
-To try it beside the live app, with an empty database of its own, use a second checkout with an address of its own as `PLAID_HOST` in `.env`:
+To move the keys and connections to another copy of the app, stop both and let the new one read the old one's data folder:
 
 ```sh
-podman-compose -f docker-compose.plaid.yml up -d --build
-podman exec -it home-budget-plaid dotnet HomeBudget.dll create-user NAME
+podman run --rm -v home-budget_data:/data -v OLD_VOLUME:/from:ro localhost/home-budget take-banks /from
 ```
 
-Never delete that copy's volume while its banks are connected.
+They're encrypted again with the new copy's own key, and nothing secret is printed. Then start only the new copy and press
+"Use them again" under Setup, Bank and accounts. Never press Disconnect in the old one, because that ends a bank for both.
 
 ## Receipts
 

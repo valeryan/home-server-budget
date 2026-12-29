@@ -1,0 +1,40 @@
+@inherits SetupPage
+@inject StartOver Again
+
+@* Erases the budget and keeps the app's own setup. *@
+<section class="card row">
+    <span class="ico"><Icon Name="refresh" /></span>
+    <span class="grow"><b>Start over</b><span class="sm mut">Erases the budget so you can build it again. Logins, email, Google, backups and your bank connections stay.</span></span>
+    @if (!isAsking) { <button type="button" class="sec" @onclick="() => (isAsking, Done) = (true, null)">Start over</button> }
+</section>
+@if (isAsking)
+{
+    <section class="card" aria-labelledby="erase">
+        <div class="ch"><h2 id="erase">Erase the whole budget?</h2></div>
+        <p><b>This erases</b> every account, balance, budget, category, payee, rule and transaction, every receipt with its photo, and what you entered about a 401k, an HSA or a loan.</p>
+        <p class="gap"><b>This stays:</b> logins, email, Google, backups and the connections to your banks. The banks send their history again, up to a year. What only you entered doesn't come back.</p>
+        <p class="gap">A backup is made first and never cleaned up. Putting it back takes access to the server.</p>
+        <form class="add gap" @onsubmit="EraseAsync">
+            <label><span class="lb">Type "erase" to go on</span><input class="in" autocomplete="off" spellcheck="false" autocapitalize="off" @bind="typed" @bind:event="oninput" /></label>
+            <button type="submit" class="sec bad" disabled="@(IsSaving || !IsSure)">@(IsSaving ? "Erasing" : "Erase the budget")</button>
+            <button type="button" class="sec" disabled="@IsSaving" @onclick="() => (isAsking, typed, Problem) = (false, null, null)">Keep everything</button>
+        </form>
+    </section>
+}
+<Notice Problem="@Problem" Done="@Done" />
+
+@code {
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private bool isAsking;
+    private string? typed;
+
+    private bool IsSure => string.Equals(typed?.Trim(), "erase", StringComparison.OrdinalIgnoreCase);
+
+    private async Task EraseAsync()
+    {
+        if (!IsSure || !await TryAsync(Again.RunAsync, "The budget is erased. Open the setup guide to build it again.")) return;
+        (isAsking, typed) = (false, null);
+        await OnDone.InvokeAsync();
+    }
+}

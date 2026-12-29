@@ -12,11 +12,11 @@ namespace HomeBudget.Bank;
 
 /// <summary>Brings in what the bank has and runs the rules on it. One check at a time.</summary>
 public class BankSync(
-    IDbContextFactory<BudgetDb> databases, IBankConnector bank, Plaid plaid, Secrets secrets, IDataProtectionProvider protection, HomeClock clock,
-    BudgetChanges changes, IConfiguration config, ILogger<BankSync> log)
+    IDbContextFactory<BudgetDb> databases, Plaid plaid, Secrets secrets, IDataProtectionProvider protection, HomeClock clock,
+    BudgetChanges changes, ILogger<BankSync> log)
 {
-    /// <summary>Asked for again each time, because a bank can post something days late.</summary>
-    private const int OverlapDays = 14;
+    /// <summary>What happened in investment accounts is asked for again each time, because it can show up weeks late.</summary>
+    private const int DaysOfInvestments = 28;
 
     /// <summary>What Plaid sends for years back is more than the app has a use for.</summary>
     private const int DaysFromPlaid = 365;
@@ -27,35 +27,13 @@ public class BankSync(
     /// <summary>What a connection's secret is encrypted for.</summary>
     public const string Purpose = "Bank connection";
 
+    /// <summary>Never says to disconnect, because that ends a connection that works again once the right key is back.</summary>
+    public const string CannotOpen = "The app can't open this bank's connection, because it was saved with another encryption key. Put back the keys folder from before. Don't disconnect the bank, because adding it again takes a new connection.";
+
     private readonly IDataProtector protector = protection.CreateProtector(Purpose);
     private readonly SemaphoreSlim one = new(1, 1);
-    private readonly int mostPerDay = config.GetValue("Bank:MostRequestsPerDay", 20);
 
     public bool IsRunning => one.CurrentCount == 0;
-
-    /// <summary>Uses a new setup token, and finds out which accounts it reaches.</summary>
-    public Task ConnectAsync(string pasted) => OneAtATimeAsync(async () =>
-    {
-        if (string.IsNullOrWhiteSpace(pasted)) throw new BankProblem("Paste the setup token from SimpleFIN.");
-        var secret = await bank.ConnectAsync(pasted);
-
-        await using var db = await databases.CreateDbContextAsync();
-        if (await db.PlaidClients.AnyAsync(client => client.IsPractice)) throw new BankProblem("End practice first. That erases the made-up banks.");
-        var connection = await db.BankConnections.SingleOrDefaultAsync(c => c.Service == BankService.SimpleFin)
-            ?? db.BankConnections.Add(new BankConnection { ProtectedSecret = "", Added = clock.Now }).Entity;
-        connection.ProtectedSecret = protector.Protect(secret);
-        connection.Problem = null;
-        // Saved before anything else can go wrong, because the token can't be used twice.
-        await db.SaveChangesAsync();
-        try
-        {
-            await CheckAsync(db, connection);
-        }
-        catch (BankProblem problem)
-        {
-            throw new BankProblem($"The token worked and the connection is saved, so you don't need another one. The accounts couldn't be read yet, though. Press Check now in a few minutes. {problem.Message}");
-        }
-    });
 
     /// <summary>Checks every bank now, because someone asked. Says why if one can't be read, after trying the others.</summary>
     public Task CheckNowAsync() => OneAtATimeAsync(() => CheckAsync(_ => true));
@@ -197,7 +175,8 @@ public class BankSync(
         if (account.AccountId == accountId) return;
         if (accountId is not null && await db.BankAccounts.SingleOrDefaultAsync(a => a.AccountId == accountId) is { } before)
         {
-            if (!before.IsMissing || account.AccountId is not null) throw new BankProblem("That account is already connected to another one at the bank.");
+            await db.BankConnections.LoadAsync();
+            if (account.AccountId is not null || !account.CanReplace(before)) throw new BankProblem("That account is already connected to another one at the bank.");
             await using var all = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync() : null;
             db.BankAccounts.Remove(account);
             await db.SaveChangesAsync();
@@ -236,8 +215,7 @@ public class BankSync(
         try
         {
             connection.LastTried = clock.Now;
-            var feeds = connection.Service == BankService.Plaid ? [await ReadPlaidAsync(db, connection)] : await ReadAsync(db, connection);
-            await SaveAsync(db, connection, feeds);
+            await SaveAsync(db, connection, await ReadAsync(db, connection));
             log.LogInformation("Checked the bank");
         }
         catch (BankProblem problem)
@@ -256,36 +234,7 @@ public class BankSync(
             .SetProperty(c => c.LastTried, now).SetProperty(c => c.NeedsSignIn, needsSignIn));
     }
 
-    private async Task<List<BankFeed>> ReadAsync(BudgetDb db, BankConnection connection)
-    {
-        string secret;
-        try
-        {
-            secret = protector.Unprotect(connection.ProtectedSecret);
-        }
-        catch (CryptographicException)
-        {
-            // Happens after restoring a backup on another server, because the key isn't in the backup.
-            throw new BankProblem("The saved bank connection can't be opened. Connect again with a new setup token.");
-        }
-
-        var today = clock.Today;
-        var used = await db.BankAccounts.Where(a => a.Account != null && !a.Account.IsRetired).ToListAsync();
-        var oldest = today.AddDays(1 - bank.DaysOfHistory);
-        var start = used.Count == 0 ? today
-            : used.Min(a => a.LoadedThrough is { } loaded && loaded.AddDays(-OverlapDays) > oldest ? loaded.AddDays(-OverlapDays) : oldest);
-
-        var feeds = new List<BankFeed>();
-        for (var end = today.AddDays(1); start < end; start = start.AddDays(bank.DaysPerRequest))
-        {
-            await CountRequestAsync(db, connection, today);
-            var until = start.AddDays(bank.DaysPerRequest);
-            feeds.Add(await bank.ReadAsync(secret, start, until < end ? until : end));
-        }
-        return feeds;
-    }
-
-    private async Task<BankFeed> ReadPlaidAsync(BudgetDb db, BankConnection connection)
+    private async Task<BankFeed> ReadAsync(BudgetDb db, BankConnection connection)
     {
         PlaidKeys keys;
         string token;
@@ -296,7 +245,7 @@ public class BankSync(
         }
         catch (CryptographicException)
         {
-            throw new BankProblem("The saved bank connection can't be opened with this server's keys. Disconnect it, and add the bank again.");
+            throw new BankProblem(CannotOpen);
         }
         catch (SetupProblem problem)
         {
@@ -340,7 +289,7 @@ public class BankSync(
         {
             try
             {
-                var moves = await plaid.ReadInvestmentsAsync(keys, token, areAllPlans || isNew ? oldest : today.AddDays(-2 * OverlapDays), today);
+                var moves = await plaid.ReadInvestmentsAsync(keys, token, areAllPlans || isNew ? oldest : today.AddDays(-DaysOfInvestments), today);
                 sent.AddRange(moves);
                 // Plaid can start with only the last month, and doesn't say so.
                 isCollecting |= clock.Now - connection.Added < TimeSpan.FromMinutes(30) && !moves.Any(one => one.Transaction.Date < today.AddDays(-35));
@@ -383,22 +332,11 @@ public class BankSync(
         account.LastDigits is { Length: >= 2 and <= 6 } digits && digits.All(char.IsAsciiDigit) && !account.Name.Contains(digits, StringComparison.Ordinal)
             ? $"{(account.Name.Length > 180 ? account.Name[..180] : account.Name)} ({digits})" : account.Name;
 
-    private async Task CountRequestAsync(BudgetDb db, BankConnection connection, DateOnly today)
-    {
-        if (connection.RequestDay != today) (connection.RequestDay, connection.RequestCount) = (today, 0);
-        if (connection.RequestCount >= mostPerDay)
-            throw new BankProblem("The bank has been checked as often as SimpleFIN allows in a day. It will check again tomorrow.");
-        connection.RequestCount++;
-        await db.SaveChangesAsync();
-    }
-
-    private async Task SaveAsync(BudgetDb db, BankConnection connection, List<BankFeed> feeds)
+    private async Task SaveAsync(BudgetDb db, BankConnection connection, BankFeed feed)
     {
         await using var all = await db.Database.BeginTransactionAsync();
         var known = await db.BankAccounts.Include(a => a.Account).Where(a => a.ConnectionId == connection.Id || a.ConnectionId == null).ToDictionaryAsync(a => a.ExternalId);
-        var isCollecting = feeds.Exists(feed => feed.IsCollecting);
-        // The newest request comes last, so its balance is the one that stays.
-        foreach (var from in feeds.SelectMany(feed => feed.Accounts))
+        foreach (var from in feed.Accounts)
         {
             if (!known.TryGetValue(from.Id, out var account))
                 known[from.Id] = account = db.BankAccounts.Add(new BankAccount { ExternalId = from.Id, Name = from.Name }).Entity;
@@ -416,31 +354,24 @@ public class BankSync(
             if (from.IsLoaded || clock.Now - connection.Added > TimeSpan.FromDays(1)) account.LoadedThrough = clock.Today;
         }
 
-        // Only Plaid says what is gone, and corrects what it sent before.
-        var gone = feeds.Exists(feed => feed.Gone is not null) ? feeds.SelectMany(feed => feed.Gone ?? []).ToHashSet() : null;
-        foreach (var group in feeds.SelectMany(feed => feed.Accounts).GroupBy(from => from.Id))
+        var gone = feed.Gone.ToHashSet();
+        foreach (var from in feed.Accounts)
         {
-            var account = known[group.Key];
-            if (gone is not null)
-            {
-                await CorrectAsync(db, account, account.IsUsed ? [.. group.SelectMany(from => from.Transactions)] : [], gone, clock.Today.AddDays(1 - DaysFromPlaid));
-                await db.SaveChangesAsync();
-            }
-            if (account.IsUsed && group.All(from => from.IsRead))
-                await SaveTransactionsAsync(db, account, group.SelectMany(from => from.Transactions).DistinctBy(from => from.Id).ToList(), group.All(from => from.IsAll));
+            var account = known[from.Id];
+            await CorrectAsync(db, account, account.IsUsed ? from.Transactions : [], gone, clock.Today.AddDays(1 - DaysFromPlaid));
+            await db.SaveChangesAsync();
+            if (account.IsUsed && from.IsRead) await SaveTransactionsAsync(db, account, from.Transactions, from.IsAll);
         }
 
-        foreach (var account in known.Values.Where(a => a.Connection == connection)) account.IsMissing = feeds.All(feed => feed.Accounts.All(from => from.Id != account.ExternalId));
+        foreach (var account in known.Values.Where(a => a.Connection == connection)) account.IsMissing = feed.Accounts.All(from => from.Id != account.ExternalId);
         connection.LastChecked = clock.Now;
-        connection.IsCollecting = isCollecting;
-        var banks = string.Join('\n', feeds.SelectMany(feed => feed.Banks ?? []).Distinct());
+        connection.IsCollecting = feed.IsCollecting;
+        var banks = string.Join('\n', feed.Banks);
         if (banks.Length is > 0 and <= 500) connection.BankNames = banks;
-        var problems = feeds.SelectMany(feed => feed.Problems).Distinct().ToList();
+        var problems = feed.Problems.Distinct().ToList();
         var missing = known.Values.Where(a => a is { IsUsed: true, IsMissing: true } && a.Connection == connection).Select(a => a.Account!.Name).Order().ToList();
         if (missing.Count > 0)
-            problems.Add(connection.Service == BankService.Plaid
-                ? $"The bank didn't send {string.Join(", ", missing)}. If it wasn't shared, press Change accounts under Setup, Bank and accounts."
-                : $"The bank didn't send {string.Join(", ", missing)}. If you just connected with a new token, say which one each is under Setup, Bank and accounts.");
+            problems.Add($"The bank didn't send {string.Join(", ", missing)}. Look under Setup, Bank and accounts. If a new account there is the same one, say so. If it wasn't shared, press Change accounts.");
         var problem = string.Join(" ", problems);
         connection.Problem = problem.Length == 0 ? null : problem.Length > 500 ? problem[..500] : problem;
 
@@ -450,43 +381,58 @@ public class BankSync(
     }
 
     /// <summary>
-    /// A new connection can give the same transactions new ids. One that has no match by id takes the place of one we
-    /// had that the bank no longer sends, if the day, amount and wording are the same. Each takes one place, so two
-    /// real purchases that look identical stay two.
+    /// A new connection gives the same transactions new ids. One that has no match by id takes the place of one we had
+    /// that the bank no longer sends. The surest ones go first, and each takes one place, so two real purchases that look
+    /// identical stay two.
     /// </summary>
-    private static void KeepIds(List<BankFeedTransaction> sent, Dictionary<string, BankTransaction> had)
+    private static void KeepIds(IReadOnlyList<BankFeedTransaction> sent, Dictionary<string, BankTransaction> had, DateOnly since)
     {
         var ids = sent.Select(from => from.Id).ToHashSet();
-        var left = had.Values.Where(t => !t.IsPending && !ids.Contains(t.ExternalId))
-            .ToLookup(t => (t.Date, t.Amount, RuleText.Clean(t.Description))).ToDictionary(group => group.Key, group => new Queue<BankTransaction>(group.OrderBy(t => t.Id)));
-        foreach (var from in sent.Where(from => !from.IsPending && !had.ContainsKey(from.Id)).ToList())
+        var left = had.Values.Where(t => !t.IsPending && t.Date >= since && !ids.Contains(t.ExternalId)).OrderBy(t => t.Id).ToList();
+        var added = sent.Where(from => !from.IsPending && !had.ContainsKey(from.Id)).ToList();
+        foreach (var isLikely in Same)
         {
-            if (!left.TryGetValue((from.Date, from.Amount, RuleText.Clean(from.Description)), out var same) || !same.TryDequeue(out var kept)) continue;
-            had.Remove(kept.ExternalId);
-            kept.ExternalId = from.Id;
-            had[from.Id] = kept;
+            foreach (var old in left.ToList())
+            {
+                if (Nearest(added, old, isLikely) is not { } now) continue;
+                left.Remove(old);
+                added.Remove(now);
+                had.Remove(old.ExternalId);
+                old.ExternalId = now.Id;
+                had[now.Id] = old;
+            }
         }
     }
 
-    private static async Task SaveTransactionsAsync(BudgetDb db, BankAccount account, List<BankFeedTransaction> sent, bool isAll)
+    /// <summary>What makes two the same thing under another id, the surest first.</summary>
+    private static readonly Func<BankTransaction, BankFeedTransaction, bool>[] Same =
+    [
+        (old, now) => old.Amount == now.Amount && old.Date == now.Date && IsSameText(old, now),
+        (old, now) => old.Amount == now.Amount && IsSameText(old, now),
+        (old, now) => old.Amount == now.Amount && old.Date == now.Date,
+    ];
+
+    private static bool IsSameText(BankTransaction old, BankFeedTransaction now) => RuleText.Clean(old.Description) == RuleText.Clean(now.Description);
+
+    private static BankFeedTransaction? Nearest(List<BankFeedTransaction> added, BankTransaction old, Func<BankTransaction, BankFeedTransaction, bool> isLikely) =>
+        added.Where(from => SpendingData.Apart(from.Date, old.Date) <= Matcher.TransferDays && isLikely(old, from))
+            .OrderBy(from => SpendingData.Apart(from.Date, old.Date)).ThenBy(from => Math.Abs(from.Amount - old.Amount)).FirstOrDefault();
+
+    private static async Task SaveTransactionsAsync(BudgetDb db, BankAccount account, IReadOnlyList<BankFeedTransaction> sent, bool isAll)
     {
         var ids = sent.Select(from => from.Id).ToHashSet();
-        var since = sent.Count == 0 ? DateOnly.MaxValue : sent.Min(from => from.Date);
+        var since = sent.Count == 0 ? DateOnly.MaxValue : sent.Min(from => from.Date).AddDays(-Matcher.TransferDays);
         var had = await db.BankTransactions.Where(t => t.BankAccountId == account.Id && (t.IsPending || t.Date >= since || ids.Contains(t.ExternalId))).ToDictionaryAsync(t => t.ExternalId);
         // With only the changes, one that isn't sent again is still there, so a look-alike is another purchase.
-        if (isAll) KeepIds(sent, had);
+        if (isAll) KeepIds(sent, had, since);
         foreach (var from in sent)
         {
             if (!had.TryGetValue(from.Id, out var transaction))
             {
                 transaction = db.BankTransactions.Add(new BankTransaction { BankAccount = account, ExternalId = from.Id, Description = "" }).Entity;
             }
-            else if (!transaction.IsPending)
-            {
-                // Only the spacing between words can differ, from before that was kept.
-                if (RuleText.Clean(transaction.Description) == RuleText.Clean(from.Description)) transaction.Description = from.Description;
-                continue;
-            }
+            // Whatever changed about it was corrected already.
+            else if (!transaction.IsPending) continue;
             Fill(transaction, from);
         }
 
@@ -503,21 +449,21 @@ public class BankSync(
     /// its place, with everything that was recorded for it.
     /// </summary>
     /// <param name="oldest">Nothing before this day is sent, so nothing before it can be replaced.</param>
-    private static async Task CorrectAsync(BudgetDb db, BankAccount account, List<BankFeedTransaction> sent, HashSet<string> gone, DateOnly oldest)
+    private static async Task CorrectAsync(BudgetDb db, BankAccount account, IReadOnlyList<BankFeedTransaction> sent, HashSet<string> gone, DateOnly oldest)
     {
         if (sent.Count == 0 && gone.Count == 0) return;
         var posted = sent.Where(from => !from.IsPending).DistinctBy(from => from.Id).ToDictionary(from => from.Id);
         var ids = sent.Select(from => from.Id).ToHashSet();
         var had = (await db.BankTransactions.Where(t => t.BankAccountId == account.Id).Include(t => t.Receipts)
-            .Include(t => t.Transaction!.Lines).Include(t => t.Transaction!.BankTransactions).AsSplitQuery().ToListAsync()).ToDictionary(t => t.ExternalId);
+            .Include(t => t.Transaction!.Lines).Include(t => t.Transaction!.OwnReceipts)
+            .Include(t => t.Transaction!.BankTransactions).AsSplitQuery().ToListAsync()).ToDictionary(t => t.ExternalId);
 
         var lost = had.Values.Where(t => gone.Contains(t.ExternalId) && !ids.Contains(t.ExternalId) && t.Date >= oldest).ToList();
         var added = posted.Values.Where(from => !had.ContainsKey(from.Id)).ToList();
-        // The surest ones first.
+        // The bank said that these are gone, so one that is less alike can still be what they became.
         Func<BankTransaction, BankFeedTransaction, bool>[] likely =
         [
-            (old, now) => old.Amount == now.Amount && old.Date == now.Date && IsSameText(old, now),
-            (old, now) => old.Amount == now.Amount && IsSameText(old, now),
+            .. Same,
             (old, now) => old.Amount == now.Amount,
             (old, now) => Math.Sign(old.Amount) == Math.Sign(now.Amount) && IsSameText(old, now),
         ];
@@ -525,24 +471,30 @@ public class BankSync(
         {
             foreach (var old in lost.Where(t => !t.IsPending).OrderBy(t => t.Id).ToList())
             {
-                var now = added.Where(from => SpendingData.Apart(from.Date, old.Date) <= Matcher.TransferDays && isLikely(old, from)).MinBy(from => SpendingData.Apart(from.Date, old.Date));
-                if (now is null) continue;
+                if (Nearest(added, old, isLikely) is not { } now) continue;
                 lost.Remove(old);
                 added.Remove(now);
                 old.ExternalId = now.Id;
-                Correct(old, now);
+                await CorrectAsync(db, old, now);
             }
         }
 
         foreach (var transaction in had.Values.Where(t => !t.IsPending))
-            if (posted.TryGetValue(transaction.ExternalId, out var from)) Correct(transaction, from);
+            if (posted.TryGetValue(transaction.ExternalId, out var from)) await CorrectAsync(db, transaction, from);
 
         foreach (var old in lost)
         {
             if (old.Transaction is { } recorded)
             {
-                // It's waiting for the bank again, and goes to review if nothing comes.
                 recorded.BankTransactions.Remove(old);
+                // Nobody vouched for what a rule made, so without the bank there's nothing left of it.
+                if (recorded is { IsByHand: false, BankTransactions.Count: 0, OwnReceipts.Count: 0 } && old.Receipts.Count == 0)
+                {
+                    db.BankTransactions.Remove(old);
+                    db.Transactions.Remove(recorded);
+                    continue;
+                }
+                // The rest waits for the bank again, and goes to review if nothing comes.
                 if (recorded.BankTransactions.Count == 0 && recorded.RecordedAmount is { } entered)
                 {
                     recorded.ChangeAmount(entered);
@@ -552,26 +504,23 @@ public class BankSync(
             }
             db.BankTransactions.Remove(old);
         }
-
-        static bool IsSameText(BankTransaction old, BankFeedTransaction now) => RuleText.Clean(old.Description) == RuleText.Clean(now.Description);
     }
 
-    /// <summary>The bank's amount wins. If it's another one than before, someone has to agree that it's still the same thing.</summary>
-    private static void Correct(BankTransaction transaction, BankFeedTransaction from)
+    /// <summary>
+    /// The bank's amount wins, and it stays matched. If the money went the other way after all, what was recorded is wrong
+    /// and goes back to review.
+    /// </summary>
+    private static async Task CorrectAsync(BudgetDb db, BankTransaction transaction, BankFeedTransaction from)
     {
         if (transaction.Transaction is { } recorded && from.Amount != transaction.Amount)
         {
-            var (amount, isSameWay) = (Math.Abs(from.Amount), Math.Sign(from.Amount) == Math.Sign(transaction.Amount));
+            var amount = Math.Abs(from.Amount);
+            if (Math.Sign(from.Amount) != Math.Sign(transaction.Amount)) await SpendingStore.TakeBackAsync(db, recorded);
             // The other side of a transfer can have changed it already.
-            if (!isSameWay || recorded.Amount != amount)
+            else if (recorded.Amount != amount)
             {
-                if (isSameWay)
-                {
-                    recorded.RecordedAmount ??= recorded.Amount;
-                    recorded.ChangeAmount(amount);
-                }
-                recorded.BankTransactions.Remove(transaction);
-                (transaction.Transaction, transaction.TransactionId, transaction.RuleId, transaction.IsLeftToPeople) = (null, null, null, true);
+                if (recorded.IsByHand) recorded.RecordedAmount ??= recorded.Amount;
+                recorded.ChangeAmount(amount);
             }
         }
         Fill(transaction, from);

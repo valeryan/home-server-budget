@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using HomeBudget.Bank;
 using HomeBudget.Budgeting;
 using HomeBudget.Components.Wizard;
@@ -29,32 +30,58 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    /// <summary>A bank whose answers the test decides.</summary>
-    private sealed class FakeBank : IBankConnector
+    /// <summary>What the bank has, sent the way Plaid does.</summary>
+    private sealed record Holds(string Id, string Name, decimal Balance, BankFeedTransaction[] Transactions);
+
+    /// <summary>A bank whose answers the test decides. Plaid's other answers are in PlaidTests.</summary>
+    private sealed class FakeBank : HttpMessageHandler
     {
-        public List<BankFeedAccount> Accounts { get; } = [];
-        public List<(DateOnly Start, DateOnly End)> Asked { get; } = [];
+        private readonly List<Dictionary<string, JsonObject>> told = [];
+
+        public List<Holds> Accounts { get; } = [];
+
+        /// <summary>Plaid's code for why the bank can't be read.</summary>
         public string? Refuses { get; set; }
-        public int DaysPerRequest => 45;
-        public int DaysOfHistory => 90;
-
-        public Task<string> ConnectAsync(string pasted, CancellationToken stop = default) => Task.FromResult("the secret");
-
-        public Task<BankFeed> ReadAsync(string secret, DateOnly start, DateOnly end, CancellationToken stop = default)
-        {
-            Assert.Equal("the secret", secret);
-            Asked.Add((start, end));
-            if (Refuses is not null) throw new BankProblem(Refuses);
-            return Task.FromResult(new BankFeed([.. Accounts.Select(a => a with
-            {
-                Transactions = [.. a.Transactions.Where(t => t.IsPending || (t.Date >= start && t.Date < end))],
-            })], []));
-        }
 
         public void Sends(string account, decimal balance, params BankFeedTransaction[] transactions)
         {
             Accounts.RemoveAll(a => a.Id == account);
-            Accounts.Add(new(account, $"Bank {account}", balance, D("2026-12-28"), transactions));
+            Accounts.Add(new(account, $"Bank {account}", balance, transactions));
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+        {
+            var asked = JsonNode.Parse(await request.Content!.ReadAsStringAsync(stop))!;
+            Assert.Equal("the secret", (string?)asked["access_token"]);
+            if (Refuses is not null) return new(HttpStatusCode.BadRequest) { Content = new StringContent($$"""{"error_code":"{{Refuses}}"}""") };
+            JsonObject answer = request.RequestUri!.AbsolutePath switch
+            {
+                "/item/get" => new() { ["item"] = new JsonObject { ["item_id"] = "item-1" } },
+                "/accounts/get" => new() { ["accounts"] = new JsonArray([.. Accounts.Select(a => new JsonObject
+                {
+                    ["account_id"] = a.Id, ["name"] = a.Name, ["type"] = a.Balance < 0 ? "loan" : "depository", ["balances"] = new JsonObject { ["current"] = Math.Abs(a.Balance) },
+                })]) },
+                _ => Changes((string?)asked["cursor"]),
+            };
+            return new(HttpStatusCode.OK) { Content = new StringContent(answer.ToJsonString()) };
+        }
+
+        /// <summary>Only a pending one can go away by not being sent any more.</summary>
+        private JsonObject Changes(string? cursor)
+        {
+            Dictionary<string, JsonObject> now = Accounts.SelectMany(a => a.Transactions.Select(t => new JsonObject
+            {
+                ["transaction_id"] = t.Id, ["account_id"] = a.Id, ["date"] = t.Date.ToString("yyyy-MM-dd"), ["amount"] = -t.Amount,
+                ["original_description"] = t.Description, ["merchant_name"] = t.Payee, ["pending"] = t.IsPending,
+            })).ToDictionary(t => (string)t["transaction_id"]!);
+            var before = cursor is null ? [] : told[int.Parse(cursor)];
+            told.Add(now);
+            return new()
+            {
+                ["added"] = new JsonArray([.. now.Where(one => !JsonNode.DeepEquals(before.GetValueOrDefault(one.Key), one.Value)).Select(one => one.Value.DeepClone())]), ["modified"] = new JsonArray(),
+                ["removed"] = new JsonArray([.. before.Where(one => (bool)one.Value["pending"]! && !now.ContainsKey(one.Key)).Select(one => new JsonObject { ["transaction_id"] = one.Key })]),
+                ["next_cursor"] = $"{told.Count - 1}", ["has_more"] = false, ["transactions_update_status"] = "HISTORICAL_UPDATE_COMPLETE",
+            };
         }
     }
 
@@ -62,6 +89,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     private readonly Noon time = new();
     private readonly FakeBank bank = new();
     private readonly BankSync sync;
+    private readonly Secrets secrets;
+    private readonly IDataProtector protector;
     private readonly SetupStore setup;
     private readonly SpendingStore spending;
     private readonly RuleStore rules;
@@ -74,7 +103,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         var changes = new BudgetChanges(NullLogger<BudgetChanges>.Instance);
         (setup, spending, rules) = (new(this), new(this, clock, changes), new(this, changes));
         var protection = new EphemeralDataProtectionProvider();
-        sync = new(this, bank, new Plaid(), new Secrets(protection), protection, clock, changes, config, NullLogger<BankSync>.Instance);
+        (secrets, protector) = (new(protection), protection.CreateProtector(BankSync.Purpose));
+        sync = new(this, new Plaid(bank), secrets, protection, clock, changes, NullLogger<BankSync>.Instance);
         using var db = CreateDbContext();
         db.Database.Migrate();
     }
@@ -87,6 +117,18 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     private static BankFeedTransaction Sent(string id, string date, decimal amount, string text, string? payee = null, bool pending = false) =>
         new(id, D(date), amount, text, payee, pending);
 
+    /// <summary>What signing in on Plaid's page leaves behind.</summary>
+    private async Task SignInAsync()
+    {
+        await using (var db = CreateDbContext())
+        {
+            db.PlaidClients.Add(new() { ClientId = "the client", ProtectedSecret = secrets.Protect("the Plaid secret") });
+            db.BankConnections.Add(new() { ItemId = "item-1", ProtectedSecret = protector.Protect("the secret"), Added = time.Now });
+            await db.SaveChangesAsync();
+        }
+        await sync.CheckNowAsync();
+    }
+
     /// <summary>A checking account with budgets and a savings account, both connected.</summary>
     private async Task ConnectAsync(params BankFeedTransaction[] transactions)
     {
@@ -97,11 +139,10 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         pay = await setup.SaveCategoryAsync(null, "Pay", true);
         bank.Sends("C", 1000, transactions);
         if (bank.Accounts.All(a => a.Id != "S")) bank.Sends("S", 500);
-        await sync.ConnectAsync("a token");
+        await SignInAsync();
         await using var db = CreateDbContext();
         await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C")).Id, checking);
         await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "S")).Id, savings);
-        bank.Asked.Clear();
         await sync.CheckNowAsync();
     }
 
@@ -120,18 +161,6 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
 
     // Bringing it in
 
-    [Fact]
-    public async Task The_first_load_asks_for_90_days_in_two_parts_and_later_ones_only_for_the_last_weeks()
-    {
-        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"), Sent("old", "2026-10-05", -5, "SHOP"));
-        Assert.Equal([(D("2026-09-30"), D("2026-11-14")), (D("2026-11-14"), D("2026-12-29"))], bank.Asked);
-        Assert.Equal(2, (await spending.LoadAsync()).Bank.Count);
-
-        bank.Asked.Clear();
-        await sync.CheckNowAsync();
-        Assert.Equal([(D("2026-12-14"), D("2026-12-29"))], bank.Asked);
-        Assert.Equal(2, (await spending.LoadAsync()).Bank.Count);
-    }
 
     [Fact]
     public async Task Look_alikes_with_their_own_ids_are_both_kept()
@@ -159,43 +188,22 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Single((await spending.LoadAsync()).Bank);
     }
 
-    [Fact]
-    public async Task What_the_bank_posted_never_changes_afterward()
-    {
-        await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
-        bank.Sends("C", 1000, Sent("1", "2026-12-21", -99, "SOMETHING ELSE"));
-        await sync.CheckNowAsync();
-        var kept = await BankAsync("1");
-        Assert.Equal((D("2026-12-20"), -20m, "SHOP"), (kept.Date, kept.Amount, kept.Description));
-    }
 
     [Fact]
     public async Task A_failed_check_changes_nothing_but_the_message()
     {
         await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
-        bank.Refuses = "The bank is closed.";
+        bank.Refuses = "INSTITUTION_DOWN";
         bank.Sends("C", 5, Sent("2", "2026-12-21", -99, "SHOP"));
-        Assert.Equal("The bank is closed.", (await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync)).Message);
+        Assert.Contains("The bank isn't answering", (await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync)).Message);
         var data = await spending.LoadAsync();
-        Assert.Equal(("The bank is closed.", 1, 1000m), (data.Connections.Single().Problem, data.Bank.Count, data.Accounts.Single(a => a.Id == checking).Balance));
+        Assert.Equal((Plaid.Explain("INSTITUTION_DOWN"), 1, 1000m), (data.Connections.Single().Problem, data.Bank.Count, data.Accounts.Single(a => a.Id == checking).Balance));
 
         bank.Refuses = null;
         await sync.CheckNowAsync();
         Assert.Null((await spending.LoadAsync()).Connections.Single().Problem);
     }
 
-    [Fact]
-    public async Task The_bank_is_never_asked_more_than_the_daily_limit()
-    {
-        await ConnectAsync();
-        var used = (await spending.LoadAsync()).Connections.Single().RequestCount;
-        for (var i = used; i < 20; i++) await sync.CheckNowAsync();
-        bank.Asked.Clear();
-        await Assert.ThrowsAsync<SetupProblem>(sync.CheckNowAsync);
-        Assert.Empty(bank.Asked);
-        time.Now = time.Now.AddDays(1);
-        await sync.CheckNowAsync();
-    }
 
     [Fact]
     public async Task The_way_in_to_the_bank_is_not_readable_in_the_database()
@@ -216,9 +224,9 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     [Fact]
     public async Task Choosing_a_use_adds_the_account_and_changing_it_keeps_it()
     {
-        bank.Accounts.Add(new("X", "Everyday Checking (XXXXXXX1234)", 250, D("2026-12-28"), [Sent("1", "2026-12-20", -20, "SHOP")]));
-        bank.Accounts.Add(new("L", "Truck", -9000, D("2026-12-28"), []));
-        await sync.ConnectAsync("a token");
+        bank.Accounts.Add(new("X", "Everyday Checking (XXXXXXX1234)", 250, [Sent("1", "2026-12-20", -20, "SHOP")]));
+        bank.Accounts.Add(new("L", "Truck", -9000, []));
+        await SignInAsync();
         Assert.Empty(await setup.AccountsAsync());
 
         await sync.ChooseAsync(await SeenAsync("X"), AccountUse.Budgeted);
@@ -269,7 +277,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
         bank.Accounts.RemoveAll(a => a.Id == "C");
         bank.Sends("C2", 900, Sent("n1", "2026-12-20", -20, "SHOP"));
-        await sync.ConnectAsync("another token");
+        await sync.CheckNowAsync();
         await sync.ChooseAsync(await SeenAsync("C2"), AccountUse.Budgeted, checking);
         await sync.CheckNowAsync();
         var data = await spending.LoadAsync();
@@ -328,7 +336,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
 
     private async Task ReconnectAsync()
     {
-        await sync.ConnectAsync("another token");
+        await sync.CheckNowAsync();
         await using var db = CreateDbContext();
         await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C2")).Id, checking);
         await sync.CheckNowAsync();
@@ -366,7 +374,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await ConnectAsync(Sent("1", "2026-12-20", -20, "SHOP"));
         bank.Accounts.RemoveAll(a => a.Id == "C");
         bank.Sends("C2", 900, Sent("n1", "2026-12-20", -20, "SHOP"));
-        await sync.ConnectAsync("another token");
+        await sync.CheckNowAsync();
         var data = await spending.LoadAsync();
         Assert.Equal("1", data.Bank.Single().ExternalId);
         Assert.Contains("Checking", data.Connections.Single().Problem);
@@ -383,14 +391,6 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await Assert.ThrowsAsync<SetupProblem>(() => sync.UseAccountAsync(other, checking));
     }
 
-    [Fact]
-    public async Task A_saved_connection_whose_first_check_fails_does_not_ask_for_another_token()
-    {
-        bank.Refuses = "The bank is closed.";
-        Assert.Contains("don't need another one", (await Assert.ThrowsAsync<SetupProblem>(() => sync.ConnectAsync("a token"))).Message);
-        bank.Refuses = null;
-        await sync.CheckNowAsync();
-    }
 
     // Suggestions
 
@@ -1270,7 +1270,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await BillAsync("Power", 140, "2026-12-30");
         time.Now = new(2027, 1, 2, 18, 0, 0, TimeSpan.Zero);
         bank.Accounts.Clear();
-        bank.Accounts.Add(new("C", "Bank C", 1000, D("2027-01-02"), []));
+        bank.Accounts.Add(new("C", "Bank C", 1000, []));
         await sync.CheckNowAsync();
         var data = await spending.LoadAsync();
         var view = AccountView.On(data, data.Accounts.Single(a => a.Id == checking), D("2027-01-02"), D("2027-01-02"))!;

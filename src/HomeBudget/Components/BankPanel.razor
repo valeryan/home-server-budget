@@ -34,18 +34,13 @@
                             @if (bank.Problem is not null) { <span class="amb">@bank.Problem</span> }
                             <span class="sm mut">@State(bank)</span></span>
                         <span class="act">
-                            @if (bank.Service == BankService.Plaid)
-                            {
-                                @SignIn(null, bank.Id, bank.NeedsSignIn ? "Sign in again" : "Change accounts", bank.NeedsSignIn && !IsGuide ? "pri" : "sec", bank.Name)
-                            }
-                            else { <button type="button" class="sec" @onclick="() => reconnect = !reconnect">Use a new setup token</button> }
+                            @SignIn(null, bank.Id, bank.NeedsSignIn ? "Sign in again" : "Change accounts", bank.NeedsSignIn && !IsGuide ? "pri" : "sec", bank.Name)
                             <button type="button" class="sec" aria-label="Disconnect @bank.Name" disabled="@IsSaving" @onclick="() => leaving = leaving == bank.Id ? null : bank.Id">Disconnect</button>
                         </span>
                         @if (leaving == bank.Id)
                         {
                             <div class="wide">
-                                <p>Everything already brought in stays. @(bank.Service != BankService.Plaid ? "To connect again you'll need a new setup token."
-                                    : isPractice ? "" : $"This ends the connection for good, and adding this bank again uses another of your {PlaidBanks.MostInTrial}. If something isn't working, {(bank.NeedsSignIn ? "sign in again" : "change accounts")} instead.")</p>
+                                <p>Everything already brought in stays. @(isPractice ? "" : $"This ends the connection for good, and adding this bank again uses another of your {PlaidBanks.MostInTrial}. If something isn't working, {(bank.NeedsSignIn ? "sign in again" : "change accounts")} instead.")</p>
                                 <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="() => DisconnectAsync(bank)">Yes, disconnect</button><button type="button" class="sec" @onclick="() => leaving = null">Keep it</button></div>
                                 @if (cannotEnd == bank.Id)
                                 {
@@ -57,7 +52,6 @@
                     </li>
                 }
             </ul>
-            @if (reconnect) { @SimpleFinForm }
             @if (!isChoosing && (isAboutBanks || plaid.Client is null)) { <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div> }
         </section>
     }
@@ -69,10 +63,10 @@
             <p>You sign in on Plaid's page, which opens in a new tab. Your bank password never comes here, and the app can't move money.</p>
             @if (plaid.Kept.Count > 0)
             {
-                <div class="hintbox gap"><span><b>@string.Join(", ", plaid.Kept.Select(kept => kept.Bank ?? "A bank"))</b> @(plaid.Kept.Count == 1 ? "was" : "were") connected before you started over. Using @(plaid.Kept.Count == 1 ? "it" : "them") again takes no new connection.</span>
+                <div class="hintbox gap"><span><b>@string.Join(", ", plaid.Kept.Select(kept => kept.Bank ?? "A bank"))</b> @(plaid.Kept.Count == 1 ? "was" : "were") connected before. Using @(plaid.Kept.Count == 1 ? "it" : "them") again takes no new connection.</span>
                     <button type="button" class="pri" disabled="@IsSaving" @onclick="UseKeptAsync">@(IsSaving ? "Working" : plaid.Kept.Count == 1 ? "Use it again" : "Use them again")</button></div>
             }
-            @if (connections.Where(c => c.Service == BankService.Plaid).Select(c => c.Name).ToList() is { Count: > 0 } names)
+            @if (connections.Select(c => c.Name).ToList() is { Count: > 0 } names)
             {
                 <p class="gap">You already have <b>@string.Join(", ", names)</b>. To share more accounts from @(names.Count == 1 ? "it" : "one of them"), press Change accounts above. Adding it again would use another connection.</p>
             }
@@ -95,7 +89,7 @@
             else { <div class="gap"><Notice Problem="@(Problem ?? (Done is null ? plaid.Problem : null))" Done="@Done" /></div> }
         </section>
     }
-    else if (connections.Count == 0 && !useSimpleFin)
+    else
     {
         <section class="card">
             <div class="ch"><h2>Connect your banks</h2></div>
@@ -112,16 +106,6 @@
             }
             @KeysForm(practice)
             <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div>
-            <button type="button" class="lnk" @onclick="() => useSimpleFin = true">Use SimpleFIN instead</button>
-        </section>
-    }
-    else if (connections.Count == 0)
-    {
-        <section class="card">
-            <div class="ch"><h2>Connect through SimpleFIN</h2></div>
-            @SimpleFinForm
-            <div class="gap"><Notice Problem="@Problem" Done="@Done" /></div>
-            <button type="button" class="lnk" @onclick="() => useSimpleFin = false">Use Plaid instead</button>
         </section>
     }
 
@@ -149,12 +133,12 @@
                             </span>
                             <span class="am">@Show.Money(bank.Balance)</span>
                             <UseChoice Name="@bank.ShortName" Type="TypeOf(bank)" Value="ours?.Use" Disabled="IsSaving" OnChoose="use => ChooseAsync(bank, use)" />
-                            @if (bank.Account is null && (Missing.Any() || ByHand.Any()))
+                            @if (bank.Account is null && (Before(bank).Any() || ByHand.Any()))
                             {
                                 <label class="same"><span class="sm">Is it one you already have here?</span>
                                     <select class="in" value="@(MatchId(bank) ?? 0)" @onchange="change => picked[bank.Id] = int.Parse((string)change.Value!, CultureInfo.InvariantCulture)">
                                         <option value="0">No, it's new</option>
-                                        @foreach (var gone in Missing) { <option value="@gone.AccountId">@gone.Account!.Name, which was connected before</option> }
+                                        @foreach (var gone in Before(bank)) { <option value="@gone.AccountId">@gone.Account!.Name, which was connected before</option> }
                                         @foreach (var hand in ByHand) { <option value="@hand.Id">@hand.Name</option> }
                                     </select></label>
                             }
@@ -234,7 +218,7 @@
     private string? Unread() => connections.Where(c => c.Problem is not null).Select(c => c.Name).ToList() is { Count: > 0 } names
         ? $"{string.Join(" and ", names)} couldn't be fully read." : null;
 
-    private bool loaded, reconnect, rejoined, isChoosing, ending, practice, useSimpleFin;
+    private bool loaded, rejoined, isChoosing, ending, practice;
     private List<BankConnection> connections = [];
     private PlaidState plaid = new(null, [], 0, [], false, null);
     private int? leaving;
@@ -242,7 +226,6 @@
     private List<BankAccount> found = [];
     private List<Account> accounts = [];
     private int toLoad;
-    private string? token;
     private Account? editing, dating;
 
     /// <summary>Which of ours someone said one of the bank's accounts is. Zero for none.</summary>
@@ -250,13 +233,10 @@
 
     private IEnumerable<Account> ByHand => accounts.Where(a => a is { IsConnected: false, IsRetired: false });
 
-    /// <summary>Ours that the bank stopped sending, so one of the new ones may be the same account.</summary>
-    private IEnumerable<BankAccount> Missing => found.Where(a => a is { IsMissing: true, AccountId: not null });
+    /// <summary>Ours that this one could be. The bank stopped sending them, or was added again.</summary>
+    private IEnumerable<BankAccount> Before(BankAccount bank) => found.Where(bank.CanReplace);
 
-    private BankAccount? SameAs(BankAccount bank) =>
-        bank.AccountId is null && Missing.Where(gone => gone.Name == bank.Name).ToList() is [var only] ? only : null;
-
-    private int? MatchId(BankAccount bank) => picked.TryGetValue(bank.Id, out var id) ? id == 0 ? null : id : SameAs(bank)?.AccountId;
+    private int? MatchId(BankAccount bank) => picked.TryGetValue(bank.Id, out var id) ? id == 0 ? null : id : bank.LikelySame(found)?.AccountId;
 
     /// <summary>What it is here, even if it's set aside or was only just picked. Otherwise what its name says.</summary>
     private AccountType TypeOf(BankAccount bank) => bank.Account?.Type ?? accounts.Find(a => a.Id == MatchId(bank))?.Type ?? bank.LikelyType;
@@ -290,19 +270,6 @@
             <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Checking" : "Save keys")</button>
         </form>;
 
-    private RenderFragment SimpleFinForm => @<text>
-        <p class="gap">To read your bank, this app needs a <b>setup token</b>: a long code you copy from SimpleFIN, a paid service that passes on balances and transactions. It can't move money, and your bank password never comes here.</p>
-        <ol class="steps gap">
-            @if (connections.Count == 0) { <li>Sign up or sign in at SimpleFIN, and connect your bank there.</li> }
-            <li><a href="https://bridge.simplefin.org/simplefin/create" target="_blank" rel="noopener noreferrer">Create a setup token on SimpleFIN</a> and copy all of it.</li>
-            <li>Paste it here and press Connect. Then you choose which accounts to use.</li>
-        </ol>
-        <p class="sm mut">A token works once. After that the app stays connected without it.@(found.Count > 0 ? " What you already brought in stays, and nothing is brought in twice." : "")</p>
-        <form class="add gap" @onsubmit="ConnectAsync">
-            <label class="grow"><span class="lb">Paste the setup token</span><input class="in" type="password" autocomplete="off" @bind="token" /></label>
-            <button type="submit" class="pri" disabled="@IsSaving">@(IsSaving ? "Connecting" : "Connect")</button>
-        </form></text>;
-
     protected override Task OnInitializedAsync()
     {
         Changes.Changed += Refresh;
@@ -326,17 +293,9 @@
         plaid = await Banks.FindAsync();
         (connections, found) = await Store.ReadAsync(async db => (
             await db.BankConnections.OrderBy(c => c.Id).ToListAsync(),
-            await db.BankAccounts.Include(a => a.Account!.BudgetDates).OrderBy(a => a.Name).ToListAsync()));
+            await db.BankAccounts.Include(a => a.Account!.BudgetDates).Include(a => a.Connection).OrderBy(a => a.Name).ToListAsync()));
         toLoad = found.Count(a => a is { IsUsed: true, IsMissing: false, LoadedThrough: null });
         loaded = true;
-    }
-
-    private async Task ConnectAsync()
-    {
-        var pasted = token ?? "";
-        (token, isChoosing, isAboutBanks) = (null, false, false);
-        if (await TryAsync(() => Bank.ConnectAsync(pasted), "Connected. Now choose the accounts to use.")) reconnect = false;
-        await LoadAsync();
     }
 
     /// <summary>Reads the bank now. False if it didn't work, and then the page says why.</summary>
@@ -388,9 +347,9 @@
     private async Task DisconnectAsync(BankConnection bank)
     {
         (isChoosing, isAboutBanks) = (false, true);
-        var isGone = await TryAsync(() => bank.Service == BankService.Plaid ? Banks.DisconnectAsync(bank.Id) : Bank.ForgetAsync(bank.Id), "Disconnected.");
+        var isGone = await TryAsync(() => Banks.DisconnectAsync(bank.Id), "Disconnected.");
         leaving = isGone ? null : bank.Id;
-        cannotEnd = !isGone && bank.Service == BankService.Plaid ? bank.Id : null;
+        cannotEnd = !isGone ? bank.Id : null;
         await LoadAsync();
     }
 
@@ -405,7 +364,7 @@
     {
         isChoosing = true;
         var same = bank.Account is null ? MatchId(bank) : null;
-        var again = same is not null && Missing.Any(gone => gone.AccountId == same);
+        var again = same is not null && Before(bank).Any(gone => gone.AccountId == same);
         if (await TryAsync(() => Bank.ChooseAsync(bank.Id, use, same))) rejoined |= again;
         await LoadAsync();
     }

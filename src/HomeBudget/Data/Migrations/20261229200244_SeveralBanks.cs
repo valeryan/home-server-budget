@@ -137,9 +137,6 @@ namespace HomeBudget.Data.Migrations
                 principalTable: "BankConnections",
                 principalColumn: "Id",
                 onDelete: ReferentialAction.SetNull);
-
-            // There was only one connection, so every account came through it.
-            migrationBuilder.Sql("UPDATE BankAccounts SET ConnectionId = (SELECT Id FROM BankConnections);");
         }
 
         /// <inheritdoc />

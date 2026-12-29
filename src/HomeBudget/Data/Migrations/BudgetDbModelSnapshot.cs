@@ -135,6 +135,7 @@ namespace HomeBudget.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ItemId")
+                        .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
@@ -154,16 +155,6 @@ namespace HomeBudget.Data.Migrations
                     b.Property<string>("ProtectedSecret")
                         .IsRequired()
                         .HasMaxLength(4000)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("RequestCount")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<DateOnly>("RequestDay")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("Service")
-                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");

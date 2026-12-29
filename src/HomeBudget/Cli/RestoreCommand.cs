@@ -1,4 +1,5 @@
 using HomeBudget.Backups;
+using HomeBudget.Bank;
 using HomeBudget.Setup;
 using Microsoft.Data.Sqlite;
 
@@ -33,11 +34,17 @@ public static class RestoreCommand
         {
             if (Directory.Exists(opened)) Directory.Delete(opened, recursive: true);
             Directory.CreateDirectory(opened);
-            var (restored, keys) = await LockedBackup.OpenAsync(await File.ReadAllBytesAsync(file), key, opened);
+            var (restored, keys, banks) = await LockedBackup.OpenAsync(await File.ReadAllBytesAsync(file), key, opened);
 
             // Everything that can fail comes before the old database moves. More keys don't get in its way.
             Directory.CreateDirectory(keyFolder);
             foreach (var from in keys) File.Move(from, Path.Combine(keyFolder, Path.GetFileName(from)), overwrite: true);
+            // Beside what is there, because the app reads all of them and none may be lost.
+            foreach (var from in banks)
+            {
+                var to = Path.Combine(home, PlaidVault.FileName);
+                File.Move(from, File.Exists(to) ? $"{to}.restored-{Guid.NewGuid():N}" : to);
+            }
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(restored, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
             string? before = null;
