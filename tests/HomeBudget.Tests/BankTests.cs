@@ -569,6 +569,20 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task What_someone_opened_in_the_guide_stays_open_when_the_page_loads_again()
+    {
+        await ConnectWithHistoryAsync();
+        var had = Draft.Keep([], (await FoundAsync()).Income, finding => new Draft(finding));
+        had.Single().IsOpen = true;
+        for (var i = 0; i < 2; i++)
+        {
+            await sync.CheckNowAsync();
+            had = Draft.Keep(had, (await FoundAsync()).Income, finding => new Draft(finding));
+            Assert.True(had.Single().IsOpen);
+        }
+    }
+
+    [Fact]
     public async Task The_guide_uses_what_was_added_by_hand_and_changes_none_of_it()
     {
         await ConnectWithHistoryAsync();

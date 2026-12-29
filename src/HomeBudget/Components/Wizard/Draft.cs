@@ -73,7 +73,12 @@ public class Draft
         return [.. now.Select(finding =>
         {
             if (!before.TryGetValue(finding.Key, out var draft)) return make(finding);
-            if (!draft.IsTouched) return make(finding);
+            if (!draft.IsTouched)
+            {
+                var again = make(finding);
+                again.IsOpen = draft.IsOpen;
+                return again;
+            }
             draft.Finding = finding;
             return draft;
         })];
