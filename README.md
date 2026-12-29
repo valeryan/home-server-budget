@@ -91,6 +91,20 @@ isn't part of the backups on the server, so after a restore without that folder 
 
 To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
 
+### Trying Plaid
+
+[Plaid](https://plaid.com) may take over from SimpleFIN, so that banks can be connected from inside the app. Until then,
+one command connects a real bank and says how what Plaid sends compares with what the app has:
+
+```sh
+podman exec -it home-budget dotnet HomeBudget.dll try-plaid bank         # or: investments, check, keys
+```
+
+- It never changes the budget, and prints no amounts, payees or keys.
+- Each bank uses one of a trial's 10 connections for good, so the access token is kept, encrypted, in `/data/plaid-tryout.key`.
+  Don't delete that file. It isn't part of the backups.
+- To try it with made-up banks and a Sandbox secret first, add `-e Plaid__Address=https://sandbox.plaid.com` after `-it`.
+
 ## Receipts
 
 Add a photo to any entry, or start a new one from it. The browser makes the photo smaller first, which also removes where
