@@ -63,10 +63,13 @@ public partial class BankAccount
     /// <summary>The digits of the account number that the bank shows, if it does.</summary>
     public string? LastDigits => HiddenNumber().Match(Name) is { Success: true, Index: > 0 } found ? found.Groups["end"].Value : null;
 
+    /// <summary>A loan from a 401k names the plan too, and nobody owes money on an investment account.</summary>
+    private bool CanBeInvestment => Balance >= 0 && !Name.Contains("loan", StringComparison.OrdinalIgnoreCase) && !Name.Contains("check", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A guess from what the bank says, which people can change.</summary>
     public AccountType LikelyType =>
-        HealthSavings().IsMatch(Name) ? AccountType.HealthSavings
-        : Retirement().IsMatch(Name) ? AccountType.Retirement
+        CanBeInvestment && HealthSavings().IsMatch(Name) ? AccountType.HealthSavings
+        : CanBeInvestment && Retirement().IsMatch(Name) ? AccountType.Retirement
         : Card().IsMatch(Name) ? AccountType.CreditCard
         : CreditLine().IsMatch(Name) ? AccountType.LineOfCredit
         : Balance < 0 && !Name.Contains("check", StringComparison.OrdinalIgnoreCase) && !Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Loan

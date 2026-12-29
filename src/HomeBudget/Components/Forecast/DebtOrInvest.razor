@@ -21,7 +21,7 @@
                     <h3>@title</h3>
                     <div class="eq">
                         <div class="cr"><span>Debt-free by</span><span>@(one.DebtFree?.ToString("MMMM yyyy") ?? "Not with this plan")</span></div>
-                        <div class="cr"><span>@account.Name at the end of @plan.Until</span><span class="am">@one.Worth.ToString("C0")</span></div>
+                        <div class="cr"><span>@account.Name at the end of @plan.LastYear(Clock.Today)</span><span class="am">@one.Worth.ToString("C0")</span></div>
                         @if (one.Owed > 0) { <div class="cr"><span>Still owed then</span><span class="am">-@one.Owed.ToString("C0")</span></div> }
                         <div class="cr t"><span>Together</span><span class="am">@one.Total.ToString("C0")</span></div>
                     </div>
@@ -79,7 +79,7 @@
         // Too close to call next to everything that is only guessed here.
         var isClose = Math.Abs(ahead) < 0.05m * extra * plan.MonthsFrom(Clock.Today);
         if (isClose) words = "Both come out about the same, so the certain one, paying debt, is the safer choice.";
-        else words = $"{(ahead > 0 ? one.Name : "Paying debt first")} comes out about {Math.Abs(ahead):C0} ahead by the end of {plan.Until}.";
+        else words = $"{(ahead > 0 ? one.Name : "Paying debt first")} comes out about {Math.Abs(ahead):C0} ahead by the end of {plan.LastYear(Clock.Today)}.";
 
         var cautious = spare.ToAccount(extra, -Growth.Spread).Total - spare.ToDebt(extra, -Growth.Spread).Total;
         if (!isClose && ahead > 0 && cautious < 0) note = $"With {Growth.Spread:0} points less growth a year, paying debt first wins instead.";

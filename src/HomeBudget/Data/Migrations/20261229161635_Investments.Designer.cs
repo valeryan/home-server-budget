@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomeBudget.Data.Migrations
 {
     [DbContext(typeof(BudgetDb))]
-    [Migration("20261229160329_Investments")]
+    [Migration("20261229161635_Investments")]
     partial class Investments
     {
         /// <inheritdoc />
@@ -354,6 +354,12 @@ namespace HomeBudget.Data.Migrations
 
                     b.Property<int>("AccountId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<long?>("Borrowed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("BorrowedOn")
+                        .HasColumnType("TEXT");
 
                     b.Property<long>("InterestRate")
                         .HasColumnType("INTEGER");

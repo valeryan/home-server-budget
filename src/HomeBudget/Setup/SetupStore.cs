@@ -83,6 +83,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         foreach (var (id, start, length) in dates)
         {
             var account = await db.Accounts.Include(a => a.BudgetDates).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
+            CheckUse(account.Type, AccountUse.Budgeted);
             account.Use = AccountUse.Budgeted;
             var hadDates = account.BudgetDates.Count > 0;
             var latest = account.BudgetDates.MaxBy(one => one.Start);
@@ -139,6 +140,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
             loan.Name = Clean(loan.Name);
             if (loan.Owed <= 0 || loan.Payment <= 0) throw new SetupProblem($"Enter what is owed on {loan.Name} and what you pay back each time.");
             CheckRate(loan.InterestRate);
+            if (loan.Borrowed is null != loan.BorrowedOn is null) throw new SetupProblem($"Enter both how much {loan.Name} was and the day you got it, or neither.");
+            if (loan.Borrowed <= 0 || loan.BorrowedOn > today) throw new SetupProblem($"Check how much {loan.Name} was and the day you got it.");
             if (loan.OwedOn > today) throw new SetupProblem($"The day {loan.Name} was owed can't be in the future.");
             if (LoanPayback.Of(loan, plan, today).PaidOff is null) throw new SetupProblem($"The payments on {loan.Name} don't cover its interest. Check the amounts.");
         }
@@ -154,7 +157,8 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await db.SaveChangesAsync();
     }
 
-    private static void CheckUse(AccountType type, AccountUse use)
+    /// <summary>Says no to a budget for an investment account, wherever someone asks for one.</summary>
+    public static void CheckUse(AccountType type, AccountUse use)
     {
         if (use == AccountUse.Budgeted && Account.IsInvestmentType(type)) throw new SetupProblem("An investment account can't have a budget. Choose Balance only, or another type.");
     }

@@ -111,9 +111,9 @@
         for (var mark = low; mark <= high; mark += step) marks.Add(mark);
     }
 
-    /// <summary>Millions are shortened, or they wouldn't fit next to the chart on a phone.</summary>
+    /// <summary>Millions are shortened, or they wouldn't fit next to the chart on a phone. Keeps every digit that tells two levels apart.</summary>
     private string Scale(decimal level) => high < 1_000_000 || level == 0 ? level.ToString("C0")
-        : Math.Abs(level) >= 1_000_000 ? $"{(level < 0 ? "-" : "")}${Math.Abs(level) / 1_000_000:0.##}M" : $"{(level < 0 ? "-" : "")}${Math.Abs(level) / 1000:0}k";
+        : Math.Abs(level) >= 1_000_000 ? $"{(level < 0 ? "-" : "")}${Math.Abs(level) / 1_000_000:0.######}M" : $"{(level < 0 ? "-" : "")}${Math.Abs(level) / 1000:0.###}k";
 
     private string X(int at) => Number(Steps == 0 ? 0 : 100m * at / Steps);
     private string Y(decimal value) => Number(100 - (value - low) / (high - low) * 100);

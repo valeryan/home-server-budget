@@ -49,12 +49,14 @@
                             <div class="fd"><label for="@($"on{loan.Key}")">At the end of</label><input id="@($"on{loan.Key}")" class="in" type="date" @bind="loan.OwedOn" /></div>
                             <div class="fd"><label for="@($"pays{loan.Key}")">Paid back each time</label><MoneyInput Id="@($"pays{loan.Key}")" @bind-Value="loan.Payment" /></div>
                             <div class="fd"><label for="@($"rate{loan.Key}")">Yearly interest, %</label><input id="@($"rate{loan.Key}")" class="in num" type="number" min="0" max="100" step="0.01" @bind="loan.Rate" /></div>
+                            <div class="fd"><label for="@($"got{loan.Key}")">You borrowed (optional)</label><MoneyInput Id="@($"got{loan.Key}")" @bind-Value="loan.Borrowed" /></div>
+                            <div class="fd"><label for="@($"gotOn{loan.Key}")">On (optional)</label><input id="@($"gotOn{loan.Key}")" class="in" type="date" @bind="loan.BorrowedOn" /></div>
                         </div>
                         <button type="button" class="lnk" @onclick="() => loans.Remove(loan)"><Icon Name="x" />Remove @loan.Name</button>
                     </div>
                 }
                 <button type="button" class="sec" @onclick="AddLoan"><Icon Name="plus" />Add a loan</button>
-                <p class="sm mut">The bank doesn't send these. Repayments go back into the account, so they aren't counted as new money or growth.</p>
+                <p class="sm mut">The bank doesn't send these. Repayments go back into the account, so they aren't counted as new money or growth. What you borrowed and when only matters for a loan you took after this app started following the account.</p>
             </fieldset>
         }
         <fieldset>
@@ -95,6 +97,8 @@
         public DateOnly OwedOn { get; set; }
         public decimal? Payment { get; set; }
         public decimal? Rate { get; set; }
+        public decimal? Borrowed { get; set; }
+        public DateOnly? BorrowedOn { get; set; }
     }
 
     private readonly List<Loan> loans = [];
@@ -108,9 +112,9 @@
     {
         var plan = InvestmentPlan.Of(Account, Clock.Today);
         (often, isShare, pay, percent, matchRate, matchUpTo) = (plan.Often, Account.Investment is null ? Account.Type == AccountType.Retirement : plan.IsShareOfPay, plan.Pay, plan.Percent, plan.MatchRate, plan.MatchUpTo);
-        foreach (var loan in plan.Loans) loans.Add(new Loan { Key = nextLoan++, Name = loan.Name, Owed = loan.Owed, OwedOn = loan.OwedOn, Payment = loan.Payment, Rate = loan.InterestRate });
+        foreach (var loan in plan.Loans) loans.Add(new Loan { Key = nextLoan++, Name = loan.Name, Owed = loan.Owed, OwedOn = loan.OwedOn, Payment = loan.Payment, Rate = loan.InterestRate, Borrowed = loan.Borrowed, BorrowedOn = loan.BorrowedOn });
         static decimal? Some(decimal value) => value == 0 ? null : value;
-        (amount, employer, spends, growth, invested, until) = (Some(plan.Amount), Some(plan.Employer), Some(plan.Spends), plan.Growth, plan.Invested, plan.Until);
+        (amount, employer, spends, growth, invested, until) = (Some(plan.Amount), Some(plan.Employer), Some(plan.Spends), plan.Growth, plan.Invested, plan.LastYear(Clock.Today));
     }
 
     private async Task SaveAsync()
@@ -124,7 +128,7 @@
                 Pay = isShare ? pay : null, Percent = isShare ? percent : null, MatchRate = isShare ? matchRate : null, MatchUpTo = isShare ? matchUpTo : null,
                 Growth = growth ?? throw new SetupProblem("Enter the yearly growth you expect."), Invested = invested ?? throw new SetupProblem("Enter how much of it is in funds."),
                 Until = until ?? 0,
-                Loans = Account.Type != AccountType.Retirement ? [] : [.. loans.Select(loan => new InvestmentLoan { AccountId = Account.Id, Name = loan.Name ?? "", Owed = loan.Owed ?? 0, OwedOn = loan.OwedOn, Payment = loan.Payment ?? 0, InterestRate = loan.Rate ?? 0 })],
+                Loans = Account.Type != AccountType.Retirement ? [] : [.. loans.Select(loan => new InvestmentLoan { AccountId = Account.Id, Name = loan.Name ?? "", Owed = loan.Owed ?? 0, OwedOn = loan.OwedOn, Payment = loan.Payment ?? 0, InterestRate = loan.Rate ?? 0, Borrowed = loan.Borrowed, BorrowedOn = loan.BorrowedOn })],
             }, Clock.Today);
         })) return;
         Changes.Announce();

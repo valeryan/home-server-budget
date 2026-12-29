@@ -121,6 +121,7 @@ public class BankSync(
         }
         // The bank's own long name was only ever filled in for them.
         else if (account.Name == from.Name && !await db.Accounts.AnyAsync(a => a.Name == from.ShortName)) account.Name = from.ShortName;
+        SetupStore.CheckUse(account.Type, wanted);
         (account.Use, account.IsRetired) = (wanted, false);
         await db.SaveChangesAsync();
         await all.CommitAsync();

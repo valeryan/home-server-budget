@@ -25,7 +25,8 @@ public record DebtMonthly(decimal Paid, decimal GoesOn, decimal Interest)
 /// <param name="Totals">What is owed in total now and after each month, until it's gone.</param>
 /// <param name="Debts">In the order they're paid off. Any that never are come last.</param>
 /// <param name="Interest">All the interest until then.</param>
-public record DebtPlan(IReadOnlyList<decimal> Totals, IReadOnlyList<DebtOutcome> Debts, decimal Interest)
+/// <param name="Unused">What was set aside for debt in each of those months and no debt needed. Below zero when what still goes on a debt that's done costs more than its payment.</param>
+public record DebtPlan(IReadOnlyList<decimal> Totals, IReadOnlyList<DebtOutcome> Debts, decimal Interest, IReadOnlyList<decimal> Unused)
 {
     /// <summary>Null if some debt never goes away.</summary>
     public DateOnly? DebtFree => Debts.Any(debt => debt.PaidOff is null) ? null : Debts.Max(debt => debt.PaidOff);
@@ -118,6 +119,7 @@ public class DebtPlanner(SpendingData data, DateOnly today)
         var done = new Dictionary<int, (DateOnly Day, int Month)>();
         var each = Debts.ToDictionary(debt => debt.Id, debt => new List<decimal> { owed[debt.Id] });
         var totals = new List<decimal> { left.Values.Sum() };
+        var unused = new List<decimal>();
         var interest = 0m;
 
         for (var month = 0; month < MostMonths && done.Count < Debts.Count; month++)
@@ -149,7 +151,7 @@ public class DebtPlanner(SpendingData data, DateOnly today)
                     rest -= amount;
                     if (rest <= 0) done.TryAdd(debt.Id, (day, month + 1));
                 }
-                if (rest < 0) spare += Math.Min(-rest, fromCash);
+                if (rest < 0) spare += -rest;
                 left[debt.Id] = Math.Max(0, rest);
             }
 
@@ -160,12 +162,19 @@ public class DebtPlanner(SpendingData data, DateOnly today)
                 spare -= pays;
                 if ((left[debt.Id] -= pays) <= 0) done[debt.Id] = (last, month + 1);
             }
+            unused.Add(spare);
             totals.Add(left.Values.Sum());
             foreach (var (id, still) in left) each[id].Add(still);
         }
 
         return new DebtPlan(totals, [.. Debts.Select(debt => done.TryGetValue(debt.Id, out var end)
                 ? new DebtOutcome(debt, owed[debt.Id], end.Day, end.Month, each[debt.Id][..(end.Month + 1)]) : new DebtOutcome(debt, owed[debt.Id], null, null, each[debt.Id]))
-            .OrderBy(debt => debt.PaidOff ?? DateOnly.MaxValue)], interest);
+            .OrderBy(debt => debt.PaidOff ?? DateOnly.MaxValue)], interest, unused);
     }
+
+    /// <summary>What a plan leaves free in a month, counted from zero. Goes on after every debt is gone, from what is really planned then.</summary>
+    /// <param name="extra">The same as the plan was made with.</param>
+    public decimal Free(DebtPlan plan, int month, decimal extra) => month < plan.Unused.Count ? plan.Unused[month]
+        : extra + Planned(month).Values.Sum(one => one.Payments.Where(payment => !payment.FromDebt).Sum(payment => payment.Amount)
+            - one.Charges.Where(charge => charge.OtherDebt is null).Sum(charge => charge.Amount));
 }

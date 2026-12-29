@@ -88,11 +88,17 @@ public class InvestmentPlan
         return (yours * TimesAYear / 12, EmployerFor(yours) * TimesAYear / 12);
     }
 
+    /// <summary>Whether the year someone chose is over, so they should choose another.</summary>
+    public bool IsPast(DateOnly today) => Until < today.Year;
+
+    /// <summary>The year a forecast ends. The next one if the chosen year is over.</summary>
+    public int LastYear(DateOnly today) => IsPast(today) ? today.Year + 1 : Until;
+
     /// <summary>The part of what goes in that is yours. The bank only sends the total.</summary>
     public decimal? YourShare => Yours + EmployerFor(Yours) is > 0 and var both ? Yours / both : null;
 
     /// <summary>How many months from now until the end of the last year.</summary>
-    public int MonthsFrom(DateOnly today) => Math.Clamp((Until - today.Year) * 12 + 12 - today.Month, 1, MostYears * 12);
+    public int MonthsFrom(DateOnly today) => Math.Clamp((LastYear(today) - today.Year) * 12 + 12 - today.Month, 1, MostYears * 12);
 }
 
 /// <summary>Money borrowed from a 401k, paid back from each paycheck. The bank doesn't send these, so people type them in.</summary>
@@ -107,6 +113,10 @@ public class InvestmentLoan
     /// <summary>What was owed at the end of <see cref="OwedOn"/>.</summary>
     public decimal Owed { get; set; }
     public DateOnly OwedOn { get; set; }
+
+    /// <summary>What was borrowed and when, if someone said. It left the account that day, which isn't a loss.</summary>
+    public decimal? Borrowed { get; set; }
+    public DateOnly? BorrowedOn { get; set; }
 
     /// <summary>What is paid back each time money goes into the account.</summary>
     public decimal Payment { get; set; }

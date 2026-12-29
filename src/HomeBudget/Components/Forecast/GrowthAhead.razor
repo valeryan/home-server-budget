@@ -6,7 +6,7 @@
         <div class="grow">
             <h2 id="grow" class="lead">@account.Name could grow to</h2>
             <p class="num huge">@ahead.Expected[^1].ToString("C0")</p>
-            <p class="@(extra == 0 ? "mut" : "pos")">@(extra == 0 ? $"By the end of {plan.Until}, in today's dollars." : $"{ahead.Expected[^1] - now.Expected[^1]:C0} more by the end of {plan.Until}. You'd put in {PerMonth * months:C0} of that yourself.")</p>
+            <p class="@(extra == 0 ? "mut" : "pos")">@(extra == 0 ? $"By the end of {plan.LastYear(Clock.Today)}, in today's dollars." : $"{ahead.Expected[^1] - now.Expected[^1]:C0} more by the end of {plan.LastYear(Clock.Today)}. You'd put in {PerMonth * months:C0} of that yourself.")</p>
         </div>
         <div class="leg">
             <span><i class="key"></i>@(extra == 0 ? "Expected" : "With more")</span>
@@ -18,7 +18,7 @@
     {
         <Choice Label="Investment account" T="int" Value="account.Id" ValueChanged="Choose" Options="@([.. Accounts.Select(one => (one.Id, one.Name))])" />
     }
-    <LineChart Label="@($"What {account.Name} could be worth each month. {balance:C0} now, {ahead.Expected[^1]:C0} at the end of {plan.Until}.")" Height="230" FromZero="true" Steps="months"
+    <LineChart Label="@($"What {account.Name} could be worth each month. {balance:C0} now, {ahead.Expected[^1]:C0} at the end of {plan.LastYear(Clock.Today)}.")" Height="230" FromZero="true" Steps="months"
                Main="ahead.Expected" Plan="@(extra > 0 ? now.Expected : [])" Range="@(ahead.HasRange ? [ahead.Cautious, ahead.Strong] : [])" Ticks="ticks" />
     @if (ahead.HasRange) { <p class="sm mut">Cautious ends at <b>@ahead.Cautious[^1].ToString("C0")</b> and strong at <b>@ahead.Strong[^1].ToString("C0")</b>, with @Growth.Spread.ToString("0") points less or more growth a year than the @plan.Growth.ToString("0.##")% you expect.</p> }
     else { <p class="sm mut">All of it is counted as cash, so it only grows by what goes in.</p> }
@@ -79,7 +79,7 @@
         var every = Math.Max(1, (int)Math.Ceiling(months / 12m / 5));
         ticks = [(0, "Now")];
         // The last year ends at the edge, so its name goes there.
-        for (var at = months - every * 12; at * 100 > months * 12; at -= every * 12) ticks.Add((at, $"{plan.Until - (months - at) / 12}"));
-        ticks.Add((months, $"{plan.Until}"));
+        for (var at = months - every * 12; at * 100 > months * 12; at -= every * 12) ticks.Add((at, $"{plan.LastYear(Clock.Today) - (months - at) / 12}"));
+        ticks.Add((months, $"{plan.LastYear(Clock.Today)}"));
     }
 }

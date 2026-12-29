@@ -27,7 +27,7 @@ else if (data is not null && account is not null)
     }
     else
     {
-    @if (account.BankAccount?.LikelyType is { } likely && Account.IsInvestmentType(likely) && account.Use != AccountUse.Budgeted)
+    @if (account.BankAccount?.LikelyType is { } likely && Account.IsInvestmentType(likely) && !account.IsDebt && account.Use != AccountUse.Budgeted)
     {
         <div class="hintbox"><span>This looks like an investment account. The app can show what it could grow to.</span>
             <button type="button" class="pri" @onclick="() => TreatAsAsync(likely)">Use it as @(likely == AccountType.HealthSavings ? "an HSA" : "a retirement account")</button></div>

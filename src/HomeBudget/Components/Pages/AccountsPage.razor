@@ -35,7 +35,7 @@
                             var plan = InvestmentPlan.Of(account, Clock.Today);
                             var (yours, employer) = plan.Monthly();
                             if (account.Investment is null) { <span class="amb">Say what goes in to see what it could grow to</span> }
-                            else { <b>@((yours + employer).ToString("C0")) a month goes in</b><br /><span class="sm mut">Could be @(Growth.Of(plan, Amount(account), Clock.Today).Expected[^1].ToString("C0")) by the end of @plan.Until</span> }
+                            else { <b>@((yours + employer).ToString("C0")) a month goes in</b><br /><span class="sm mut">Could be @(Growth.Of(plan, Amount(account), Clock.Today).Expected[^1].ToString("C0")) by the end of @plan.LastYear(Clock.Today)</span> }
                         }
                         else if (view is not null) { <b>@Show.Money(view.Budget.ExpectedLeft)</b><br /><span class="sm mut">Left on @Show.Day(view.Period.End)</span> }
                         @if (count > 0) { <span class="pill warn">@count to review</span> }</span>

@@ -47,7 +47,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
             RecurringItem = data.Items.Find(item => item.Id == form.RecurringItemId), OtherAccountId = form.OtherAccountId,
         };
         var anything = new Rule { Name = "", Contains = rule.Contains, Type = rule.Type, RecurringItem = rule.RecurringItem, OtherAccountId = rule.OtherAccountId };
-        var same = data.Bank.Where(b => !b.IsPending && b.BankAccount.AccountId is not null && Matcher.Fits(anything, b)).Reverse().ToList();
+        var same = data.Bank.Where(b => !b.IsPending && Matcher.CanSort(b) && Matcher.Fits(anything, b)).Reverse().ToList();
         var fits = same.Where(b => Matcher.Fits(rule, b)).ToList();
         return new([.. fits.Where(SpendingData.IsForReview)], [.. fits.Where(b => !SpendingData.IsForReview(b))], [.. same.Except(fits)]);
     }

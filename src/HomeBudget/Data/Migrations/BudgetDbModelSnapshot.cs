@@ -352,6 +352,12 @@ namespace HomeBudget.Data.Migrations
                     b.Property<int>("AccountId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("Borrowed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("BorrowedOn")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("InterestRate")
                         .HasColumnType("INTEGER");
 

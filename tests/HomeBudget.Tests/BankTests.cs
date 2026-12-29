@@ -287,12 +287,35 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     [InlineData("Acme 401k Savings Plan (1234)", 5, "Acme 401k Savings Plan", "1234", AccountType.Retirement)]
     [InlineData("Roth IRA", 5, "Roth IRA", null, AccountType.Retirement)]
     [InlineData("Health Savings Account", 5, "Health Savings Account", null, AccountType.HealthSavings)]
+    [InlineData("ACME 401(K) LOAN", -5, "ACME 401(K) LOAN", null, AccountType.Loan)]
+    [InlineData("Ira Smith Checking", 5, "Ira Smith Checking", null, AccountType.Checking)]
     [InlineData("Miracle Checking", 5, "Miracle Checking", null, AccountType.Checking)]
     [InlineData("Rewards Visa", 0, "Rewards Visa", null, AccountType.CreditCard)]
     public void The_name_from_the_bank_says_what_an_account_is(string name, int balance, string brief, string? digits, AccountType type)
     {
         var account = new BankAccount { ExternalId = "1", Name = name, Balance = balance };
         Assert.Equal((brief, digits, type), (account.ShortName, account.LastDigits, account.LikelyType));
+    }
+
+    [Fact]
+    public async Task An_investment_account_never_gets_a_budget()
+    {
+        await ConnectAsync();
+        var plan = await setup.SaveAccountAsync(null, new("Work plan", AccountType.Retirement, AccountUse.BalanceOnly, 900, D("2026-12-18"), null, null, BudgetLength.TwoWeeks));
+        bank.Sends("N", 1000, Sent("n1", "2026-12-20", -60, "CONTRIBUTION"));
+        await sync.CheckNowAsync();
+        await Assert.ThrowsAsync<SetupProblem>(async () => await sync.ChooseAsync(await SeenAsync("N"), AccountUse.Budgeted, plan));
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.SetBudgetDatesAsync([(plan, D("2026-12-18"), BudgetLength.TwoWeeks)]));
+        await using (var db = CreateDbContext())
+        {
+            Assert.Null((await db.BankAccounts.SingleAsync(a => a.ExternalId == "N")).AccountId);
+            Assert.Equal(AccountUse.BalanceOnly, (await db.Accounts.SingleAsync(a => a.Id == plan)).Use);
+        }
+
+        await sync.ChooseAsync(await SeenAsync("N"), AccountUse.BalanceOnly, plan);
+        await sync.CheckNowAsync();
+        var preview = await rules.PreviewAsync(null, new RuleForm("Any", "CONTRIBUTION", MoneyType.Expense));
+        Assert.Empty(preview.Waiting.Concat(preview.Sorted).Concat(preview.Left));
     }
 
     // Connecting again

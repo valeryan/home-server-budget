@@ -19,23 +19,19 @@ public class SpareMoney(DebtPlanner planner, InvestmentPlan plan, decimal balanc
     /// <summary>Payments and rates on debt don't follow prices, so what they are worth goes down each year.</summary>
     public const decimal Prices = 2.5m;
 
-    /// <summary>What the debts take from the household each month, which is free when they're gone.</summary>
-    private readonly decimal payments = Math.Max(0, planner.Debts.Sum(debt => planner.Monthly(debt) is var each ? each.Paid - each.GoesOn : 0));
+    /// <param name="change">Points of yearly growth more than the plan has.</param>
+    public SpareOutcome ToDebt(decimal extra, decimal change = 0) => Work(extra, 0, change);
 
     /// <param name="change">Points of yearly growth more than the plan has.</param>
-    public SpareOutcome ToDebt(decimal extra, decimal change = 0) =>
-        Work(planner.Plan(extra, order), change, isGone => isGone ? extra + payments : 0);
+    public SpareOutcome ToAccount(decimal extra, decimal change = 0) => Work(0, extra, change);
 
-    /// <param name="change">Points of yearly growth more than the plan has.</param>
-    public SpareOutcome ToAccount(decimal extra, decimal change = 0) =>
-        Work(planner.Plan(0, order), change, isGone => isGone ? extra + payments : extra);
-
-    private SpareOutcome Work(DebtPlan debts, decimal change, Func<bool, decimal> spare)
+    private SpareOutcome Work(decimal toDebt, decimal toAccount, decimal change)
     {
-        var gone = debts.DebtFree is null ? int.MaxValue : debts.Totals.Count - 1;
+        var debts = planner.Plan(toDebt, order);
         var worth = Growth.Months(plan, balance, planner.Today, change, month =>
         {
-            var (yours, employer) = plan.Monthly(InToday(spare(month >= gone), month));
+            // Whatever the debts don't use goes into the account, so nothing is lost either way.
+            var (yours, employer) = plan.Monthly(InToday(toAccount + planner.Free(debts, month, toDebt), month));
             return yours + employer;
         });
         var months = worth.Count - 1;

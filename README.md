@@ -110,6 +110,7 @@ A 401k, IRA or HSA is an investment account. It has no budget, because what come
 - **Loans from a 401k aren't sent at all**, so people type them in. Repayments go back into the account and count as neither
   new money nor growth.
 - **The words decide what moved**, not the sign (`InvestmentActivity`). Fidelity sends contributions as money going out.
+  Rows with unknown wording are pointed out, because they'd otherwise pass for growth.
 - **Forecasts are in today's dollars** (`Growth`). The yearly growth is a person's guess on top of rising prices, and cash
   doesn't grow. An HSA counts as all cash until someone says how much of it is in funds.
 - **"Debt or 401k?"** (`SpareMoney`) compares two ways that spend the same each month. Taxes and the yearly legal limits

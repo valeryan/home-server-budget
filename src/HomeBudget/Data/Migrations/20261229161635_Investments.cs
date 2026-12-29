@@ -49,6 +49,8 @@ namespace HomeBudget.Data.Migrations
                     Name = table.Column<string>(type: "TEXT", maxLength: 100, nullable: false),
                     Owed = table.Column<long>(type: "INTEGER", nullable: false),
                     OwedOn = table.Column<DateOnly>(type: "TEXT", nullable: false),
+                    Borrowed = table.Column<long>(type: "INTEGER", nullable: true),
+                    BorrowedOn = table.Column<DateOnly>(type: "TEXT", nullable: true),
                     Payment = table.Column<long>(type: "INTEGER", nullable: false),
                     InterestRate = table.Column<long>(type: "INTEGER", nullable: false)
                 },

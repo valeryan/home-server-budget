@@ -87,7 +87,7 @@ public class InvestmentTests
         Assert.Equal((360m, 400m, 0m, 740m), (result.PutIn, result.PaidBack, result.TakenOut, result.Growth));
         Assert.Null(result.Yearly);
         Assert.Equal(decimal.Round(360m / 28 * 365 / 12, 2), activity.PutInLately);
-        Assert.Equal([InvestmentMoveKind.Other, InvestmentMoveKind.PutIn, InvestmentMoveKind.LoanPaidBack, InvestmentMoveKind.PutIn, InvestmentMoveKind.LoanPaidBack, InvestmentMoveKind.PutIn], activity.Moves.Select(move => move.Kind));
+        Assert.Equal([InvestmentMoveKind.Inside, InvestmentMoveKind.PutIn, InvestmentMoveKind.LoanPaidBack, InvestmentMoveKind.PutIn, InvestmentMoveKind.LoanPaidBack, InvestmentMoveKind.PutIn], activity.Moves.Select(move => move.Kind));
         Assert.Equal(180, activity.Moves.First(move => move.Date == D("2026-12-11")).Amount);
         Assert.Equal(2 / 3m, account.Investment!.YourShare!.Value, 10);
     }
@@ -98,9 +98,17 @@ public class InvestmentTests
     [InlineData("Loanrepayment", InvestmentMoveKind.LoanPaidBack)]
     [InlineData("Loanwithdrawal", InvestmentMoveKind.TakenOut)]
     [InlineData("Employercontribution", InvestmentMoveKind.PutIn)]
+    [InlineData("EMPLOYER MATCH", InvestmentMoveKind.PutIn)]
+    [InlineData("PAYROLL DEFERRAL", InvestmentMoveKind.PutIn)]
+    [InlineData("NEW YORK LIFE LOAN REPAYMENT", InvestmentMoveKind.LoanPaidBack)]
+    [InlineData("NEW LOAN", InvestmentMoveKind.TakenOut)]
+    [InlineData("LOAN MAINTENANCE FEE", InvestmentMoveKind.Inside)]
+    [InlineData("EXCESS CONTRIBUTION WITHDRAWAL", InvestmentMoveKind.TakenOut)]
+    [InlineData("RETURN OF EXCESS CONTRIBUTION", InvestmentMoveKind.TakenOut)]
+    [InlineData("SOMETHING ELSE", InvestmentMoveKind.Unknown)]
     [InlineData("NORMAL DISTRIBUTION", InvestmentMoveKind.TakenOut)]
-    [InlineData("LONG-TERM CAP GAIN DISTRIBUTION", InvestmentMoveKind.Other)]
-    [InlineData("Change in Market Value", InvestmentMoveKind.Other)]
+    [InlineData("LONG-TERM CAP GAIN DISTRIBUTION", InvestmentMoveKind.Inside)]
+    [InlineData("Change in Market Value", InvestmentMoveKind.Inside)]
     public void The_words_say_what_moved(string text, InvestmentMoveKind kind)
     {
         var account = Retirement(1);
@@ -150,12 +158,61 @@ public class InvestmentTests
         Assert.Equal((0m, 0m), (debt.Owed, account.Owed));
     }
 
+    /// <summary>One loan without interest, and what pays it.</summary>
+    private static DebtPlanner Free(decimal owed, params RecurringItem[] payments)
+    {
+        var debt = Account(Truck, -owed, "2027-01-01");
+        (debt.Type, debt.Use) = (AccountType.Loan, AccountUse.Payoff);
+        return new DebtPlanner(new SpendingData { Accounts = [debt], Items = [.. payments] }, Today);
+    }
+
+    private static RecurringItem Pays(decimal amount, string day = "2027-01-15", string? endsOn = null)
+    {
+        var item = Item(ItemKind.Transfer, amount, On(Repeats.Monthly, day), Checking, Truck);
+        item.EndsOn = endsOn is null ? null : D(endsOn);
+        return item;
+    }
+
+    private static void SpendsTheSame(DebtPlanner planner, decimal extra, int months, decimal planned)
+    {
+        foreach (var more in new[] { 0, extra })
+        {
+            var plan = planner.Plan(more);
+            var unused = Enumerable.Range(0, months).Sum(month => planner.Free(plan, month, more));
+            Assert.Equal(planned + more * months, unused + plan.Totals[0] - plan.Totals[Math.Min(months, plan.Totals.Count - 1)]);
+        }
+    }
+
+    [Fact]
+    public void Money_the_last_payment_does_not_need_is_not_lost()
+    {
+        var planner = Free(10_400, Pays(1500));
+        SpendsTheSame(planner, 200, 24, 24 * 1500);
+        // The seventh payment only needs 1,400, or 200 with the extra.
+        Assert.Equal((100, 1500), (planner.Plan().Unused[6], planner.Plan(200).Unused[6]));
+
+        var spare = new SpareMoney(planner, new InvestmentPlan { Growth = 0, Until = 2036 }, 0, DebtOrder.SmallestFirst);
+        Assert.InRange(Math.Abs(spare.ToAccount(200).Total - spare.ToDebt(200).Total), 0, 60);
+    }
+
+    [Fact]
+    public void Only_payments_that_are_really_planned_are_free_later()
+    {
+        var once = Item(ItemKind.Transfer, 6000, On(Repeats.Yearly, "2027-02-10"), Checking, Truck);
+        once.EndsOn = D("2027-02-10");
+        var planner = Free(9000, Pays(300), once);
+        SpendsTheSame(planner, 200, 36, 36 * 300 + 6000);
+        Assert.Equal(300, planner.Free(planner.Plan(), 30, 0));
+
+        SpendsTheSame(Free(1000, Pays(300, endsOn: "2027-06-20")), 200, 24, 6 * 300);
+    }
+
     [Fact]
     public void Without_interest_or_growth_both_ways_come_out_almost_the_same()
     {
         // Only prices are left: a dollar paid later is worth a little less, whichever way it goes.
         var spare = Spare(10_000, 0, new InvestmentPlan { Growth = 0, Until = 2036 });
-        Assert.InRange(spare.ToAccount(200).Total / spare.ToDebt(200).Total, 0.98m, 1.04m);
+        Assert.InRange(spare.ToAccount(200).Total / spare.ToDebt(200).Total, 0.995m, 1.01m);
     }
 
     [Fact]
@@ -176,5 +233,71 @@ public class InvestmentTests
         Assert.Empty(data.Transactions);
         Assert.Empty(Patterns.Find(data));
         Assert.Equal(10_000, data.BalanceNow(account, Today));
+    }
+
+    [Fact]
+    public void A_loan_taken_along_the_way_is_not_a_loss()
+    {
+        var loan = new InvestmentLoan { Name = "Roof", Owed = 1900, OwedOn = D("2026-12-31"), Payment = 100, Borrowed = 2000, BorrowedOn = D("2026-12-10") };
+        var account = Retirement(8_150, new InvestmentPlan { Until = 2046, Loans = [loan] }, ("2026-12-01", 10_000));
+        var repaid = ("2026-12-24", 100m, "Loanrepayment");
+        var result = new InvestmentActivity(Sent(account, repaid), account, Today).Result!;
+        Assert.Equal((2000m, 100m, 50m), (result.TakenOut, result.PaidBack, result.Growth));
+
+        // When the bank sends it too, it counts once.
+        Assert.Equal(2000, new InvestmentActivity(Sent(account, ("2026-12-12", -2000, "LOAN WITHDRAWAL"), repaid), account, Today).Result!.TakenOut);
+    }
+
+    [Fact]
+    public void An_HSA_purchase_only_names_the_store()
+    {
+        var account = Retirement(1_055, null, ("2026-12-01", 1_000));
+        account.Type = AccountType.HealthSavings;
+        var data = Sent(account, ("2026-12-11", 100, "EMPLOYEE CONTRIBUTION"), ("2026-12-12", -45, "CVS PHARMACY #1234"), ("2026-12-13", -100, "YOU BOUGHT FDRXX"), ("2026-12-14", -3, "ADMIN FEE"));
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((100m, 45m, 0m, 0m), (result.PutIn, result.TakenOut, result.Growth, result.Unknown));
+
+        // A 401k has no purchases, so there it's something to point out.
+        account.Type = AccountType.Retirement;
+        Assert.Equal(45, new InvestmentActivity(data, account, Today).Result!.Unknown);
+    }
+
+    [Fact]
+    public void A_correction_takes_back_what_it_corrects()
+    {
+        var account = Retirement(10_180, null, ("2026-12-01", 10_000));
+        var activity = new InvestmentActivity(Sent(account, ("2026-12-11", -180, "CONTRIBUTION"), ("2026-12-14", 180, "CONTRIBUTION"), ("2026-12-15", -180, "CONTRIBUTION")), account, Today);
+        Assert.Equal((180m, 0m), (activity.Result!.PutIn, activity.Result.Growth));
+    }
+
+    [Fact]
+    public void A_few_days_say_nothing_about_a_month()
+    {
+        var account = Retirement(1);
+        Assert.Equal(0, new InvestmentActivity(Sent(account, ("2026-12-10", 120, "CONTRIBUTION"), ("2026-12-11", 60, "CONTRIBUTION")), account, Today).PutInLately);
+    }
+
+    [Fact]
+    public void What_people_recorded_counts_until_the_bank_takes_over()
+    {
+        var account = Retirement(10_900, null, ("2026-08-01", 10_000));
+        var data = Sent(account, ("2026-12-11", 300, "CONTRIBUTION"));
+        data.Transactions.AddRange([Move("2026-09-01", 500, Checking, Plan), Move("2026-12-11", 300, Checking, Plan)]);
+        var result = new InvestmentActivity(data, account, Today).Result!;
+        Assert.Equal((800m, 100m), (result.PutIn, result.Growth));
+    }
+
+    [Fact]
+    public void A_year_that_is_over_moves_to_the_next()
+    {
+        var plan = new InvestmentPlan { Until = 2026 };
+        Assert.Equal((true, 2028, 23), (plan.IsPast(Today), plan.LastYear(Today), plan.MonthsFrom(Today)));
+    }
+
+    [Fact]
+    public void The_chart_ends_at_what_it_is_worth_now()
+    {
+        var account = Retirement(10_000, null, ("2026-12-01", 9_000));
+        Assert.Equal(10_250, InvestmentActivity.History(account, Today, 10_250)[^1].Worth);
     }
 }
