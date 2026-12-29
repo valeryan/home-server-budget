@@ -9,7 +9,8 @@ namespace HomeBudget.Spending;
 /// <param name="MonthlyInterest">About what a month of interest costs now. Null if the rate isn't known.</param>
 /// <param name="PaidOff">The day of the last payment. Null if the payments never get there.</param>
 /// <param name="HasCharges">Something is planned to go on it, and counted.</param>
-public record Payoff(decimal Owed, IReadOnlyList<RecurringItem> Payments, Occurrence? Next, decimal? MonthlyInterest, DateOnly? PaidOff, bool HasCharges)
+/// <param name="Lately">About what goes on it each month without a plan, which is counted too.</param>
+public record Payoff(decimal Owed, IReadOnlyList<RecurringItem> Payments, Occurrence? Next, decimal? MonthlyInterest, DateOnly? PaidOff, bool HasCharges, decimal Lately = 0)
 {
     /// <param name="extra">More to pay toward debt every month.</param>
     public static Payoff Of(SpendingData data, Account account, DateOnly today, decimal extra = 0)
@@ -20,7 +21,7 @@ public record Payoff(decimal Owed, IReadOnlyList<RecurringItem> Payments, Occurr
         var interest = account.InterestRate is { } rate ? decimal.Round(owed * rate / 1200, 2) : (decimal?)null;
         return new Payoff(owed, [.. planner.PaymentsTo(account)], next, interest,
             owed == 0 ? today : next is null ? null : planner.Plan(extra).Debts.FirstOrDefault(debt => debt.Account == account)?.PaidOff,
-            planner.HasCharges(account));
+            planner.HasCharges(account), planner.Lately(account));
     }
 
     /// <summary>What was owed on evenly spaced days, up to a year back, ending today. Empty without enough history.</summary>

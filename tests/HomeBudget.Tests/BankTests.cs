@@ -282,6 +282,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     [InlineData("Home Equity LOC ...4321", -5, "Home Equity LOC", "4321", AccountType.LineOfCredit)]
     [InlineData("Rainy Day Savings", 5, "Rainy Day Savings", null, AccountType.Savings)]
     [InlineData("2018 Truck", -5, "2018 Truck", null, AccountType.Loan)]
+    [InlineData("Travel Rewards Card (9999)", -5, "Travel Rewards Card", "9999", AccountType.CreditCard)]
     [InlineData("Rewards Visa", 0, "Rewards Visa", null, AccountType.CreditCard)]
     public void The_name_from_the_bank_says_what_an_account_is(string name, int balance, string brief, string? digits, AccountType type)
     {
@@ -724,6 +725,23 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await sync.CheckNowAsync();
         data = await spending.LoadAsync();
         Assert.Equal((3, -25m), (data.Accounts.Count, data.Bank.Single().Amount));
+    }
+
+    [Fact]
+    public async Task A_cards_payoff_shows_what_the_bank_sent_and_its_payments_are_seen_as_transfers()
+    {
+        bank.Sends("CARD", -400, Sent("c1", "2026-10-09", 150, "MOBILE PAYMENT - THANK YOU", "Payment"), Sent("c2", "2026-10-21", 300, "MOBILE PAYMENT - THANK YOU", "Payment"),
+            Sent("c3", "2026-11-28", 51, "MOBILE PAYMENT - THANK YOU", "Payment"), Sent("c4", "2026-11-20", -90, "CORNER MARKET", "Corner Market"), Sent("c5", "2026-11-23", 20, "CORNER MARKET", "Corner Market"));
+        await ConnectAsync(Sent("1", "2026-10-13", -150, "CARD EPAYMENT"), Sent("2", "2026-10-22", -300, "CARD EPAYMENT"), Sent("3", "2026-11-30", -51, "CARD EPAYMENT"));
+        await sync.CheckNowAsync();
+        await sync.ChooseAsync(await SeenAsync("CARD"), AccountUse.Payoff);
+        await sync.CheckNowAsync();
+        var data = await spending.LoadAsync();
+        var card = data.Accounts.Single(a => a.Use == AccountUse.Payoff);
+        Assert.Equal([(11, 70m, 51m), (10, 0m, 450m)], new DebtActivity(data, card, D("2026-12-28")).Months.Select(month => (month.First.Month, month.WentOn, month.Paid)));
+        // The first payment took four days to reach the card.
+        var payments = Patterns.Find(data).Single(pattern => pattern.Account.Id == checking);
+        Assert.Equal((3, card.Id), (payments.Seen.Count, payments.Other!.Id));
     }
 
     [Fact]

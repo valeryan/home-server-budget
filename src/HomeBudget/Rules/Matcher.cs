@@ -10,7 +10,7 @@ namespace HomeBudget.Rules;
 public class Matcher(SpendingData data)
 {
     /// <summary>The two sides of a transfer can reach the banks a few days apart.</summary>
-    private const int TransferDays = 5;
+    public const int TransferDays = 5;
 
     /// <summary>What it recorded, for the caller to save.</summary>
     public List<Transaction> Added { get; } = [];

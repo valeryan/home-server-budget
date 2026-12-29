@@ -30,7 +30,7 @@
     <div class="cr"><label for="extra" class="lb">Extra toward debt each month</label><span class="num big">@Extra.ToString("C0")</span></div>
     <input id="extra" class="rng" type="range" min="0" max="@Most" step="@Step" value="@Extra.ToString("0", CultureInfo.InvariantCulture)" aria-valuetext="@Extra.ToString("C0")"
            @oninput="change => ExtraChanged.InvokeAsync(decimal.Parse((string)change.Value!, CultureInfo.InvariantCulture))" />
-    <p class="sm mut">Only to try it out. It doesn't change your budget.@(HasCharges ? " It counts the bills you've planned to put on these accounts." : "")</p>
+    <p class="sm mut">Only to try it out. It doesn't change your budget.@(HasCharges ? " It counts the bills you've planned to put on these accounts." : "")@(counted.Count > 0 ? $" It also counts new charges on {string.Join(", ", counted.Select(debt => $"{debt.Name}, about {Planner.Lately(debt):C0} a month"))}, like lately." : "")</p>
     @if (withoutRate.Count > 0)
     {
         <p class="sm amb">Interest isn't counted for @foreach (var (debt, i) in withoutRate.Select((debt, i) => (debt, i))) { <text>@(i == 0 ? "" : ", ")</text><a href="setup/accounts/@debt.Id">@debt.Name</a> }, because the rate is missing.</p>
@@ -47,7 +47,7 @@
     private DebtPlan? now, plan;
     private DebtPlanner? read;
     private bool nobodyPays, HasCharges;
-    private List<Account> withoutRate = [];
+    private List<Account> withoutRate = [], counted = [];
     private string? gain;
     private int steps;
     private List<(int, string)> ticks = [];
@@ -59,6 +59,7 @@
             (read, now) = (Planner, Planner.Plan());
             nobodyPays = Planner.Debts.All(debt => Planner.NextPayment(debt) is null);
             HasCharges = Planner.Debts.Any(Planner.HasCharges);
+            counted = [.. Planner.Debts.Where(debt => Planner.Lately(debt) > 0)];
             withoutRate = [.. Planner.Debts.Where(debt => debt.InterestRate is null)];
         }
         plan = Extra == 0 ? now! : Planner.Plan(Extra);

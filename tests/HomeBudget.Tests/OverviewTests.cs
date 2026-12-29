@@ -147,6 +147,26 @@ public class OverviewTests
     }
 
     [Fact]
+    public void New_purchases_on_a_card_count_unless_they_are_planned()
+    {
+        var payment = Item(ItemKind.Transfer, 300, On(Repeats.Monthly, "2027-04-20"), Checking, Heloc);
+        var card = Loan(1000, null, "2027-04-01");
+        // 90 days: 292 of purchases less a refund of 22 is 270, so 91.25 in a month of 365 / 12 days.
+        Transaction[] moves = [Move("2027-01-02", 292, Heloc, null), Move("2027-02-10", 22, null, Heloc), Move("2027-03-20", 300, Checking, Heloc)];
+        var data = Data([card], [payment], moves);
+        var activity = new DebtActivity(data, card, D("2027-04-01"));
+        Assert.Equal(91.25m, activity.Lately);
+        Assert.Equal([(3, 0m, 300m), (2, -22m, 0m), (1, 292m, 0m)], activity.Months.Select(month => (month.First.Month, month.WentOn, month.Paid)));
+
+        // 1000 goes down by 208.75 a month: five payments instead of four.
+        var payoff = Payoff.Of(data, card, D("2027-04-01"));
+        Assert.Equal((91.25m, D("2027-08-20")), (payoff.Lately, payoff.PaidOff));
+
+        var plan = Item(ItemKind.Bill, 50, On(Repeats.Monthly, "2027-04-05"), Heloc);
+        Assert.Equal(0, Payoff.Of(Data([card], [payment, plan], moves), card, D("2027-04-01")).Lately);
+    }
+
+    [Fact]
     public void Without_a_payment_there_is_no_date()
     {
         var loan = Loan(1000, 5);

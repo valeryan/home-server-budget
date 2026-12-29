@@ -240,7 +240,7 @@ public static class Patterns
 
     /// <summary>
     /// The account on the other side of each transfer. Found by the account number the bank mentions, or by the same
-    /// amount leaving one connected account and reaching another within 3 days.
+    /// amount leaving one connected account and reaching another within a few days.
     /// </summary>
     private static Dictionary<BankTransaction, Account> OtherSides(SpendingData data, List<BankTransaction> bank)
     {
@@ -259,14 +259,14 @@ public static class Patterns
         foreach (var (one, account) in found.ToList())
         {
             if (bank.Where(b => b.Transaction is null && b.Amount == -one.Amount && b.BankAccount.AccountId == account.Id && !found.ContainsKey(b)
-                && SpendingData.Apart(b.Date, one.Date) <= 3).MinBy(b => SpendingData.Apart(b.Date, one.Date)) is { } side) found[side] = one.BankAccount.Account!;
+                && SpendingData.Apart(b.Date, one.Date) <= Matcher.TransferDays).MinBy(b => SpendingData.Apart(b.Date, one.Date)) is { } side) found[side] = one.BankAccount.Account!;
         }
 
         var open = bank.Where(b => b.Transaction is null && !found.ContainsKey(b)).ToList();
         foreach (var one in open.Where(b => !b.IsMoneyIn))
         {
             var match = open.Where(b => b.Amount == -one.Amount && b.BankAccountId != one.BankAccountId && !found.ContainsKey(b)
-                && SpendingData.Apart(b.Date, one.Date) <= 3).MinBy(b => SpendingData.Apart(b.Date, one.Date));
+                && SpendingData.Apart(b.Date, one.Date) <= Matcher.TransferDays).MinBy(b => SpendingData.Apart(b.Date, one.Date));
             if (match is null) continue;
             (found[one], found[match]) = (match.BankAccount.Account!, one.BankAccount.Account!);
         }

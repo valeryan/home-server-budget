@@ -82,7 +82,7 @@ public partial class BankAccount
     [GeneratedRegex(@"\s*\([Xx*•.\s-]*(?<end>\d{2,6})\)\s*$|\s+[Xx*•.]{2,}-?(?<end>\d{2,6})\s*$")]
     private static partial Regex HiddenNumber();
 
-    [GeneratedRegex(@"\b(credit card|visa|mastercard|amex)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(card|visa|mastercard|amex)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Card();
 
     [GeneratedRegex(@"\b(heloc|loc|line of credit)\b", RegexOptions.IgnoreCase)]

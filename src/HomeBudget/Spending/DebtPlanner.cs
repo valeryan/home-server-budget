@@ -17,7 +17,8 @@ public record DebtPlan(IReadOnlyList<decimal> Totals, IReadOnlyList<DebtOutcome>
 }
 
 /// <summary>
-/// Works out how every debt goes down, month by month, from the payments and charges that are planned. Anything extra
+/// Works out how every debt goes down, month by month, from the payments and charges that are planned, or
+/// from what went on it lately when no charges are. Anything extra
 /// goes to the highest interest first. When a debt is done, its payment moves to the next one.
 /// </summary>
 public class DebtPlanner(SpendingData data, DateOnly today)
@@ -41,6 +42,15 @@ public class DebtPlanner(SpendingData data, DateOnly today)
         [.. data.Accounts.Where(a => a is { IsDebt: true, IsRetired: false } && data.BalanceNow(a, today) < 0)
             .OrderByDescending(a => a.InterestRate ?? 0).ThenBy(a => -data.BalanceNow(a, today))];
 
+    private readonly Dictionary<int, decimal> lately = [];
+
+    /// <summary>What to expect to go on a debt each month when nothing is planned for it: about what went on it lately.</summary>
+    public decimal Lately(Account debt)
+    {
+        if (!lately.TryGetValue(debt.Id, out var amount)) lately[debt.Id] = amount = HasCharges(debt) ? 0 : new DebtActivity(data, debt, today).Lately;
+        return amount;
+    }
+
     public IEnumerable<RecurringItem> PaymentsTo(Account debt) =>
         data.Items.Where(item => item.Kind == ItemKind.Transfer && item.ToAccountId == debt.Id && !(item.EndsOn < today));
 
@@ -63,7 +73,8 @@ public class DebtPlanner(SpendingData data, DateOnly today)
             var (start, end) = (today.AddMonths(months.Count), today.AddMonths(months.Count + 1).AddDays(-1));
             bool IsDebt(int? id) => Debts.Any(debt => debt.Id == id);
             months.Add(Debts.ToDictionary(debt => debt.Id, debt => new Month(
-                [.. ChargesOn(debt).SelectMany(item => Due(item, start, end)).Select(due => (due.Amount, IsDebt(due.Item.ToAccountId) ? due.Item.ToAccountId : null))],
+                [.. ChargesOn(debt).SelectMany(item => Due(item, start, end)).Select(due => (due.Amount, IsDebt(due.Item.ToAccountId) ? due.Item.ToAccountId : null)),
+                    .. Lately(debt) is > 0 and var usual ? [(usual, null)] : Array.Empty<(decimal, int?)>()],
                 [.. PaymentsTo(debt).SelectMany(item => Due(item, start, end)).OrderBy(due => due.Date).Select(due => (due.Date, due.Amount, IsDebt(due.Item.FromAccountId)))])));
         }
         return months[month];
