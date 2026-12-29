@@ -39,7 +39,10 @@ public class Undo
 
             foreach (var step in steps.AsEnumerable().Reverse().Where(step => step.Was == EntityState.Modified))
             {
-                var entry = db.Entry(await db.FindAsync(step.Type, step.Key) ?? throw Changed());
+                var row = await db.FindAsync(step.Type, step.Key);
+                // Someone removed the photo since. The rest can still be put back.
+                if (row is null && step.Type == typeof(Receipt)) continue;
+                var entry = db.Entry(row ?? throw Changed());
                 foreach (var property in step.Before!.Properties.Where(p => !Equals(step.Before[p], step.After![p])))
                 {
                     if (!Equals(entry.CurrentValues[property], step.After![property])) throw Changed();

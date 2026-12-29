@@ -31,6 +31,8 @@ else if (data is not null && view is not null)
         <Choice Label="Account" T="int" Value="view.Account.Id" ValueChanged="id => Go(on, id)" Options="@([.. cash.Select(account => (account.Id, account.Name))])" />
     }
 
+    <ReceiptsCard Data="data" View="view" OnOpen="receipt => panel!.Open(receipt)" />
+
     <div class="g21">
         <BalanceCard View="view" HasNews="view.Lines.Any(line => line.State == LineState.NeedsReview)" />
         <SpentCard View="view" />

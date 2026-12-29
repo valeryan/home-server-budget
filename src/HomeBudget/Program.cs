@@ -7,6 +7,7 @@ using HomeBudget.Cli;
 using HomeBudget.Components;
 using HomeBudget.Connections;
 using HomeBudget.Data;
+using HomeBudget.Receipts;
 using HomeBudget.Rules;
 using HomeBudget.Setup;
 using HomeBudget.Spending;
@@ -40,9 +41,14 @@ builder.Services.AddSingleton<IBankConnector, SimpleFin>();
 builder.Services.AddSingleton<BankSync>();
 builder.Services.AddHostedService<ScheduledBankSync>();
 builder.Services.AddSingleton<WizardStore>();
-builder.Services.AddSingleton<ILabeler, Ollama>();
+builder.Services.AddSingleton<Ollama>();
+builder.Services.AddSingleton<ILabeler>(services => services.GetRequiredService<Ollama>());
+builder.Services.AddSingleton<IReceiptReader>(services => services.GetRequiredService<Ollama>());
 builder.Services.AddSingleton<Labeling>();
 builder.Services.AddHostedService(services => services.GetRequiredService<Labeling>());
+builder.Services.AddSingleton<ReceiptStore>();
+builder.Services.AddSingleton<Reading>();
+builder.Services.AddHostedService(services => services.GetRequiredService<Reading>());
 builder.Services.AddSingleton<Logins>();
 builder.Services.AddSingleton<Secrets>();
 builder.Services.AddSingleton<IPostman, SmtpPostman>();
@@ -140,6 +146,7 @@ app.MapPost("/logout", async (SignInManager<IdentityUser> signIn) =>
 });
 
 app.MapGoogle();
+app.MapReceipts();
 
 app.Run();
 return 0;

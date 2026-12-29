@@ -28,6 +28,8 @@ public record LedgerLine(
     DateOnly Date, LineState State, string Name, string Detail, string? Category, string? Note, decimal? Effect,
     Occurrence? Due = null, BudgetLine? Line = null, Transaction? Transaction = null, BankTransaction? Bank = null)
 {
+    public IEnumerable<Receipt> Receipts => Transaction?.Receipts ?? Bank?.Receipts ?? [];
+
     public bool Has(string text) => new[] { Name, Detail, Category, Note, Bank?.Description, Bank?.Payee, Transaction?.Payee?.Name }
         .Concat(Transaction?.BankTransactions.Select(bank => bank.Description) ?? [])
         .Concat(Transaction?.Lines.SelectMany(line => new[] { line.Name, line.Category?.Name, line.SpendingFund?.Name }) ?? [])
@@ -133,6 +135,10 @@ public class AccountView
 
     public BudgetLine? LineFor(int itemId, DateOnly? scheduled) =>
         Budget.Lines.Concat(Budget.Late).FirstOrDefault(line => line.Item.Id == itemId && (scheduled is null || line.Scheduled == scheduled));
+
+    /// <summary>The receipts of what settled an item. A fund has many entries, so its receipts are with those.</summary>
+    public IEnumerable<Receipt> ReceiptsFor(BudgetLine line) => line.Item.Kind == ItemKind.SpendingFund ? []
+        : data.Transactions.Where(t => t.RecurringItemId == line.Item.Id && t.Scheduled == line.Scheduled).SelectMany(t => t.Receipts);
 
     /// <summary>What the account has at the end of a day. For a day still to come, what it should have if everything due happens.</summary>
     public decimal BalanceAfter(DateOnly day)

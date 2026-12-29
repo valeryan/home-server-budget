@@ -33,6 +33,7 @@
                 <button type="button" class="de" @onclick="() => OnOpen.InvokeAsync(line)">
                     <b>@line.Name</b>
                     <span class="sm @(line.State == LineState.NeedsReview ? "amb" : "mut")">@line.Detail</span>
+                    <ReceiptMark Receipts="line.Receipts" />
                     @if (line.Note is not null)
                     {
                         <span class="note"><Icon Name="note" /><span>@line.Note</span></span>

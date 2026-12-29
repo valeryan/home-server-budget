@@ -42,6 +42,7 @@ public sealed class OutsiderTests : IDisposable
         db.Accounts.Add(new Account { Name = $"{Secret} checking", Balance = 4321.09m, BalanceDate = new DateOnly(2026, 12, 28) });
         db.Payees.Add(new Payee { Name = $"{Secret} payee" });
         db.Categories.Add(new Category { Name = $"{Secret} category" });
+        db.Receipts.Add(new Receipt { Store = Secret, Photo = new() { Content = [0xFF, 0xD8, 0xFF, .. System.Text.Encoding.ASCII.GetBytes(Secret)] } });
         db.SaveChanges();
     }
 
@@ -176,6 +177,24 @@ public sealed class OutsiderTests : IDisposable
         for (var i = 0; i < 5; i++) Assert.Equal(HttpStatusCode.OK, (await LogInAsync(outsider, Secret, "wrong password")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await LogInAsync(outsider, Secret, Password)).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await outsider.GetAsync("/setup/accounts")).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_receipt_can_be_added_from_the_page_and_nowhere_else()
+    {
+        var member = NewVisitor();
+        await LogInAsync(member, Secret, Password);
+        Assert.Contains(Secret, await member.GetStringAsync("/receipts/1/photo"));
+        var token = Regex.Match(await member.GetStringAsync("/profile"), "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+
+        async Task<HttpResponseMessage> SendAsync(string? proof, byte first) => await member.PostAsync("/receipts", new MultipartFormDataContent
+        {
+            { new StringContent(proof ?? ""), "__RequestVerificationToken" }, { new StringContent("false"), "read" }, { new ByteArrayContent([first, 0xD8, 0xFF, 7]), "photo", "receipt.jpg" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(null, 0xFF)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(token, 0x3C)).StatusCode);
+        Assert.Equal("2", await (await SendAsync(token, 0xFF)).Content.ReadAsStringAsync());
+        Assert.Equal([0xFF, 0xD8, 0xFF, 7], await member.GetByteArrayAsync("/receipts/2/photo"));
     }
 
     [Fact]

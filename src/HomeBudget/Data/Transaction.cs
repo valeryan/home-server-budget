@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace HomeBudget.Data;
 
@@ -51,6 +52,13 @@ public class Transaction
 
     /// <summary>How the amount is divided. The lines add up to <see cref="Amount"/>.</summary>
     public List<SplitLine> Lines { get; set; } = [];
+
+    /// <summary>The ones added before the bank had it. The others are with the bank's side.</summary>
+    public List<Receipt> OwnReceipts { get; set; } = [];
+
+    /// <summary>Oldest first.</summary>
+    [NotMapped]
+    public IEnumerable<Receipt> Receipts => OwnReceipts.Concat(BankTransactions.SelectMany(bank => bank.Receipts)).OrderBy(receipt => receipt.Id);
 
     /// <summary>How much it raises or lowers an account's balance.</summary>
     public decimal EffectOn(int accountId) =>

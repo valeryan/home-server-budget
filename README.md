@@ -4,7 +4,7 @@ A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for br
 Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
 It has logins, a setup guide, the Overview, Spending, Forecast and Accounts pages, bank sync, rules,
-AI suggestions, invites, optional Google sign-in, and nightly backups that can go to Google Drive, encrypted. An older Next.js app that it replaced is only in the git history.
+receipts read from a photo, AI suggestions, invites, optional Google sign-in, and nightly backups that can go to Google Drive, encrypted. An older Next.js app that it replaced is only in the git history.
 
 ## Run it on the server
 
@@ -91,6 +91,16 @@ isn't part of the backups on the server, so after a restore without that folder 
 
 To use another bank service, write another `IBankConnector` in `src/HomeBudget/Bank`.
 
+## Receipts
+
+Add a photo to any entry, or start a new one from it. The browser makes the photo smaller first, which also removes where
+it was taken. The same AI reads it in the background, and nothing is saved from it until someone has checked it.
+
+- **Each item gets its own tax rate** when the receipt's numbers show which one it has. Otherwise the tax is shared by price.
+- **An item's category** is what it was last time, or the AI's pick.
+- **Misreads show up as a total that's off.** A split can't be saved until it adds up to the amount.
+- **Photos are kept in the database,** so every backup has them.
+
 ## AI suggestions
 
 Setup, Setup guide builds a first budget from the bank's history. Later, whatever no rule sorts gets a suggestion
@@ -103,7 +113,7 @@ in review. Nothing is saved until a person agrees, and what was set up by hand i
   everything is never put in one without a person choosing it, and a place in no fund waits for review.
 - **It runs on this server.** The `ai` container runs [Ollama](https://ollama.com) with `Ai:Model`, reachable only by
   the app, and the bank's text never leaves the machine. It downloads the model (about 6 GB) the first time.
-- **The app works without it.** Clear `Ai:Address` to turn it off. To use another AI, write another `ILabeler`.
+- **The app works without it.** Clear `Ai:Address` to turn it off. To use another AI, write another `ILabeler` and `IReceiptReader`.
 
 The compose file gives it `/dev/dri`, the built-in graphics chip. On a server without one, remove `devices`.
 

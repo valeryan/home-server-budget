@@ -87,6 +87,8 @@ else if (view is not null)
                 <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="@(panel?.IsBusy == true)" OnOpen="line => panel!.Open(line)" OnSort="one => panel!.Sort(one.Item1, one.Item2, one.RuleFirst)" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
             }
 
+            <ReceiptsCard Data="data" View="view" OnOpen="receipt => panel!.Open(receipt)" />
+
             <div class="row between">
                 <Choice Label="View" T="string" @bind-Value="look" Options="Looks" />
                 @if (look == "date")

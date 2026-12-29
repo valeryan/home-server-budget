@@ -7,7 +7,12 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeBudget.Spending;
 
 /// <param name="Price">Before tax.</param>
-public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? CategoryId, int? FundId);
+/// <param name="Rate">In percent, if some lines are taxed more than others. Only how the rates compare matters.</param>
+public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? CategoryId, int? FundId, decimal? Rate = null)
+{
+    /// <summary>How much of the tax it gets, next to the other lines.</summary>
+    public decimal TaxWeight => IsTaxed ? (Price ?? 0) * (Rate ?? 1) : 0;
+}
 
 /// <param name="BankId">The bank transaction it explains, when it comes from reviewing one.</param>
 /// <param name="FromAccountId">For a transfer, null means an account that isn't tracked, which makes it income.</param>
@@ -17,10 +22,11 @@ public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? Category
 /// <param name="NewAmount">What to budget for the item from this time on. Null to leave it.</param>
 /// <param name="TowardId">For money coming in, the expense category it will be spent on.</param>
 /// <param name="Rule">Also save this as a rule.</param>
+/// <param name="ReceiptId">The receipt someone checked it against.</param>
 public record TransactionForm(
     int? Id, int? BankId, MoneyType Type, DateOnly? Date, decimal? Amount, int? FromAccountId, int? ToAccountId, string? Payee = null,
     int? CategoryId = null, int? FundId = null, int? ItemId = null, DateOnly? Scheduled = null, string? Notes = null,
-    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NewAmount = null, RuleForm? Rule = null, int? TowardId = null);
+    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NewAmount = null, RuleForm? Rule = null, int? TowardId = null, int? ReceiptId = null);
 
 /// <summary>Records and changes spending. Everything it does can be undone with what it returns.</summary>
 public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock clock, BudgetChanges changes)
@@ -68,6 +74,12 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         await SettleAsync(db, transaction, form);
         await SetLinesAsync(db, transaction, form);
         if (bank is not null) Matcher.Link(bank, transaction);
+        if (form.ReceiptId is { } receiptId && await db.Receipts.FindAsync(receiptId) is { } receipt)
+        {
+            if (!receipt.IsLoose && (receipt.TransactionId is null || receipt.TransactionId != form.Id) && !transaction.BankTransactions.Exists(one => one.Id == receipt.BankTransactionId))
+                throw new SetupProblem("Someone else already used this receipt.");
+            Attach(receipt, transaction);
+        }
         await undo.SaveAsync(db);
 
         if (form.Rule is null)
@@ -121,7 +133,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
             var tax = form.Tax ?? 0;
             if (split.Any(line => line.Price is not > 0) || tax < 0) throw new SetupProblem("Every line of the split needs an amount.");
             if (tax > 0 && !split.Any(line => line.IsTaxed)) throw new SetupProblem("Mark at least one line as taxed.");
-            var shares = Cents.Share(tax, [.. split.Select(line => line.IsTaxed ? line.Price!.Value : 0)]);
+            var shares = Cents.Share(tax, [.. split.Select(line => line.TaxWeight)]);
             lines = [.. split.Select((line, i) => new SplitLine
             {
                 Name = string.IsNullOrWhiteSpace(line.Name) ? null : line.Name.Trim(), Amount = line.Price!.Value + shares[i],
@@ -158,6 +170,17 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         transaction.Lines.AddRange(lines);
     }
 
+    /// <summary>Someone saved with it, so nothing about it is open anymore. One that is still being read stays open.</summary>
+    private static void Attach(Receipt receipt, Transaction transaction)
+    {
+        if (receipt.IsLoose)
+        {
+            if (transaction.BankTransactions is [var bank, ..]) receipt.BankTransaction = bank;
+            else receipt.Transaction = transaction;
+        }
+        if (receipt.State is ReceiptState.Read or ReceiptState.Failed) receipt.State = ReceiptState.Used;
+    }
+
     /// <summary>Says that a bank transaction is one that was already recorded.</summary>
     public Task<Undo> LinkAsync(int bankId, int transactionId) => ChangeAsync(async (db, undo) =>
     {
@@ -176,8 +199,8 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
     public Task<Undo> UnlinkAsync(int id) => ChangeAsync(async (db, undo) =>
     {
         var transaction = await FindAsync(db, id);
-        Release(transaction);
-        if (!transaction.IsByHand || transaction.RecordedBy is null) db.Transactions.Remove(transaction);
+        var bank = Release(transaction);
+        if (!transaction.IsByHand || transaction.RecordedBy is null) await RemoveAsync(db, transaction, bank);
         else if (transaction.RecordedAmount is { } entered)
         {
             transaction.ChangeAmount(entered);
@@ -190,15 +213,31 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
     public Task<Undo> DeleteAsync(int id) => ChangeAsync(async (db, undo) =>
     {
         var transaction = await FindAsync(db, id);
-        Release(transaction);
-        db.Transactions.Remove(transaction);
+        await RemoveAsync(db, transaction, Release(transaction));
         await undo.SaveAsync(db);
     });
 
-    private static void Release(Transaction transaction)
+    private static List<BankTransaction> Release(Transaction transaction)
     {
-        foreach (var bank in transaction.BankTransactions.ToList())
+        var inBank = transaction.BankTransactions.ToList();
+        foreach (var bank in inBank)
             (bank.TransactionId, bank.RuleId, bank.IsLeftToPeople) = (null, null, true);
+        return inBank;
+    }
+
+    /// <summary>A receipt goes with the bank's side, which is still there to be sorted again. Without one it goes too.</summary>
+    private static async Task RemoveAsync(BudgetDb db, Transaction transaction, List<BankTransaction> inBank)
+    {
+        var bankIds = inBank.Select(bank => bank.Id).ToList();
+        foreach (var receipt in await db.Receipts.Include(r => r.Lines).Include(r => r.Photo).Where(r => r.TransactionId == transaction.Id || r.BankTransactionId != null && bankIds.Contains(r.BankTransactionId.Value)).ToListAsync())
+        {
+            // What was read is still good for whatever takes its place.
+            if (receipt is { State: ReceiptState.Used, Lines.Count: > 0 }) receipt.State = ReceiptState.Read;
+            if (receipt.TransactionId is null) continue;
+            if (inBank is [var bank, ..]) (receipt.TransactionId, receipt.BankTransactionId) = (null, bank.Id);
+            else db.Receipts.Remove(receipt);
+        }
+        db.Transactions.Remove(transaction);
     }
 
     /// <summary>Says that the bank will never send it, so it stops asking.</summary>

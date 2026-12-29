@@ -1,16 +1,18 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomeBudget.Budgeting;
+using HomeBudget.Receipts;
 
 namespace HomeBudget.Suggestions;
 
 /// <summary>
-/// Asks a model that runs next to the app, so nothing from the bank leaves the server. The instructions and examples
+/// Asks a model that runs next to the app, so nothing from the bank and no receipt leaves the server. The instructions and examples
 /// come first and never change, because the model only has to read them once.
 /// </summary>
-public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) : ILabeler
+public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) : ILabeler, IReceiptReader
 {
     /// <summary>What the suggested categories cover. One the household added goes by its name alone.</summary>
     private static readonly Dictionary<string, string> Covers = new(StringComparer.OrdinalIgnoreCase)
@@ -137,32 +139,136 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
             $"Bank text: {text}\nAmount: {Show.Money(amount)}\nDate: {Show.Day(date)}\nBills:\n{string.Join('\n', due)}";
     }
 
-    /// <summary>Asks for an answer of a certain shape. Null when it isn't one.</summary>
-    private async Task<T?> ChatAsync<T>(JsonObject shape, JsonArray messages, double temperature, Func<JsonNode?, T?> read, CancellationToken stop) where T : class
+    public Task<ReadReceipt?> ReadAsync(byte[] photo, bool again, CancellationToken stop)
     {
+        var ask = Say("user", """
+            Read this store receipt. Reply with JSON only.
+            readable: false when the picture doesn't show a receipt, or its prices can't be made out. Then leave the rest empty and never make anything up. Otherwise true.
+            store: the store's name. date: when it was bought, as YYYY-MM-DD.
+            items: every item bought, in order from top to bottom, one entry for each printed price. Never skip or merge lines, even when two are the same. name: exactly as printed, without the long product number. mark: the single letter printed right after the product number, such as F, H or N, or "" if there isn't one. price: the number at the right end of the line, below zero for a discount or coupon. code: the single letter printed after the price, or "". Something sold by weight takes two lines, and the price is on the second; that is one item, and its mark is on the first line.
+            subtotal, total: as printed. taxes: one for each printed tax line, with its rate in percent and its amount.
+            """);
+        ask["images"] = new JsonArray(Convert.ToBase64String(photo));
+        return ChatAsync(new JsonObject
+        {
+            ["readable"] = new JsonObject { ["type"] = "boolean" },
+            ["store"] = Text(100),
+            ["date"] = Text(10),
+            ["items"] = Many(new JsonObject { ["name"] = Text(100), ["mark"] = Text(3), ["price"] = Number(), ["code"] = Text(3) }, 200),
+            ["subtotal"] = Number(),
+            ["taxes"] = Many(new JsonObject { ["rate"] = Number(), ["amount"] = Number() }, 6),
+            ["total"] = Number(),
+        }, new JsonArray(ask), again ? 0.4 : 0, said => said is null ? null : !(bool)said["readable"]! ? ReadReceipt.Nothing : new ReadReceipt(
+            Line(said["store"]), DateOnly.TryParseExact((string?)said["date"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null,
+            [.. said["items"]!.AsArray().Select(item => new ReadItem(Line(item!["name"]) ?? "Item", Money(item["price"]), Line(item["mark"]) ?? "", Line(item["code"]) ?? ""))],
+            Money(said["subtotal"]) is > 0 and var subtotal ? subtotal : null,
+            [.. said["taxes"]!.AsArray().Select(tax => new PrintedTax(decimal.Round((decimal)tax!["rate"]!, 3), Money(tax["amount"])))],
+            Money(said["total"]) is > 0 and var total ? total : null), stop, ForReceipts);
+
+        static string? Line(JsonNode? said) => string.Join(' ', ((string?)said ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) is { Length: > 0 } text ? text[..Math.Min(text.Length, 100)] : null;
+        static decimal Money(JsonNode? said) => decimal.Round((decimal)said!, 2) is var money && Math.Abs(money) < 1_000_000 ? money : throw new FormatException();
+    }
+
+    public async Task<IReadOnlyList<string?>> SortAsync(string? store, IReadOnlyList<(string Name, decimal Price)> items, IReadOnlyList<string> categories, CancellationToken stop)
+    {
+        List<string?> sorted = [];
+        foreach (var part in items.Chunk(40))
+        {
+            var lines = part.Select((item, i) => $"{i + 1}. {item.Name}, {Show.Money(item.Price)}");
+            var answers = await ChatAsync(new JsonObject
+            {
+                ["items"] = Many(new JsonObject
+                {
+                    ["line"] = new JsonObject { ["type"] = "integer" }, ["means"] = Text(60),
+                    ["category"] = new JsonObject { ["enum"] = new JsonArray([.. categories.Select(name => JsonValue.Create(name))]) },
+                }, part.Length, part.Length),
+            }, new JsonArray(Say("user", $"""
+                These are lines from a receipt{(store is null ? "" : $" from {store}")}, with the store's own short names. Say what each one most likely is in a few plain words (means), then pick the one best category for a household budget. Reply with JSON only, one entry for each line, in order.
+                Categories:
+                {string.Join('\n', categories.Select(Explain))}
+                Food and drinks from a store are groceries.
+
+                Lines:
+                {string.Join('\n', lines)}
+                """)), 0, said => said?["items"]?.AsArray().Select(item => (Line: (int)item!["line"]!, Category: (string?)item["category"])).ToList(), stop, ForReceipts) ?? [];
+            sorted.AddRange(part.Select((_, i) => answers.Find(answer => answer.Line == i + 1).Category is { } name && categories.Contains(name) ? name : null));
+        }
+        return sorted;
+    }
+
+    private static readonly (string Paid, string Store, string Name, string Answer)[] Stores =
+    [
+        ($"{Pull}PAYPAL / 260914QX71 - PURCHASE", "Old Navy", "", "unclear"),
+        ($"{Shop}WALGREENS / #5521 MAPLETON USUS{Card}", "Rite Aid", "Walgreens", "different"),
+        ($"{Shop}MCDONALDS F1182 / MAPLETON USUS{Card}", "McDonald's", "McDonald's", "same"),
+        ($"{Shop}KLM HOLDINGS LLC / MAPLETON USUS{Card}", "Sunny Side Cafe", "KLM Holdings", "unclear"),
+        ($"{Shop}COSTCO WHSE #0733 / MAPLETON USUS{Card}", "Target", "Costco", "different"),
+        ($"{Shop}SQ *RIVER ST BOOK / MAPLETON USUS{Card}", "River Street Books", "River Street Books", "same"),
+        ("HAPPY NAILS 22", "Kroger", "Happy Nails", "different"),
+        ("Check 2207", "Goodwill", "", "unclear"),
+    ];
+
+    public async Task<bool?> IsSameStoreAsync(string store, string paid, CancellationToken stop)
+    {
+        var messages = new JsonArray(Say("system", """
+            Someone added a store receipt to a bank transaction. Say whether both are from the same business. Reply with JSON only.
+            paid: the business that the bank's text names, written the everyday way. Go only by the bank's text here, not by the receipt. Banks shorten names and add store numbers, cities and prefixes such as "SQ *" or "TST*". Write "" if it names none, such as a check, or only a payment service such as PayPal or Venmo.
+            answer: "same" when the two names are one business, also when one is a short form of the other. "different" when the bank's text names a store, restaurant or service that clearly isn't the one on the receipt, even when you know neither. "unclear" for anything else, such as a payment service, a check, or the name of a company that could own the store.
+            """));
+        foreach (var (text, from, name, answer) in Stores)
+        {
+            messages.Add(Say("user", Ask(text, from)));
+            messages.Add(Say("assistant", new JsonObject { ["paid"] = name, ["answer"] = answer }.ToJsonString()));
+        }
+        messages.Add(Say("user", Ask(paid, store)));
+        // Naming the business first keeps it from going by the receipt alone.
+        return await ChatAsync(new JsonObject { ["paid"] = Text(60), ["answer"] = new JsonObject { ["enum"] = new JsonArray("same", "different", "unclear") } },
+            messages, 0, said => (string?)said?["answer"], stop) switch { "same" => true, "different" => false, _ => null };
+
+        static string Ask(string text, string from) => $"Bank's text: {text}\nReceipt from: {from}";
+    }
+
+    private static JsonObject Text(int longest) => new() { ["type"] = "string", ["maxLength"] = longest };
+    private static JsonObject Number() => new() { ["type"] = "number" };
+    private static JsonObject Many(JsonObject shape, int most, int least = 0) => new() { ["type"] = "array", ["minItems"] = least, ["maxItems"] = most, ["items"] = Shape(shape) };
+
+    private static JsonObject Shape(JsonObject parts) => new()
+    {
+        ["type"] = "object",
+        ["required"] = new JsonArray([.. parts.Select(part => JsonValue.Create(part.Key))]),
+        ["properties"] = parts,
+        ["additionalProperties"] = false,
+    };
+
+    private static string Explain(string category) => Covers.TryGetValue(category, out var covers) ? $"- {category}: {covers}" : $"- {category}";
+
+    /// <summary>How long an answer can get, how much it has to hold in mind, and how long to wait for it.</summary>
+    private record Size(int Answer, int? Mind, TimeSpan Patience);
+
+    private static readonly Size ForNames = new(120, null, TimeSpan.FromMinutes(2)), ForReceipts = new(6000, 16384, TimeSpan.FromMinutes(6));
+
+    /// <summary>Asks for an answer of a certain shape. Null when it isn't one.</summary>
+    private async Task<T?> ChatAsync<T>(JsonObject shape, JsonArray messages, double temperature, Func<JsonNode?, T?> read, CancellationToken stop, Size? size = null) where T : class
+    {
+        size ??= ForNames;
         var body = new JsonObject
         {
             ["model"] = model,
             ["stream"] = false,
             // The model reasons for half a minute first unless it's told not to, and gets no more right.
             ["think"] = false,
-            ["format"] = new JsonObject
-            {
-                ["type"] = "object",
-                ["required"] = new JsonArray([.. shape.Select(part => JsonValue.Create(part.Key))]),
-                ["properties"] = shape,
-                ["additionalProperties"] = false,
-            },
-            ["options"] = new JsonObject { ["temperature"] = temperature, ["num_predict"] = 120 },
+            ["format"] = Shape(shape),
+            ["options"] = new JsonObject { ["temperature"] = temperature, ["num_predict"] = size.Answer },
             ["messages"] = messages,
         };
-        using var answer = await SendAsync("chat", body, TimeSpan.FromMinutes(2), stop);
+        if (size.Mind is { } mind) body["options"]!["num_ctx"] = mind;
+        using var answer = await SendAsync("chat", body, size.Patience, stop);
         if (!answer.IsSuccessStatusCode) throw Trouble(answer.StatusCode);
         try
         {
             return read(JsonNode.Parse((string?)JsonNode.Parse(await answer.Content.ReadAsStringAsync(stop))?["message"]?["content"] ?? ""));
         }
-        catch (Exception problem) when (problem is JsonException or InvalidOperationException or FormatException)
+        catch (Exception problem) when (problem is JsonException or InvalidOperationException or FormatException or NullReferenceException or OverflowException)
         {
             return null;
         }
@@ -174,7 +280,7 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
             You label bank transactions for a household budget. Reply with JSON only.
             payee: the short everyday name of the merchant or company, the way a person would write it (for example "STARBUCKS #1182" is "Starbucks", "SQ *RED BARN BAKERY" is "Red Barn Bakery", "NFLX DIGITAL" is "Netflix"). Drop bank wording, store numbers, reference numbers, cities, states and phone numbers. Undo abbreviations when you recognise the company.
             category: the one best category from the list:
-            {string.Join('\n', categories.Select(name => Covers.TryGetValue(name, out var covers) ? $"- {name}: {covers}" : $"- {name}"))}
+            {string.Join('\n', categories.Select(Explain))}
             kind: "bill" when it is a payment that comes on a schedule (utilities, loans, insurance, subscriptions, dues, tuition), "everyday" when it is ordinary spending such as shopping, food or fuel.
             """;
         var messages = new JsonArray(Say("system", system));
