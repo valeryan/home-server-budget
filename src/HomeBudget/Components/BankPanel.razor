@@ -47,6 +47,11 @@
                                 <p>Everything already brought in stays. @(bank.Service != BankService.Plaid ? "To connect again you'll need a new setup token."
                                     : isPractice ? "" : $"This ends the connection for good, and adding this bank again uses another of your {PlaidBanks.MostInTrial}. If something isn't working, {(bank.NeedsSignIn ? "sign in again" : "change accounts")} instead.")</p>
                                 <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="() => DisconnectAsync(bank)">Yes, disconnect</button><button type="button" class="sec" @onclick="() => leaving = null">Keep it</button></div>
+                                @if (cannotEnd == bank.Id)
+                                {
+                                    <p class="gap">If Plaid can't be told, you can remove it only here. It still counts as connected at Plaid, and what was brought in stays.</p>
+                                    <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="() => RemoveHereAsync(bank)">Remove it only here</button></div>
+                                }
                             </div>
                         }
                     </li>
@@ -67,11 +72,15 @@
                 <div class="hintbox gap"><span><b>@string.Join(", ", plaid.Kept.Select(kept => kept.Bank ?? "A bank"))</b> @(plaid.Kept.Count == 1 ? "was" : "were") connected before you started over. Using @(plaid.Kept.Count == 1 ? "it" : "them") again takes no new connection.</span>
                     <button type="button" class="pri" disabled="@IsSaving" @onclick="UseKeptAsync">@(IsSaving ? "Working" : plaid.Kept.Count == 1 ? "Use it again" : "Use them again")</button></div>
             }
+            @if (connections.Where(c => c.Service == BankService.Plaid).Select(c => c.Name).ToList() is { Count: > 0 } names)
+            {
+                <p class="gap">You already have <b>@string.Join(", ", names)</b>. To share more accounts from @(names.Count == 1 ? "it" : "one of them"), press Change accounts above. Adding it again would use another connection.</p>
+            }
             <div class="act gap">
                 @SignIn("bank", null, "Add a bank or card", connections.Count == 0 && plaid.Kept.Count == 0 ? "pri" : "sec")
                 @SignIn("investments", null, "Add a 401k, HSA or investments", "sec")
             </div>
-            @if (!isPractice) { <p class="sm mut gap">@plaid.Used of @PlaidBanks.MostInTrial trial connections used by this app. Each bank takes one for good, even if you disconnect it. Signing in again doesn't.</p> }
+            @if (!isPractice) { <p class="sm mut gap">@plaid.Used of @PlaidBanks.MostInTrial trial connections used by this app. Each bank takes one for good, even if you disconnect it. Signing in again doesn't.@(plaid.IsLocked ? " There may be more, because the file with earlier ones can't be opened with this server's keys." : "")</p> }
             @foreach (var signIn in plaid.Waiting)
             {
                 var isOpen = signIn.PageEnds > Clock.Now;
@@ -119,7 +128,7 @@
     @if (found.Count > 0)
     {
         <section class="card">
-            <div class="ch"><h2>@(IsGuide ? "Choose what to use" : "Its accounts")</h2>@if (!IsGuide) { <p class="mut">@found.Count(a => a.IsUsed) in use, @found.Count(a => a is { IsUsed: false, IsMissing: false }) not used</p> }</div>
+            <div class="ch"><h2>@(IsGuide ? "Choose what to use" : "Accounts")</h2>@if (!IsGuide) { <p class="mut">@found.Count(a => a.IsUsed) in use, @found.Count(a => a is { IsUsed: false, IsMissing: false }) not used</p> }</div>
             <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Growth</b> shows what a 401k or HSA could become. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
             <ul class="uses">
                 @foreach (var bank in found.Where(a => !a.IsMissing || a.IsUsed))
@@ -206,6 +215,15 @@
     /// <summary>What was just pressed is about the banks already here, so its message goes with them.</summary>
     private bool isAboutBanks;
 
+    /// <summary>What a check just said about banks it couldn't read, so it goes away once they work.</summary>
+    private string? unread;
+
+    /// <summary>The bank that Plaid couldn't be told to end.</summary>
+    private int? cannotEnd;
+
+    private string? Unread() => connections.Where(c => c.Problem is not null).Select(c => c.Name).ToList() is { Count: > 0 } names
+        ? $"{string.Join(" and ", names)} couldn't be fully read." : null;
+
     private bool loaded, reconnect, rejoined, isChoosing, ending, practice, useSimpleFin;
     private List<BankConnection> connections = [];
     private PlaidState plaid = new(null, [], 0, [], false, null);
@@ -288,6 +306,7 @@
     {
         await LoadAsync();
         if (connections.Count > 0 && Done == FirstKeys) Done = null;
+        if (unread is not null && Problem == unread) Problem = unread = Unread();
         StateHasChanged();
     });
 
@@ -318,13 +337,13 @@
         if (isIn) rejoined = false;
         await LoadAsync();
         // The reason is already next to the bank's name.
-        if (!isIn && !IsGuide && connections.Where(c => c.Problem is not null).Select(c => c.Name).ToList() is { Count: > 0 } names)
-            Problem = $"{string.Join(" and ", names)} couldn't be read.";
+        if (!IsGuide && Unread() is { } some) (Problem, Done) = (unread = some, null);
         // The guide's next steps read the history, so it waits for that.
         if (isIn && IsGuide && toLoad > 0)
         {
             isIn = false;
-            Problem = "Plaid is still collecting the history from your bank. It comes in by itself, usually within a few minutes. Then press Next again.";
+            Problem = connections.Find(c => c is { Problem: not null, IsCollecting: false }) is { } bad ? $"{bad.Name}: {bad.Problem}"
+                : "Plaid is still collecting the history from your bank. It comes in by itself, usually within a few minutes. Then press Next again.";
         }
         StateHasChanged();
         return isIn;
@@ -342,7 +361,9 @@
     private async Task UseKeptAsync()
     {
         (isChoosing, isAboutBanks) = (false, false);
-        await TryAsync(Banks.UseKeptAsync, "Connected again. Now choose the accounts to use.");
+        string? wrong = null;
+        await TryAsync(async () => wrong = await Banks.UseKeptAsync(), "Connected again. Now choose the accounts to use.");
+        if (wrong is not null) (Problem, Done) = ($"The others are connected again. {wrong}", null);
         await LoadAsync();
     }
 
@@ -357,8 +378,16 @@
     private async Task DisconnectAsync(BankConnection bank)
     {
         (isChoosing, isAboutBanks) = (false, true);
-        await TryAsync(() => bank.Service == BankService.Plaid ? Banks.DisconnectAsync(bank.Id) : Bank.ForgetAsync(bank.Id), "Disconnected.");
-        leaving = null;
+        var isGone = await TryAsync(() => bank.Service == BankService.Plaid ? Banks.DisconnectAsync(bank.Id) : Bank.ForgetAsync(bank.Id), "Disconnected.");
+        leaving = isGone ? null : bank.Id;
+        cannotEnd = !isGone && bank.Service == BankService.Plaid ? bank.Id : null;
+        await LoadAsync();
+    }
+
+    private async Task RemoveHereAsync(BankConnection bank)
+    {
+        (isChoosing, isAboutBanks) = (false, true);
+        if (await TryAsync(() => Banks.RemoveHereAsync(bank.Id), "Removed here.")) (leaving, cannotEnd) = (null, null);
         await LoadAsync();
     }
 

@@ -296,6 +296,7 @@ public sealed class Plaid : IDisposable
         "INVALID_PUBLIC_TOKEN" => "The sign-in worked, but the app couldn't pick it up within 30 minutes, and Plaid doesn't keep it longer. This bank has to be added again.",
         "PRODUCT_NOT_READY" => "Plaid is still collecting this from the bank.",
         "INSTITUTION_DOWN" or "INSTITUTION_NOT_RESPONDING" or "INSTITUTION_NOT_AVAILABLE" => $"The bank isn't answering Plaid right now. The next check will try again. ({code})",
+        "PRODUCTS_NOT_SUPPORTED" => $"The bank doesn't share this through Plaid. ({code})",
         "NO_ACCOUNTS" => "Plaid found no account there that it can use for this. For a 401k, an HSA or other investments, use the button for investments.",
         "UNAUTHORIZED_INSTITUTION" or "INSTITUTION_REGISTRATION_REQUIRED" => $"This bank wants the app registered first. Look under OAuth institutions in Plaid's dashboard. ({code})",
         "INVALID_LINK_CUSTOMIZATION" => "Plaid wants a use case first. Choose one under Data Transparency in Plaid's dashboard, and press Publish.",

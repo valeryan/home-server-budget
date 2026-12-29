@@ -97,10 +97,10 @@ To use another bank service, write another `IBankConnector` in `src/HomeBudget/B
 - A free trial connects 10 banks for good. Disconnecting doesn't give one back, and signing in again doesn't take one.
 - The way back in to each bank is also in `/data/plaid-connections.key`, encrypted, so an emptied database can use the same
   connections again. Keep that file and `/data/keys` together. Without both, every bank has to be connected as a new one.
-- "Practice with made-up ones" uses Plaid's Sandbox secret and takes no connections. It's only offered before a real bank is
-  added, and ending it erases everything but logins, email and Google.
+- "Practice with made-up ones" uses Plaid's Sandbox secret and takes no connections. It's only offered while the budget is
+  empty, so before the setup guide, and ending it erases everything but logins, email and Google.
 
-To try it beside the live app, with an empty database of its own, use a second checkout with its own address as `HOST` in `.env`:
+To try it beside the live app, with an empty database of its own, use a second checkout with an address of its own as `PLAID_HOST` in `.env`:
 
 ```sh
 podman-compose -f docker-compose.plaid.yml up -d --build

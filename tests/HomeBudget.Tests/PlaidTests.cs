@@ -67,7 +67,7 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     private readonly FakePlaid fake = new();
     private readonly Clock time = new();
     private readonly IConfiguration config;
-    private readonly IDataProtectionProvider protection = new EphemeralDataProtectionProvider();
+    private IDataProtectionProvider protection = new EphemeralDataProtectionProvider();
     private ServiceProvider services = null!;
     private string file = "budget.db";
 
@@ -536,5 +536,301 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("the client", "the secret", true));
         await Assert.ThrowsAsync<SetupProblem>(Banks.EndPracticeAsync);
         Assert.Single((await LoadAsync()).Accounts);
+    }
+
+    // What the review found
+
+    private const string CheckingAndPlan = """
+        {"accounts":[{"account_id":"A","name":"Everyday","type":"depository","subtype":"checking","balances":{"current":100.5}},
+         {"account_id":"H","name":"Health","type":"investment","subtype":"hsa","balances":{"current":900}}]}
+        """;
+
+    private static string Gone(string id) => $$"""{"transaction_id":"{{id}}"}""";
+
+    private async Task UseAsync(string externalId, AccountUse use)
+    {
+        await using var db = CreateDbContext();
+        await Sync.ChooseAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == externalId)).Id, use);
+    }
+
+    /// <summary>Records what the bank sent, the way someone would in review.</summary>
+    private async Task RecordAsync(string externalId)
+    {
+        var bank = (await LoadAsync()).Bank.Single(b => b.ExternalId == externalId);
+        await using var db = CreateDbContext();
+        var category = await db.Categories.FirstOrDefaultAsync() ?? db.Categories.Add(new() { Name = "Groceries" }).Entity;
+        await db.SaveChangesAsync();
+        await Get<SpendingStore>().SaveAsync(new(null, bank.Id, MoneyType.Expense, bank.Date, null, bank.BankAccount.AccountId, null, "Corner Market", category.Id), "sam");
+    }
+
+    private async Task ChangeAsync(string added = "", string modified = "", string removed = "")
+    {
+        fake.Forgets("/transactions/sync").Says("/transactions/sync", Page(added, "c2", modified: modified, removed: removed));
+        await Sync.CheckNowAsync();
+    }
+
+    private static decimal Spent(SpendingData data) => data.Book.BalanceOn(data.Accounts.Single(), D("2026-12-28"));
+
+    [Theory]
+    [InlineData("/investments/transactions/get", "T1")]
+    [InlineData("/transactions/sync", "M1")]
+    public async Task A_bank_that_refuses_one_kind_still_brings_in_the_other(string refused, string kept)
+    {
+        await AddAsync(CheckingAndPlan);
+        await UseAsync("H", AccountUse.BalanceOnly);
+        fake.Forgets("/transactions/sync").Says("/transactions/sync", Page(Sent("T1", "2026-12-20", "20", "MARKET"), "c1"))
+            .Says("/investments/transactions/get", """{"investment_transactions":[{"investment_transaction_id":"M1","account_id":"H","date":"2026-12-18","amount":-50,"name":"X","subtype":"contribution"}],"total_investment_transactions":1}""")
+            .Forgets(refused).Refuses(refused, "PRODUCTS_NOT_SUPPORTED", "ITEM_ERROR");
+        await Sync.CheckNowAsync();
+        var data = await LoadAsync();
+        Assert.Equal([kept], data.Bank.Select(b => b.ExternalId));
+        Assert.Contains("PRODUCTS_NOT_SUPPORTED", data.Connections.Single().Problem);
+        // There's nothing to wait for, so the guide can go on.
+        Assert.All(data.Accounts, account => Assert.NotNull(account.BankAccount!.LoadedThrough));
+
+        // Once it works, nothing from before is missing.
+        fake.Forgets("/transactions/sync", "/investments/transactions/get").Says("/transactions/sync", Page(Sent("T1", "2026-12-20", "20", "MARKET"), "c1"))
+            .Says("/investments/transactions/get", """{"investment_transactions":[{"investment_transaction_id":"M1","account_id":"H","date":"2026-12-18","amount":-50,"name":"X","subtype":"contribution"}],"total_investment_transactions":1}""");
+        await Sync.CheckNowAsync();
+        data = await LoadAsync();
+        Assert.Equal((2, null), (data.Bank.Count, data.Connections.Single().Problem));
+    }
+
+    [Fact]
+    public async Task A_plan_with_only_recent_moves_does_not_hold_up_the_guide()
+    {
+        await AddAsync(CheckingAndPlan);
+        await UseAsync("H", AccountUse.BalanceOnly);
+        fake.Refuses("/investments/transactions/get", "PRODUCT_NOT_READY", "ITEM_ERROR").Says("/investments/transactions/get", """{"investment_transactions":[],"total_investment_transactions":0}""");
+        for (var i = 0; i < 2; i++)
+        {
+            await Sync.CheckNowAsync();
+            var data = await LoadAsync();
+            Assert.True(data.Connections.Single().IsCollecting);
+            Assert.All(data.Accounts, account => Assert.NotNull(account.BankAccount!.LoadedThrough));
+        }
+    }
+
+    [Theory]
+    [InlineData("2026-12-20", "20", "MARKET")]
+    [InlineData("2026-12-22", "20", "CORNER MARKET 12")]
+    public async Task A_new_id_for_a_recorded_one_takes_its_place(string date, string amount, string wording)
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        var before = Spent(await LoadAsync());
+        await ChangeAsync(added: Sent("Y", date, amount, wording), removed: Gone("X"));
+        var data = await LoadAsync();
+        var bank = Assert.Single(data.Bank);
+        Assert.Equal(("Y", data.Transactions.Single().Id), (bank.ExternalId, bank.TransactionId));
+        Assert.Equal(before, Spent(data));
+    }
+
+    [Fact]
+    public async Task A_recorded_one_that_the_bank_took_back_waits_for_the_bank_again()
+    {
+        await AddAsync(history: Sent("X", "2026-12-10", "20", "MARKET"));
+        await RecordAsync("X");
+        await ChangeAsync(removed: Gone("X"));
+        var data = await LoadAsync();
+        Assert.Empty(data.Bank);
+        Assert.Empty(Assert.Single(data.Transactions).BankTransactions);
+        data.Accounts.Single().BudgetDates.Add(new() { Start = D("2026-12-04"), Length = BudgetLength.TwoWeeks });
+        time.Now = time.Now.AddDays(1);
+        Assert.False(SpendingData.IsOverdue(data.Transactions.Single(), data.Accounts.Single()));
+        data.Accounts.Single().BalanceDate = D("2027-01-08");
+        Assert.True(SpendingData.IsOverdue(data.Transactions.Single(), data.Accounts.Single()));
+    }
+
+    [Fact]
+    public async Task An_amount_the_bank_corrects_wins_counts_once_and_goes_back_to_review()
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        await ChangeAsync(modified: Sent("X", "2026-12-21", "25", "MARKET 7"));
+        var data = await LoadAsync();
+        var (bank, recorded) = (data.Bank.Single(), data.Transactions.Single());
+        Assert.Equal((-25m, D("2026-12-21"), "MARKET 7", null), (bank.Amount, bank.Date, bank.Description, bank.TransactionId));
+        Assert.Equal((25m, 20m, 25m), (recorded.Amount, recorded.RecordedAmount, recorded.Lines.Single().Amount));
+        Assert.Equal(recorded, data.CountedAs(bank));
+        Assert.True(data.LooksLike(bank) == recorded);
+
+        // Saying that it's the same one is all it takes.
+        await Get<SpendingStore>().LinkAsync(bank.Id, recorded.Id);
+        data = await LoadAsync();
+        Assert.Equal(data.Transactions.Single().Id, data.Bank.Single().TransactionId);
+    }
+
+    [Fact]
+    public async Task New_wording_for_a_recorded_one_is_stored_and_it_stays_matched()
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        await ChangeAsync(modified: Sent("X", "2026-12-21", "20", "MARKET 7"));
+        var bank = (await LoadAsync()).Bank.Single();
+        Assert.Equal(("MARKET 7", D("2026-12-21"), true), (bank.Description, bank.Date, bank.TransactionId is not null));
+    }
+
+    [Fact]
+    public async Task Reading_everything_again_also_brings_corrections_and_what_is_gone()
+    {
+        const string two = """
+            {"accounts":[{"account_id":"A","name":"Everyday","type":"depository","subtype":"checking","balances":{"current":1}},
+             {"account_id":"B","name":"Rainy day","type":"depository","subtype":"savings","balances":{"current":2}}]}
+            """;
+        await AddAsync(two, Sent("X", "2026-12-20", "20", "MARKET") + "," + Sent("Z", "2026-12-19", "3", "KIOSK"));
+        await UseAsync("B", AccountUse.BalanceOnly);
+        fake.Forgets("/transactions/sync").Says("/transactions/sync", Page("", "c2", removed: Gone("Z"))).Says("/transactions/sync", Page(Sent("X", "2026-12-20", "21", "MARKET"), "c2"));
+        await Sync.CheckNowAsync();
+        Assert.Equal([("X", -21m)], (await LoadAsync()).Bank.Select(b => (b.ExternalId, b.Amount)));
+    }
+
+    /// <summary>A second bank, which has its own account.</summary>
+    private async Task AddSecondAsync()
+    {
+        fake.Forgets("/link/token/get", "/item/public_token/exchange", "/accounts/get").Says("/link/token/get", Done("2")).Says("/item/public_token/exchange", Access("2"))
+            .Says("/accounts/get", Accounts.Replace("\"A\"", "\"X\""));
+        await Banks.StartAsync(false, null);
+        await Banks.PickUpAsync();
+    }
+
+    [Theory]
+    [InlineData("ITEM_NOT_FOUND")]
+    [InlineData("INVALID_ACCESS_TOKEN")]
+    public async Task A_kept_bank_that_was_ended_does_not_keep_the_others_from_being_used(string code)
+    {
+        await AddAsync();
+        await AddSecondAsync();
+        file = "new.db";
+        Restart();
+        await KeysAsync();
+        fake.Forgets("/item/get").Refuses("/item/get", code, "ITEM_ERROR").Says("/item/get", Fine);
+        Assert.Contains("Test Credit Union", await Banks.UseKeptAsync());
+        await using var db = CreateDbContext();
+        Assert.Equal("item-2", (await db.BankConnections.SingleAsync()).ItemId);
+        var state = await Banks.FindAsync();
+        Assert.Equal((2, 0), (state.Used, state.Kept.Count));
+    }
+
+    [Fact]
+    public async Task A_kept_bank_stays_when_the_keys_may_be_the_wrong_ones()
+    {
+        await AddAsync();
+        file = "new.db";
+        Restart();
+        await KeysAsync();
+        fake.Forgets("/item/get").Refuses("/item/get", "INVALID_ACCESS_TOKEN", "INVALID_INPUT");
+        await Assert.ThrowsAsync<SetupProblem>(Banks.UseKeptAsync);
+        Assert.Single((await Banks.FindAsync()).Kept);
+    }
+
+    [Fact]
+    public async Task Losing_the_encryption_keys_leaves_a_way_out_and_getting_them_back_loses_nothing()
+    {
+        await AddAsync();
+        var before = protection;
+        protection = new EphemeralDataProtectionProvider();
+        Restart();
+        var state = await Banks.FindAsync();
+        Assert.Equal((true, 0), (state.IsLocked, state.Used));
+        await Assert.ThrowsAsync<SetupProblem>(() => Banks.DisconnectAsync(1));
+        await KeysAsync();
+        Assert.Contains("can't be opened", (await Assert.ThrowsAsync<SetupProblem>(() => Banks.DisconnectAsync(1))).Message);
+
+        // Looking didn't move the file, so the right keys open it again.
+        protection = before;
+        Restart();
+        state = await Banks.FindAsync();
+        Assert.Equal((false, 1), (state.IsLocked, state.Used));
+
+        protection = new EphemeralDataProtectionProvider();
+        Restart();
+        await Banks.RemoveHereAsync(1);
+        Assert.Empty((await LoadAsync()).Connections);
+
+        // Something was written with other keys since. What was put aside still counts, and still works.
+        protection = before;
+        Restart();
+        Assert.Equal(1, (await Banks.FindAsync()).Used);
+        Assert.Equal("access-1", Assert.Single(Get<PlaidVault>().Read()).Token);
+    }
+
+    [Fact]
+    public async Task A_new_secret_is_accepted_when_the_first_bank_was_ended()
+    {
+        await AddAsync();
+        await AddSecondAsync();
+        fake.Forgets("/item/get").Refuses("/item/get", "ITEM_NOT_FOUND", "ITEM_ERROR").Says("/item/get", Fine);
+        await Banks.SaveKeysAsync("the client", "a new secret", false);
+        await Banks.SaveKeysAsync("another name for it", "a new secret", false);
+        Assert.Equal("another name for it", (await Banks.FindAsync()).Client!.ClientId);
+    }
+
+    [Fact]
+    public async Task A_bank_that_reached_only_the_kept_file_is_picked_up_after_a_restart()
+    {
+        await KeysAsync();
+        fake.Says("/link/token/create", Started).Says("/link/token/get", Done()).Says("/item/public_token/exchange", Access()).Refuses("/item/public_token/exchange", "INVALID_PUBLIC_TOKEN", "INVALID_INPUT")
+            .Says("/item/get", Fine).Says("/accounts/get", Accounts);
+        await Banks.StartAsync(false, null);
+        await using var db = CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER full BEFORE INSERT ON BankConnections BEGIN SELECT RAISE(ABORT, 'full'); END");
+        await Banks.PickUpAsync();
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER full");
+        Restart();
+        await Banks.PickUpAsync();
+        Assert.Equal("item-1", (await db.BankConnections.SingleAsync()).ItemId);
+        Assert.Empty((await Banks.FindAsync()).Waiting);
+    }
+
+    [Fact]
+    public async Task Another_accounts_keys_wait_until_open_sign_ins_are_done()
+    {
+        await KeysAsync();
+        fake.Says("/link/token/create", Started).Says("/link/token/get", Done()).Says("/item/public_token/exchange", Access()).Says("/item/get", Fine).Says("/accounts/get", Accounts);
+        await Banks.StartAsync(false, null);
+        await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("another", "another", false));
+        await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("the client", "the secret", true));
+        // A new secret for the same account can still pick it up.
+        await Banks.SaveKeysAsync("the client", "a new secret", false);
+        time.Now = time.Now.AddMinutes(31);
+        await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("another", "another", false));
+        fake.Forgets("/link/token/get").Says("/link/token/get", NotDone);
+        await Banks.SaveKeysAsync("another", "another", false);
+        await using var db = CreateDbContext();
+        Assert.Equal(0, await db.PlaidSignIns.CountAsync());
+    }
+
+    [Fact]
+    public async Task An_unexpected_error_at_one_bank_does_not_stop_the_next()
+    {
+        await AddAsync();
+        await AddSecondAsync();
+        time.Now = time.Now.AddHours(7);
+        var isFirst = true;
+        fake.Before = path =>
+        {
+            if (path != "/item/get" || !isFirst) return;
+            isFirst = false;
+            throw new InvalidOperationException("broken");
+        };
+        Assert.DoesNotContain("broken", (await Assert.ThrowsAsync<SetupProblem>(Sync.CheckNowAsync)).Message);
+        var both = (await LoadAsync()).Connections;
+        Assert.Contains("Something went wrong", both[0].Problem);
+        Assert.Equal((null, time.Now), (both[1].Problem, both[1].LastChecked!.Value.ToUniversalTime()));
+    }
+
+    [Fact]
+    public async Task Practice_is_not_offered_once_anything_was_set_up()
+    {
+        Assert.True((await Banks.FindAsync()).CanPractice);
+        await using (var db = CreateDbContext())
+        {
+            db.Categories.Add(new() { Name = "Groceries" });
+            await db.SaveChangesAsync();
+        }
+        Assert.False((await Banks.FindAsync()).CanPractice);
+        fake.Says("/institutions/search", "{}");
+        await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("the client", "the secret", true));
     }
 }

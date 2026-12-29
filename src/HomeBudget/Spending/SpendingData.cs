@@ -41,7 +41,7 @@ public class SpendingData
 
     /// <summary>A bank transaction nobody has explained still counts, because the money moved.</summary>
     public BudgetBook Book => book ??= new BudgetBook(Accounts, Items,
-        [.. Transactions, .. Bank.Where(b => b.TransactionId is null && b.Transaction is null && b.BankAccount.AccountId is not null && RecordedAs(b) is null)
+        [.. Transactions, .. Bank.Where(b => b.TransactionId is null && b.Transaction is null && b.BankAccount.AccountId is not null && CountedAs(b) is null)
             .Select(b => b.AsTransaction())]);
 
     /// <summary>Loads through one context, which connects every row to the ones it points to.</summary>
@@ -96,6 +96,10 @@ public class SpendingData
     /// <summary>A pending transaction that is almost certainly something already recorded, so it isn't counted twice.</summary>
     public Transaction? RecordedAs(BankTransaction pending) => !pending.IsPending ? null
         : Waiting(pending).FirstOrDefault(t => t.Amount == Math.Abs(pending.Amount));
+
+    /// <summary>What already counts for it. That is also so after the bank corrected the amount, until someone says whether it's still the same one.</summary>
+    public Transaction? CountedAs(BankTransaction bank) => RecordedAs(bank)
+        ?? (bank is { IsPending: false, IsLeftToPeople: true } ? Waiting(bank).FirstOrDefault(t => t.RecordedAmount is not null && t.Amount == Math.Abs(bank.Amount)) : null);
 
     /// <summary>What was recorded on the same account and in the same direction, and is still waiting for the bank. Nearest day first.</summary>
     public IEnumerable<Transaction> Waiting(BankTransaction bank, int days = DaysToWait)

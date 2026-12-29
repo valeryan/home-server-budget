@@ -8,7 +8,9 @@ using Microsoft.Data.Sqlite;
 namespace HomeBudget.Bank;
 
 /// <param name="Token">What lets the app in. Null once someone ended the connection, which still counts toward the trial.</param>
-public record KeptBank(string ItemId, string? Token, string? Bank);
+/// <param name="From">Which sign-in it came from, so it's found again if the app stopped before the database had it.</param>
+/// <param name="IsEnded">Plaid doesn't know it any more.</param>
+public record KeptBank(string ItemId, string? Token, string? Bank, string? From = null, bool IsEnded = false);
 
 /// <summary>
 /// Keeps every real bank connection in one encrypted file next to the database as well. A Plaid trial has 10 for good,
@@ -16,6 +18,8 @@ public record KeptBank(string ItemId, string? Token, string? Bank);
 /// </summary>
 public class PlaidVault(IConfiguration config, IDataProtectionProvider protection, HomeClock clock, ILogger<PlaidVault> log)
 {
+    private bool isLogged;
+
     private readonly IDataProtector protector = protection.CreateProtector("Kept banks");
     private readonly Lock one = new();
     private readonly string file = Path.Combine(
@@ -24,6 +28,12 @@ public class PlaidVault(IConfiguration config, IDataProtectionProvider protectio
     public IReadOnlyList<KeptBank> Read()
     {
         lock (one) return Open();
+    }
+
+    /// <summary>Whether there is a file that this server's keys can't open. Then nobody knows how many connections were used.</summary>
+    public bool IsLocked()
+    {
+        lock (one) return Files().Any(path => Open(path) is null);
     }
 
     /// <summary>Adds a connection, or changes the one with the same id.</summary>
@@ -38,20 +48,24 @@ public class PlaidVault(IConfiguration config, IDataProtectionProvider protectio
         lock (one) Write(Open());
     }
 
-    private List<KeptBank> Open()
+    /// <summary>The file in use first, then any that were put aside. Those may open again once the right keys are back.</summary>
+    private IEnumerable<string> Files() => new[] { file }.Where(File.Exists)
+        .Concat(Directory.GetFiles(Path.GetDirectoryName(file)!, $"{Path.GetFileName(file)}.*").Where(path => path != $"{file}.new").OrderDescending(StringComparer.Ordinal));
+
+    private List<KeptBank> Open() => [.. Files().SelectMany(path => Open(path) ?? []).DistinctBy(bank => bank.ItemId)];
+
+    /// <summary>Null if this server's keys can't open it. It stays where it is, because the right keys may come back.</summary>
+    private List<KeptBank>? Open(string path)
     {
-        if (!File.Exists(file)) return [];
         try
         {
-            return JsonSerializer.Deserialize<List<KeptBank>>(protector.Unprotect(File.ReadAllText(file))) ?? [];
+            return JsonSerializer.Deserialize<List<KeptBank>>(protector.Unprotect(File.ReadAllText(path))) ?? [];
         }
         catch (Exception problem) when (problem is CryptographicException or JsonException)
         {
-            // Another server's keys may still open it, so it's put aside and not overwritten.
-            var aside = $"{file}.{clock.Now:yyyyMMdd-HHmmss}";
-            File.Move(file, aside);
-            log.LogError("The kept bank connections can't be opened with this server's keys. They were moved to {File}", aside);
-            return [];
+            if (!isLogged) log.LogError("The kept bank connections in {File} can't be opened with this server's keys", path);
+            isLogged = true;
+            return null;
         }
     }
 
@@ -67,6 +81,8 @@ public class PlaidVault(IConfiguration config, IDataProtectionProvider protectio
             // On the disk itself, so losing power right after can't lose a connection.
             stream.Flush(flushToDisk: true);
         }
+        // One that can't be opened is never overwritten.
+        if (File.Exists(file) && Open(file) is null) File.Move(file, $"{file}.{clock.Now:yyyyMMdd-HHmmssfff}");
         File.Move(beside, file, overwrite: true);
     }
 }

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using HomeBudget.Backups;
 using HomeBudget.Budgeting;
 using HomeBudget.Connections;
@@ -13,7 +15,8 @@ namespace HomeBudget.Bank;
 /// <param name="Used">How many of a trial's connections this app has used, also ones that were ended.</param>
 /// <param name="Problem">Why the last page couldn't be opened.</param>
 /// <param name="Kept">Banks from before the database was emptied, which can be used again.</param>
-public record PlaidState(PlaidClient? Client, IReadOnlyList<PlaidSignIn> Waiting, int Used, IReadOnlyList<KeptBank> Kept, bool CanPractice, string? Problem);
+/// <param name="IsLocked">Some kept banks can't be opened with this server's keys, so more may have been used.</param>
+public record PlaidState(PlaidClient? Client, IReadOnlyList<PlaidSignIn> Waiting, int Used, IReadOnlyList<KeptBank> Kept, bool CanPractice, string? Problem, bool IsLocked = false);
 
 /// <summary>Adds banks through Plaid. People sign in on Plaid's own page, and this picks up what came of it.</summary>
 public class PlaidBanks(
@@ -41,9 +44,13 @@ public class PlaidBanks(
         var waiting = await db.PlaidSignIns.AsNoTracking().ToListAsync();
         var kept = vault.Read();
         return new(client, [.. waiting.Where(signIn => signIn.PageEnds > clock.Now || (signIn.Problem is not null && signIn.PageEnds.AddMinutes(30) > clock.Now)).OrderByDescending(signIn => signIn.Started)],
-            kept.Count, client?.IsPractice == true ? [] : [.. kept.Where(bank => bank.Token is not null && here.All(connection => connection.ItemId != bank.ItemId))],
-            here.Count == 0 && !await db.Accounts.AnyAsync(), startProblem);
+            kept.Count, client?.IsPractice == true ? [] : [.. kept.Where(bank => bank is { Token: not null, IsEnded: false } && here.All(connection => connection.ItemId != bank.ItemId))],
+            here.Count == 0 && await IsEmptyAsync(db), startProblem, vault.IsLocked());
     }
+
+    /// <summary>Whether nobody has set anything up yet, because ending practice erases all of it.</summary>
+    private static async Task<bool> IsEmptyAsync(BudgetDb db) => !await db.Accounts.AnyAsync() && !await db.Categories.AnyAsync() && !await db.Rules.AnyAsync()
+        && !await db.RecurringItems.AnyAsync() && !await db.Payees.AnyAsync() && !await db.Transactions.AnyAsync() && !await db.Receipts.AnyAsync();
 
     /// <summary>Keeps the keys, once Plaid accepts them.</summary>
     public Task SaveKeysAsync(string? clientId, string? secret, bool isPractice) => OneAtATimeAsync(async () =>
@@ -53,16 +60,80 @@ public class PlaidBanks(
         await using var db = await databases.CreateDbContextAsync();
         var client = await db.PlaidClients.SingleOrDefaultAsync();
         var here = await db.BankConnections.ToListAsync();
-        if (isPractice && client?.IsPractice != true && (here.Count > 0 || await db.Accounts.AnyAsync()))
-            throw new BankProblem("Practice only works before there are any accounts here, because it all gets erased afterwards.");
+        if (isPractice && client?.IsPractice != true && (here.Count > 0 || !await IsEmptyAsync(db)))
+            throw new BankProblem("Practice only works before anything is set up here, because it all gets erased afterwards.");
         if (client?.IsPractice == true && !isPractice) throw new BankProblem("End practice first. That erases the made-up banks.");
         await plaid.CheckAsync(keys);
-        // Keys of another Plaid account work too, but can't open the banks that are here.
-        if (here.Find(connection => connection.Service == BankService.Plaid) is { } some) await plaid.ItemAsync(keys, protector.Unprotect(some.ProtectedSecret));
+        // Keys of another Plaid account work too, but can't open the banks that are here or pick up one that is being added.
+        if (client is not null && (client.ClientId != keys.ClientId || client.IsPractice != keys.IsPractice))
+        {
+            await CheckOpensAsync(keys, here);
+            await LeaveSignInsAsync(db);
+        }
+        foreach (var connection in here.Where(c => c.Service == BankService.Plaid && Open(c) is null))
+            if (TokenOf(connection) is { } token) connection.ProtectedSecret = protector.Protect(token);
         client ??= db.PlaidClients.Add(new PlaidClient { ClientId = "", ProtectedSecret = "" }).Entity;
         (client.ClientId, client.ProtectedSecret, client.IsPractice) = (keys.ClientId, secrets.Protect(keys.Secret), isPractice);
         await db.SaveChangesAsync();
     });
+
+    /// <summary>One bank that opens is enough, because others may have been ended. With none that can be tried, there's nothing to lose.</summary>
+    private async Task CheckOpensAsync(PlaidKeys keys, List<BankConnection> here)
+    {
+        PlaidRefusal? refused = null;
+        foreach (var token in here.Where(c => c.Service == BankService.Plaid).Select(TokenOf).OfType<string>())
+        {
+            try
+            {
+                await plaid.ItemAsync(keys, token);
+                return;
+            }
+            catch (PlaidRefusal problem)
+            {
+                refused = problem;
+            }
+        }
+        if (refused is not null) throw refused;
+    }
+
+    /// <summary>Other keys can't see what came of a page that was opened with these, so each has to be over first.</summary>
+    private async Task LeaveSignInsAsync(BudgetDb db)
+    {
+        var open = await db.PlaidSignIns.ToListAsync();
+        if (open.Where(signIn => signIn.PageEnds > clock.Now).MaxBy(signIn => signIn.Started) is { } last)
+            throw new BankProblem($"A Plaid page is still open for signing in, and only the keys from before can pick that up. Finish there first, or wait until {clock.AtHome(last.PageEnds):h:mm tt}.");
+        foreach (var signIn in open.Where(signIn => signIn.Ends > clock.Now && signIn.ConnectionId is null && signIn.Problem is null))
+        {
+            var isOver = false;
+            try
+            {
+                isOver = (await plaid.SeeAsync(await KeysAsync(db), secrets.Open(signIn.ProtectedLinkToken, "The sign-in"))).Linked.Count == 0;
+            }
+            catch (Exception problem) when (problem is BankProblem or SetupProblem)
+            {
+                log.LogWarning("A bank sign-in couldn't be looked at before changing the keys: {Problem}", problem.Message);
+            }
+            if (!isOver) throw new BankProblem($"A bank that was just added is still being picked up, and only the keys from before can do that. Try again in a few minutes. If nothing was added, this works after {clock.AtHome(signIn.Ends):h:mm tt}.");
+        }
+        db.PlaidSignIns.RemoveRange(open);
+    }
+
+    /// <summary>What lets the app in to a bank, from the database or else from the kept file. Null if neither can be opened.</summary>
+    private string? TokenOf(BankConnection connection) => Open(connection) ?? vault.Read().FirstOrDefault(kept => kept.ItemId == connection.ItemId)?.Token;
+
+    private string? Open(BankConnection connection)
+    {
+        try
+        {
+            return protector.Unprotect(connection.ProtectedSecret);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private const string CannotOpen = "This bank's connection can't be opened with this server's keys.";
 
     /// <summary>Makes a page at Plaid to sign in on, and returns its address. Whoever has that address can finish the sign-in, so it isn't kept.</summary>
     /// <param name="connectionId">A bank to sign in to again, or to share other accounts of. Null adds one.</param>
@@ -74,7 +145,7 @@ public class PlaidBanks(
             : await db.BankConnections.SingleOrDefaultAsync(c => c.Id == connectionId && c.Service == BankService.Plaid) ?? throw new SetupProblem("That bank isn't connected any more.");
         try
         {
-            var (linkToken, page) = connection is null ? await plaid.StartAsync(keys, investments) : await plaid.RepairAsync(keys, protector.Unprotect(connection.ProtectedSecret));
+            var (linkToken, page) = connection is null ? await plaid.StartAsync(keys, investments) : await plaid.RepairAsync(keys, TokenOf(connection) ?? throw new BankProblem(CannotOpen));
             // Kept before anyone signs in, so a connection that was made can't be missed.
             db.PlaidSignIns.Add(new PlaidSignIn { ProtectedLinkToken = secrets.Protect(linkToken), Started = clock.Now, ConnectionId = connectionId });
             await db.SaveChangesAsync();
@@ -187,11 +258,15 @@ public class PlaidBanks(
             foreach (var linked in seen.Linked)
             {
                 PlaidAccess access;
+                var from = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(linked.PublicToken)));
                 try
                 {
                     // Plaid hands it over only once, so first find out that it can be saved.
                     if (!keys.IsPractice) vault.CheckCanSave();
-                    access = unsaved.TryGetValue(linked.PublicToken, out var kept) ? kept : unsaved[linked.PublicToken] = await plaid.ExchangeAsync(keys, linked.PublicToken, stop);
+                    // The app may have stopped after keeping it and before the database had it.
+                    access = unsaved.TryGetValue(linked.PublicToken, out var kept) ? kept
+                        : !keys.IsPractice && vault.Read().FirstOrDefault(bank => bank.From == from) is { Token: { } token } found ? new(token, found.ItemId)
+                        : unsaved[linked.PublicToken] = await plaid.ExchangeAsync(keys, linked.PublicToken, stop);
                 }
                 catch (PlaidRefusal problem) when (problem.Code == "INVALID_PUBLIC_TOKEN")
                 {
@@ -200,7 +275,7 @@ public class PlaidBanks(
                     await db.SaveChangesAsync(stop);
                     continue;
                 }
-                if (!keys.IsPractice) vault.Keep(new(access.ItemId, access.Token, linked.Bank));
+                if (!keys.IsPractice) vault.Keep(new(access.ItemId, access.Token, linked.Bank, from));
                 var isNew = !await db.BankConnections.AnyAsync(c => c.ItemId == access.ItemId, stop);
                 var connection = New(access.ItemId, access.Token, linked.Bank);
                 if (isNew) db.BankConnections.Add(connection);
@@ -237,25 +312,60 @@ public class PlaidBanks(
         Service = BankService.Plaid, ItemId = itemId, ProtectedSecret = protector.Protect(token), BankNames = bank, Added = clock.Now, IsCollecting = true,
     };
 
-    /// <summary>Uses the banks from before the database was emptied. That takes none of the trial's connections.</summary>
-    public async Task UseKeptAsync()
+    /// <summary>
+    /// Uses the banks from before the database was emptied. That takes none of the trial's connections. Returns what is
+    /// wrong with the ones that don't work, if others do.
+    /// </summary>
+    public async Task<string?> UseKeptAsync()
     {
-        var added = new List<int>();
+        var (added, problems) = (new List<int>(), new List<string>());
         await OneAtATimeAsync(async () =>
         {
             await using var db = await databases.CreateDbContextAsync();
             var keys = await KeysAsync(db);
             if (keys.IsPractice) throw new BankProblem("End practice first. That erases the made-up banks.");
             var here = await db.BankConnections.Select(c => c.ItemId).ToListAsync();
-            foreach (var kept in vault.Read().Where(bank => bank.Token is not null && !here.Contains(bank.ItemId)))
+            var unknown = new List<KeptBank>();
+            foreach (var kept in vault.Read().Where(bank => bank is { Token: not null, IsEnded: false } && !here.Contains(bank.ItemId)))
             {
-                await plaid.ItemAsync(keys, kept.Token!);
+                var name = kept.Bank ?? "One bank";
+                try
+                {
+                    await plaid.ItemAsync(keys, kept.Token!);
+                }
+                catch (PlaidRefusal problem) when (problem.Code == "ITEM_NOT_FOUND")
+                {
+                    vault.Keep(kept with { IsEnded = true });
+                    problems.Add($"{name} was ended at Plaid, so it has to be added again.");
+                    continue;
+                }
+                catch (BankProblem problem)
+                {
+                    if (problem is PlaidRefusal { Code: "INVALID_ACCESS_TOKEN" }) unknown.Add(kept);
+                    problems.Add($"{name}: {problem.Message}");
+                    continue;
+                }
                 var connection = db.BankConnections.Add(New(kept.ItemId, kept.Token!, kept.Bank)).Entity;
                 await db.SaveChangesAsync();
                 added.Add(connection.Id);
             }
+            // The keys open others, so it isn't the keys. Without that, the right keys may still open these.
+            if (added.Count > 0) foreach (var kept in unknown) vault.Keep(kept with { IsEnded = true });
+            if (added.Count == 0 && problems.Count > 0) throw new BankProblem(string.Join(" ", problems));
         });
-        foreach (var id in added) await sync.CheckAsync(id);
+        foreach (var id in added)
+        {
+            try
+            {
+                await sync.CheckAsync(id);
+            }
+            catch (SetupProblem problem)
+            {
+                // The page says why next to its name.
+                log.LogWarning("A bank that was used again couldn't be read yet: {Problem}", problem.Message);
+            }
+        }
+        return problems.Count == 0 ? null : string.Join(" ", problems);
     }
 
     /// <summary>Ends a connection for good. What was brought in stays.</summary>
@@ -265,13 +375,25 @@ public class PlaidBanks(
         var connection = await db.BankConnections.SingleOrDefaultAsync(c => c.Id == connectionId && c.Service == BankService.Plaid);
         if (connection is null) return;
         var keys = await KeysAsync(db);
+        var token = TokenOf(connection) ?? throw new BankProblem($"{CannotOpen} So Plaid can't be told to end it.");
         try
         {
-            await plaid.RemoveAsync(keys, protector.Unprotect(connection.ProtectedSecret));
+            await plaid.RemoveAsync(keys, token);
         }
         // Already ended there.
         catch (PlaidRefusal problem) when (problem.Code is "ITEM_NOT_FOUND") { }
         if (!keys.IsPractice) vault.Keep(new(connection.ItemId!, null, connection.BankNames));
+        await sync.ForgetAsync(connectionId);
+    });
+
+    /// <summary>Takes a bank out of the app without telling Plaid, for when Plaid can't be told. What lets the app in stays in the kept file.</summary>
+    public Task RemoveHereAsync(int connectionId) => OneAtATimeAsync(async () =>
+    {
+        await using var db = await databases.CreateDbContextAsync();
+        var connection = await db.BankConnections.SingleOrDefaultAsync(c => c.Id == connectionId && c.Service == BankService.Plaid);
+        if (connection is null) return;
+        var isPractice = await db.PlaidClients.AnyAsync(client => client.IsPractice);
+        if (!isPractice && vault.Read().All(kept => kept.ItemId != connection.ItemId)) vault.Keep(new(connection.ItemId!, Open(connection), connection.BankNames));
         await sync.ForgetAsync(connectionId);
     });
 

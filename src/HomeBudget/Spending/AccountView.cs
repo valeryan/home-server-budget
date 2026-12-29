@@ -66,8 +66,10 @@ public class AccountView
         (this.data, Account, Budget, Today) = (data, account, budget, today);
         moved = [.. data.Transactions.Where(t => Period.Contains(t.Date) && t.EffectOn(account.Id) != 0)];
         unsorted = [.. data.Bank.Where(b => b.BankAccount.AccountId == account.Id && b.TransactionId is null && b.Amount != 0
-            && Period.Contains(b.Date) && data.RecordedAs(b) is null)];
-        Lines = [.. moved.Select(ForTransaction).Concat(unsorted.Select(ForBank)).Concat(ToRecord().Select(ForDue))
+            && Period.Contains(b.Date) && data.CountedAs(b) is null)];
+        // The bank corrected these. They already count, but someone has to agree that they're still the same.
+        var corrected = data.Bank.Where(b => b.BankAccount.AccountId == account.Id && b is { IsPending: false, TransactionId: null } && Period.Contains(b.Date) && data.CountedAs(b) is not null);
+        Lines = [.. moved.Select(ForTransaction).Concat(unsorted.Concat(corrected).Select(ForBank)).Concat(ToRecord().Select(ForDue))
             .OrderBy(line => line.Date).ThenBy(line => line.State == LineState.ToRecord).ThenBy(line => line.State == LineState.ToRecord ? line.Due!.Date : line.Date).ThenBy(line => line.Transaction?.Id).ThenBy(line => line.Name)];
     }
 

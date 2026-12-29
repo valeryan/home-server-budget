@@ -1,6 +1,6 @@
 # A second copy beside the live app, with its own database, to try Plaid with. From a checkout of its own:
 #   podman-compose -f docker-compose.plaid.yml up -d --build
-# HOST in that checkout's .env is its own address. Everything else has its own name, so nothing of the live app is touched.
+# Its address is PLAID_HOST in that checkout's .env. HOST isn't used, so a copied .env can't claim the live app's address.
 name: home-budget-plaid
 
 services:
@@ -16,10 +16,10 @@ services:
       # Never delete this volume. It has the only way back into the banks connected here.
       - data:/data
     environment:
-      - VIRTUAL_HOST=${HOST}
+      - VIRTUAL_HOST=${PLAID_HOST:?Set PLAID_HOST in .env to an address of its own}
       - VIRTUAL_NETWORK=${PROXY_HOST}
       - VIRTUAL_PORT=8080
-      - ACME_HOST=${HOST}
+      - ACME_HOST=${PLAID_HOST:?Set PLAID_HOST in .env to an address of its own}
       - ACME_EMAIL=${LE_EMAIL}
     networks:
       - proxy-net
