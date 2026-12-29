@@ -29,7 +29,7 @@ public static partial class RuleText
         // What the other account ends in is the only thing that tells one transfer from another.
         if (AccountPattern().Match(Clean(text)) is { Success: true } account) return Clean(text)[..(account.Index + account.Length)];
 
-        // With nothing left out, a short note such as "Withdrawal House" is safer whole than as "House".
+        // With nothing left out, a short note such as "Withdrawal Boat" is safer whole than as "Boat".
         if (!text.Any(char.IsDigit) && !text.Trim().Contains("  ")) return Clean(text.Count(char.IsLetter) < 12 ? description : text);
 
         if (Clean(payee) is { Length: >= 4 } name && Clean(text).StartsWith(name) && !name.Split(' ')[^1].Any(char.IsDigit)) return name;

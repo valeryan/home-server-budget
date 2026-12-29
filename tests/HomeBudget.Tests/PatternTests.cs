@@ -112,7 +112,7 @@ public class PatternTests
     [InlineData("POINT OF SALE WITHDRAWAL SQ *RED BARN BAKERY   12 MAIN ST   MAPLETON", "RED BARN BAKERY")]
     [InlineData("Electronic Withdrawal CITY POWER / WEB PMT", "CITY POWER WEB PMT")]
     [InlineData("INTERNET TRANSFER FROM / : XXXX4411 REF 88", "INTERNET TRANSFER FROM : XXXX4411")]
-    [InlineData("Withdrawal House", "WITHDRAWAL HOUSE")]
+    [InlineData("Withdrawal Boat", "WITHDRAWAL BOAT")]
     [InlineData("CHECK 1042", "CHECK")]
     [InlineData("BIGSTORE*2K4", "BIGSTORE")]
     public void A_rule_looks_for_the_name_without_the_banks_wording(string description, string expected)

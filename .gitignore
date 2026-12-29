@@ -20,7 +20,7 @@ App_Data/
 # Working plans, kept out of the repository
 /.scratchpad/
 
-# The old app, kept as its own clone, and other local checkouts
+# Other local checkouts
 /legacy/
 /tmp/
 

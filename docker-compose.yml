@@ -1,4 +1,4 @@
-# A fixed name keeps this apart from the current app, which also lives in a home-server-budget folder.
+# A fixed name, so the volumes keep the same names whatever the folder is called.
 name: home-budget
 
 services:

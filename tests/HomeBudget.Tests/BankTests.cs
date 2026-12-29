@@ -305,7 +305,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"), Sent("2", "2026-12-20", -20, "CORNER MARKET 1"),
             Sent("3", "2026-12-22", -9, "KIOSK"), Sent("p", "2026-12-27", -4, "HOLD", pending: true), Sent("old", "2026-10-10", -5, "KIOSK"));
-        var sorted = await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "Corner Market", groceries, Notes: "For the party"), "Kat");
+        var sorted = await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "Corner Market", groceries, Notes: "For the party"), "Robin");
 
         bank.Accounts.RemoveAll(a => a.Id == "C");
         // A third one that looks just like the first two is new, so it comes in.
@@ -459,7 +459,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
 
         var suggestion = await SuggestedAsync("1");
         Assert.Equal(("Corner Market", fund), (suggestion.Payee, suggestion.Fund!.Id));
-        var undo = await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Kat");
+        var undo = await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Robin");
         var view = await ViewAsync();
         Assert.All(view.Lines, line => Assert.Equal(LineState.Matched, line.State));
         Assert.Equal(50, view.Funds.Single().Actual);
@@ -473,7 +473,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2", "Corner Market"));
         ai.Knows["Corner Market"] = new("Corner Market", "Groceries", false);
         await Labeling().RunAsync(default);
-        await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "The Corner", utilities), "Kat");
+        await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "The Corner", utilities), "Robin");
         var suggestion = await SuggestedAsync("2");
         Assert.Equal((SuggestedBy.LastTime, "The Corner", utilities), (suggestion.By, suggestion.Payee, suggestion.Category!.Id));
     }
@@ -492,7 +492,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
 
         var suggestion = await SuggestedAsync("1");
         Assert.Equal((power, D("2026-12-22")), (suggestion.Due!.Item.Id, suggestion.Due.Scheduled));
-        await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Kat");
+        await spending.SaveAsync(suggestion.For(await BankAsync("1"), asRule: true), "Robin");
         var data = await spending.LoadAsync();
         Assert.Equal((power, power), (data.Transactions.Single().RecurringItemId!.Value, data.Rules.Single().RecurringItemId!.Value));
     }
@@ -727,7 +727,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         // Nothing says that something else is that bill.
         Assert.Null((await SuggestedAsync("s1")).Due);
 
-        await spending.SaveAsync(suggestion.For(await BankAsync("pow2"), asRule: false), "Kat");
+        await spending.SaveAsync(suggestion.For(await BankAsync("pow2"), asRule: false), "Robin");
         data = await spending.LoadAsync();
         Assert.Equal((checking, data.Items.Single().Id), (data.Transactions.Single().FromAccountId!.Value, data.Transactions.Single().RecurringItemId!.Value));
         Assert.Equal((140m, 0m), data.Book.On(savings, D("2026-12-22"))!.Lines.Select(line => (line.Actual!.Value, line.Remaining)).Single());
@@ -797,7 +797,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await ConnectAsync(Sent("p", "2026-12-23", -100, "CARD PAYMENT"));
         var card = await setup.SaveAccountAsync(null, new("Card", AccountType.CreditCard, AccountUse.Budgeted, -200, D("2026-12-18"), null, D("2026-12-18"), BudgetLength.TwoWeeks));
         await rules.SaveAsync(null, new("Card payment", "CARD PAYMENT", MoneyType.Transfer, OtherAccountId: card));
-        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 30, card, null, "Market", groceries), "Kat");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 30, card, null, "Market", groceries), "Robin");
         var data = await spending.LoadAsync();
         AccountView On(int id) => AccountView.On(data, data.Accounts.Single(a => a.Id == id), D("2026-12-28"), D("2026-12-28"))!;
         Assert.Equal((0m, 30m), (On(checking).Spent, On(card).Spent));
@@ -905,7 +905,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2"));
         var rule = await rules.SaveAsync(null, Shop());
         var edited = (await BankAsync("1")).Transaction!;
-        await spending.SaveAsync(new(edited.Id, null, MoneyType.Expense, edited.Date, edited.Amount, checking, null, "Corner Market", groceries, Notes: "For the party"), "Kat");
+        await spending.SaveAsync(new(edited.Id, null, MoneyType.Expense, edited.Date, edited.Amount, checking, null, "Corner Market", groceries, Notes: "For the party"), "Robin");
 
         await rules.SaveAsync(rule, Shop() with { CategoryId = utilities });
         Assert.Equal((groceries, "For the party"), ((await BankAsync("1")).Transaction!.Lines.Single().CategoryId, (await BankAsync("1")).Transaction!.Notes));
@@ -928,7 +928,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         await ConnectAsync();
         var power = await BillAsync("Power", 140, "2026-12-22");
-        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-21"), 140, checking, null, "City Power", utilities, ItemId: power, Scheduled: D("2026-12-22"), Notes: "Confirmation 88213"), "Kat");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-21"), 140, checking, null, "City Power", utilities, ItemId: power, Scheduled: D("2026-12-22"), Notes: "Confirmation 88213"), "Robin");
         Assert.Equal((LineState.Recorded, 860m), ((await ViewAsync()).Lines.Single().State, (await ViewAsync()).Budget.ExpectedLeft));
 
         await rules.SaveAsync(null, new("Power", "CITY POWER", MoneyType.Expense, RecurringItemId: power));
@@ -958,7 +958,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         await ConnectAsync(Sent("1", "2026-12-22", -140, "CITY POWER"));
         var power = await BillAsync("Power", 140, "2026-12-22");
-        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 140, checking, null, "City Power", utilities, ItemId: power, Scheduled: D("2026-12-22")), "Kat");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-22"), 140, checking, null, "City Power", utilities, ItemId: power, Scheduled: D("2026-12-22")), "Robin");
         var view = await ViewAsync();
         Assert.Equal([LineState.NeedsReview, LineState.Recorded], view.Lines.Select(line => line.State).Order());
 
@@ -987,7 +987,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         bank.Sends("S", 500, Sent("s1", "2026-12-21", 80, "DEPOSIT FROM CHECKING"));
         await ConnectAsync(Sent("1", "2026-12-20", -80, "XFER TO SAVINGS"));
         var first = (await spending.LoadAsync()).Bank.Single(b => b.ExternalId == "1");
-        var undo = await spending.SaveAsync(new(null, first.Id, MoneyType.Transfer, first.Date, null, checking, savings), "Kat");
+        var undo = await spending.SaveAsync(new(null, first.Id, MoneyType.Transfer, first.Date, null, checking, savings), "Robin");
         Assert.Equal(2, (await spending.LoadAsync()).Transactions.Single().BankTransactions.Count);
         await spending.UndoAsync(undo);
         var after = await spending.LoadAsync();
@@ -1036,7 +1036,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task Saving_a_review_as_a_rule_sorts_the_others_too_and_can_be_undone()
     {
         await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1"), Sent("2", "2026-12-21", -30, "CORNER MARKET 2"));
-        var undo = await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "Corner Market", groceries, Rule: Shop()), "Kat");
+        var undo = await spending.SaveAsync(new(null, (await BankAsync("1")).Id, MoneyType.Expense, D("2026-12-20"), null, checking, null, "Corner Market", groceries, Rule: Shop()), "Robin");
         Assert.All((await ViewAsync()).Lines, line => Assert.Equal((LineState.Matched, "Corner Market"), (line.State, line.Name)));
         Assert.Equal(["Market", "Market"], (await spending.LoadAsync()).Bank.Select(b => b.Rule!.Name));
 
@@ -1050,10 +1050,10 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         await ConnectAsync();
         TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-20"), 20, checking, null, "Market", groceries);
-        await spending.SaveAsync(form, "Kat");
+        await spending.SaveAsync(form, "Robin");
         var id = (await spending.LoadAsync()).Transactions.Single().Id;
-        var undo = await spending.SaveAsync(form with { Id = id, Notes = "One" }, "Kat");
-        await spending.SaveAsync(form with { Id = id, Notes = "Two" }, "Samuel");
+        var undo = await spending.SaveAsync(form with { Id = id, Notes = "One" }, "Robin");
+        await spending.SaveAsync(form with { Id = id, Notes = "Two" }, "Alex");
         await Assert.ThrowsAsync<SetupProblem>(() => spending.UndoAsync(undo));
         Assert.Equal("Two", (await spending.LoadAsync()).Transactions.Single().Notes);
     }
@@ -1075,8 +1075,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         await ConnectAsync();
         time.Now = new(2026, 12, 18, 18, 0, 0, TimeSpan.Zero);
-        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-18"), 20, checking, null, "Market", groceries), "Kat");
-        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-19"), 5, checking, null, "Cafe", groceries), "Kat");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-18"), 20, checking, null, "Market", groceries), "Robin");
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-19"), 5, checking, null, "Cafe", groceries), "Robin");
         var view = await ViewAsync();
         Assert.Equal([LineState.NeedsReview, LineState.Recorded], view.Lines.Select(line => line.State));
         Assert.Equal(975, view.Budget.ExpectedLeft);
@@ -1093,8 +1093,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await ConnectAsync();
         TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-20"), 31, checking, null, "Market",
             Lines: [new("Milk", 10, true, groceries, null), new("Soap", 10, true, utilities, null), new("Bread", 10, false, groceries, null)], Tax: 1.01m);
-        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(form, "Kat"));
-        await spending.SaveAsync(form with { Amount = 31.01m }, "Kat");
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(form, "Robin"));
+        await spending.SaveAsync(form with { Amount = 31.01m }, "Robin");
         Assert.Equal([10.51m, 10.50m, 10m], (await spending.LoadAsync()).Transactions.Single().Lines.Select(line => line.Amount));
     }
 
@@ -1106,10 +1106,10 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         // A different price was already planned for later. The newest one replaces it.
         await spending.PlanAsync(power, D("2027-01-22"), 145, D("2027-01-22"), null, fromNowOn: true);
         TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-22"), 150, checking, null, null, utilities, ItemId: power, Scheduled: D("2026-12-22"));
-        await spending.SaveAsync(form, "Kat");
+        await spending.SaveAsync(form, "Robin");
         Assert.Equal((140m, 145m), await Planned());
 
-        await spending.SaveAsync(form with { Id = (await spending.LoadAsync()).Transactions.Single().Id, NewAmount = 150 }, "Kat");
+        await spending.SaveAsync(form with { Id = (await spending.LoadAsync()).Transactions.Single().Id, NewAmount = 150 }, "Robin");
         Assert.Equal((150m, 150m), await Planned());
         Assert.Equal(140, (await spending.LoadAsync()).Items.Single(item => item.Id == power).TermsOn(D("2026-11-22")).Amount);
 
@@ -1191,14 +1191,14 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
             null, checking, "Cousin", category, TowardId: toward, Rule: rule);
 
         // Each kind of money keeps to its own categories, and a refund isn't income to set aside.
-        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, family, family), "Kat"));
-        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, groceries, utilities), "Kat"));
-        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, null, utilities), "Kat"));
-        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-20"), 5, checking, null, "Shop", family), "Kat"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, family, family), "Robin"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, groceries, utilities), "Robin"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(Form(MoneyType.Income, null, utilities), "Robin"));
+        await Assert.ThrowsAsync<SetupProblem>(() => spending.SaveAsync(new(null, null, MoneyType.Expense, D("2026-12-20"), 5, checking, null, "Shop", family), "Robin"));
         await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(null, new("Fund", ItemKind.SpendingFund, 5, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, family, null)));
 
         // A rule sets the next one aside too.
-        await spending.SaveAsync(Form(MoneyType.Income, family, utilities, new(null, "FROM COUSIN", MoneyType.Income, Payee: "Cousin", CategoryId: family, TowardCategoryId: utilities)), "Kat");
+        await spending.SaveAsync(Form(MoneyType.Income, family, utilities, new(null, "FROM COUSIN", MoneyType.Income, Payee: "Cousin", CategoryId: family, TowardCategoryId: utilities)), "Robin");
         var view = await ViewAsync();
         Assert.Equal((380m, 380m), (view.SetAside, view.Budget.SetAside.Single().Remaining));
 
@@ -1213,7 +1213,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task A_transfer_can_be_set_aside_for_an_expense_category()
     {
         await ConnectAsync();
-        var undo = await spending.SaveAsync(new(null, null, MoneyType.Transfer, D("2026-12-20"), 140, savings, checking, TowardId: utilities), "Kat");
+        var undo = await spending.SaveAsync(new(null, null, MoneyType.Transfer, D("2026-12-20"), 140, savings, checking, TowardId: utilities), "Robin");
         Assert.Equal(140, (await ViewAsync()).Budget.SetAside.Single().Added);
         await spending.UndoAsync(undo);
         Assert.Empty((await ViewAsync()).Budget.SetAside);
@@ -1236,7 +1236,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         // Nothing else has this text, so it can cost anything.
         Assert.Equal((null, null), ((await SuggestedAsync("power")).Rule.SmallestAmount, (await SuggestedAsync("power")).Rule.LargestAmount));
 
-        await spending.SaveAsync(suggestion.For(await BankAsync("yearly"), asRule: true), "Kat");
+        await spending.SaveAsync(suggestion.For(await BankAsync("yearly"), asRule: true), "Robin");
         Assert.Equal(games, (await BankAsync("yearly")).Transaction?.RecurringItemId ?? (await spending.LoadAsync()).Transactions.Single().RecurringItemId);
         Assert.Null((await BankAsync("other")).TransactionId);
         var data = await spending.LoadAsync();
