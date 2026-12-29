@@ -230,6 +230,29 @@ public class PatternTests
     }
 
     [Fact]
+    public void The_regular_visit_is_offered_apart_from_the_extras()
+    {
+        Sent("GREEN LAWNS", -45, "2026-08-03", "2026-08-20", "2026-09-28", "2026-10-15", "2026-11-28");
+        Sent("GREEN LAWNS", -90, "2026-09-10", "2026-12-20");
+        Knows("GREEN LAWNS", "Green Lawns", isBill: false);
+        var found = new Findings(History(), checking);
+        Assert.Equal((45m, 5, true), (found.Recurring.Single().Pattern.Usual, found.Recurring.Single().Pattern.Seen.Count, found.Recurring.Single().IsHabit));
+        Assert.Equal((2, false), (found.Everyday.Single().Pattern.Seen.Count, found.Everyday.Single().IsHabit));
+    }
+
+    [Fact]
+    public void Paying_through_a_service_says_nothing_about_what_it_was_for()
+    {
+        Sent("PAYPAL / INSTANT TRANSFER 7781", -14, "2026-09-02", "2026-09-21");
+        Sent("PAYPAL / INSTANT TRANSFER 7781", -33, "2026-11-02");
+        labels.Add(new() { Text = "PAYPAL INSTANT TRANSFER", Payee = "PayPal", Category = new() { Id = 9, Name = "Dining" } });
+        var rest = new Findings(History(), checking).Everyday.Single().Suggestion;
+        Assert.Equal(("PayPal", "PayPal", null), (rest.Service, rest.Payee, rest.Category));
+        Assert.Null(RuleText.PaymentService("Movie Tickets", "PAYPAL *MOVIETICKETS"));
+        Assert.Null(RuleText.PaymentService(null, "PAYPAL CREDIT PMT"));
+    }
+
+    [Fact]
     public void A_payment_to_another_bank_is_not_shopping()
     {
         Sent("ELECTRONIC WITHDRAWAL RIVERSIDE FCU 0412", -210, "2026-10-03", "2026-11-19");

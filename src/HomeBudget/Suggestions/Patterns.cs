@@ -134,6 +134,9 @@ public static class Patterns
         // Two at a new price are enough when they go on where the old price stopped.
         groups.AddRange(steady.Where(part => part.Seen.Count == 2 && steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null)).Select(part => part.Seen.ToList()));
 
+        // A regular visit without set days, such as lawn care, among extras that cost something else.
+        if (all.Other is null) groups.AddRange(ByAmount(all.Seen).Where(group => group.Count < all.Seen.Count && IsNowAndThen(group) && !groups.Exists(taken => taken.Exists(group.Contains))));
+
         var found = new List<Pattern>();
         var rest = all.Seen.ToList();
         foreach (var amounts in groups)
@@ -205,6 +208,10 @@ public static class Patterns
         var isOnTime = SpendingData.Apart(old.Last.Date, now.Seen[0].Date) <= (both.Repeats switch { Repeats.Weekly => 9, Repeats.EveryTwoWeeks => 16, Repeats.EveryFourWeeks => 28, Repeats.TwiceAMonth => 20, Repeats.Monthly => 36, _ => 97 });
         return isSame && old.Account == now.Account || isOnTime ? now.Rhythm ?? both : null;
     }
+
+    /// <summary>The same amount at least 4 times, with 12 to 50 days in between. Shopping seldom comes to the same amount.</summary>
+    public static bool IsNowAndThen(IReadOnlyList<BankTransaction> seen) => seen.Count > 3 && AreAlike(seen.Select(bank => Math.Abs(bank.Amount)))
+        && seen.Zip(seen.Skip(1), (one, next) => next.Date.DayNumber - one.Date.DayNumber).All(gap => gap is >= 12 and <= 50);
 
     /// <summary>With its schedule, going by the last payments if the earlier ones didn't keep to it.</summary>
     private static Pattern Timed(Pattern pattern)

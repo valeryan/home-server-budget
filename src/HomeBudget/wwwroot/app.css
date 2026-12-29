@@ -555,6 +555,7 @@ details > p + .fnd { margin-top: 10px; }
 .fnd { border-top: 1px solid var(--l1); }
 .svc { margin: 10px 0; padding: 14px 16px 4px; border: 1px solid var(--l2); border-radius: 14px; }
 .svc p { margin: 0 0 10px; }
+.svc .rst { margin: 0; padding: 10px 0; border-top: 1px solid var(--l1); }
 .nm { display: grid; grid-template-columns: auto minmax(0, 320px); align-items: center; gap: 12px; padding: 0 0 12px 33px; }
 .fnh { display: flex; align-items: flex-start; gap: 10px; }
 .fnh > .ck { padding-top: 6px; }

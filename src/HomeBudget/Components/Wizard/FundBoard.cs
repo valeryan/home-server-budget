@@ -49,6 +49,9 @@ public class Place(string name, List<Draft> drafts)
 
     /// <summary>A debt or an account that isn't connected here, so it isn't shopping. It only goes in a fund if someone says so.</summary>
     public bool IsMove => !IsTransfer && drafts.TrueForAll(draft => draft.Finding.IsMove);
+
+    /// <summary>The service it was paid through, when nobody can tell what for.</summary>
+    public string? Service => IsTransfer ? null : drafts[0].Finding.Suggestion.Service;
     public bool SellsManyThings => !IsTransfer && drafts.Exists(draft => draft.Finding.Suggestion.SellsManyThings);
 
     /// <summary>The category of most of what was bought there.</summary>
@@ -156,7 +159,7 @@ public class FundBoard
     public static decimal? Rounded(decimal average) => average > 0 ? Math.Ceiling(average / 5) * 5 : null;
 
     /// <summary>Clear enough from the history that its category says where it goes.</summary>
-    private static bool IsPlain(Place place) => !place.IsTransfer && !place.IsMove && !place.SellsManyThings && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime);
+    private static bool IsPlain(Place place) => !place.IsTransfer && !place.IsMove && !place.SellsManyThings && place.Service is null && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime);
 
     /// <summary>Puts each place where someone chose, or where its category says.</summary>
     private void Settle()

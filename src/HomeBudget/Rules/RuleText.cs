@@ -65,6 +65,7 @@ public static partial class RuleText
     public static string? NameIn(string description)
     {
         var all = Clean(description);
+        if (PaymentService(null, all) is { } service) return service;
         if (AccountPattern().Match(all) is { Success: true } account && !IsReference(all, account) || TransferPattern().IsMatch(all) || CostPattern().IsMatch(all)) return null;
         if (NotePattern().IsMatch(all) && !all.Any(char.IsDigit) && !description.Trim().Contains("  ")) return null;
 
@@ -80,6 +81,10 @@ public static partial class RuleText
         if (text.Length == 16 && text[^2] == ' ' && char.IsLetter(text[^1]) && text[^3] != '&') text = text[..^2];
         return Readable(text);
     }
+
+    /// <summary>A service that pays many different companies, such as PayPal. The bank then doesn't say who the money was for. Null when it's anything else.</summary>
+    public static string? PaymentService(string? payee, string text) => ServicePattern().Match(Clean(payee) is { Length: > 0 } name ? name : Clean(text)) is { Success: true } found
+        ? found.Value[..3] switch { "PAY" => "PayPal", "VEN" => "Venmo", "CAS" => "Cash App", "ZEL" => "Zelle", _ => "Privacy.com" } : null;
 
     /// <summary>The digits after the X's in a hidden account number, such as "XXXX1234". Null if there isn't one.</summary>
     public static string? AccountEnding(string text) =>
@@ -116,6 +121,10 @@ public static partial class RuleText
 
     [GeneratedRegex(@"\b(FCU|CREDIT UNION|LOAN (PAYMENT|PMT)|(CREDIT CARD|MORTGAGE) (PAYMENT|PMT)|CRCARDPMT)\b")]
     private static partial Regex DebtPattern();
+
+    /// <summary>What it lends is a debt of its own, and what follows a star is who was paid.</summary>
+    [GeneratedRegex(@"\b(PAYPAL|VENMO|CASH ?APP|ZELLE|PRIVACY[. ]?COM)\b(?! ?(CREDIT|CARD|\*))")]
+    private static partial Regex ServicePattern();
 
     /// <summary>What the bank itself charges or lends. It can name what it was for, which isn't who was paid.</summary>
     [GeneratedRegex(@"\bFEES?\b|\bINTEREST CHARGE|\bDISBURSEMENT\b")]

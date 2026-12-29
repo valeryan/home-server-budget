@@ -458,6 +458,26 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task New_instructions_ask_again_and_keep_the_old_answer_until_there_is_a_better_one()
+    {
+        await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"), Sent("2", "2026-12-21", -9, "ODD KIOSK 7", "Odd Kiosk"));
+        await using (var db = CreateDbContext())
+        {
+            db.Labels.AddRange(new Label { Text = "CORNER MARKET", Payee = "Old Name", CategoryId = utilities, IsBill = true }, new Label { Text = "ODD KIOSK", Payee = "Odd Kiosk", CategoryId = utilities });
+            await db.SaveChangesAsync();
+        }
+        ai.Knows["Corner Market"] = new("Corner Market", "Groceries", false);
+        var labeling = Labeling();
+        await labeling.RunAsync(default);
+        await labeling.RunAsync(default);
+        Assert.Equal(2, ai.Asked.Count);
+        var better = await SuggestedAsync("1");
+        Assert.Equal(("Corner Market", groceries), (better.Payee, better.Category!.Id));
+        // The AI had nothing useful for this one.
+        Assert.Equal(utilities, (await SuggestedAsync("2")).Category!.Id);
+    }
+
+    [Fact]
     public async Task When_the_AI_is_away_everything_waits_and_nothing_is_marked_as_failed()
     {
         await ConnectAsync(Sent("1", "2026-12-20", -20, "CORNER MARKET 1", "Corner Market"));

@@ -46,6 +46,9 @@ public partial record Suggestion(
     /// <summary>Whether there is enough to save as it is.</summary>
     public bool IsComplete => Type == MoneyType.Transfer ? Other is not null : Category is not null;
 
+    /// <summary>The service it was paid through, when nothing says who was really paid.</summary>
+    public string? Service => Type == MoneyType.Expense ? RuleText.PaymentService(Payee, Pattern.Text) : null;
+
     /// <summary>One receipt there can be for several funds, so it takes a person to say that it's all one thing.</summary>
     public bool SellsManyThings => Type == MoneyType.Expense && ManyThings().IsMatch(RuleText.Clean($"{Payee} {Pattern.Text}"));
 
@@ -210,7 +213,9 @@ public class Suggester
             return new(pattern, SuggestedBy.Pattern, MoneyType.Transfer, $"{pattern.Reason} {((pattern.IsMoneyIn ? pattern.Account : other) is { IsDebt: true } debt ? $"It looks like a payment on {debt.Name}." : "It looks like money moved between your accounts.")}", Other: other);
 
         var type = pattern.IsMoneyIn ? MoneyType.Income : MoneyType.Expense;
-        if (LastTime(pattern) is { } before)
+        // One sorted payment through a service says nothing about the next, unless it's the same amount each time.
+        var isAnything = !pattern.IsMoneyIn && pattern.Smallest is null && pattern.Rhythm is null && RuleText.PaymentService(LabelFor(pattern)?.Payee ?? pattern.Last.Payee, pattern.Text) is not null;
+        if (!isAnything && LastTime(pattern) is { } before)
         {
             return new(pattern, SuggestedBy.LastTime, type, $"You sorted one like it this way on {Show.Day(before.Date)}. {pattern.Reason}",
                 before.Payee?.Name, before.Lines[0].Category, before.Lines[0].SpendingFund is { } fund && IsOpen(fund, pattern) ? fund : null,
@@ -225,7 +230,7 @@ public class Suggester
         var label = LabelFor(pattern);
         var name = label?.Payee ?? pattern.Last.Who;
         var payee = name is null ? null : data.Payees.Find(p => !p.IsRetired && IsSame(p.Name, name))?.Name ?? name;
-        var category = pattern.IsMoneyIn ? IncomeCategory(pattern) : label?.Category is { IsRetired: false } known ? known : null;
+        var category = pattern.IsMoneyIn ? IncomeCategory(pattern) : isAnything ? null : label?.Category is { IsRetired: false } known ? known : null;
         var by = label is { Failed: false } ? SuggestedBy.Ai : category is not null ? SuggestedBy.Pattern : SuggestedBy.Nobody;
         return new(pattern, by, type, pattern.Reason, payee, category, FundFor(pattern, category));
     }
