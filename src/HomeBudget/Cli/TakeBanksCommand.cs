@@ -71,7 +71,7 @@ public static class TakeBanksCommand
 
         // The connections first. They can't be typed in again, and the keys can.
         var vault = services.GetRequiredService<PlaidVault>();
-        foreach (var bank in banks) vault.Keep(bank);
+        vault.Take(banks);
         client ??= db.PlaidClients.Add(new PlaidClient { ClientId = keys.ClientId, ProtectedSecret = "" }).Entity;
         client.ProtectedSecret = services.GetRequiredService<Secrets>().Protect(keys.Secret);
         await db.SaveChangesAsync();

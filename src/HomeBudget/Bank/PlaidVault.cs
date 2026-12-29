@@ -44,6 +44,22 @@ public class PlaidVault(IConfiguration config, IDataProtectionProvider protectio
         lock (one) Write([.. Open().Where(kept => kept.ItemId != bank.ItemId), bank]);
     }
 
+    /// <summary>Adds what another copy had. What is known here already stays, and only gets the way in if it had none.</summary>
+    public void Take(IEnumerable<KeptBank> banks)
+    {
+        lock (one)
+        {
+            var here = Open();
+            foreach (var bank in banks)
+            {
+                var at = here.FindIndex(kept => kept.ItemId == bank.ItemId);
+                if (at < 0) here.Add(bank);
+                else here[at] = here[at] with { Token = here[at].Token ?? bank.Token };
+            }
+            Write(here);
+        }
+    }
+
     /// <summary>Fails if nothing can be saved here, so that is known before Plaid hands something over only once.</summary>
     public void CheckCanSave()
     {

@@ -198,14 +198,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
     /// <summary>Takes back a match. The bank's side goes to review, and rules leave it for a person from then on.</summary>
     public Task<Undo> UnlinkAsync(int id) => ChangeAsync(async (db, undo) =>
     {
-        var transaction = await FindAsync(db, id);
-        var bank = Release(transaction);
-        if (!transaction.IsByHand || transaction.RecordedBy is null) await RemoveAsync(db, transaction, bank);
-        else if (transaction.RecordedAmount is { } entered)
-        {
-            transaction.ChangeAmount(entered);
-            transaction.RecordedAmount = null;
-        }
+        await TakeBackAsync(db, await FindAsync(db, id));
         await undo.SaveAsync(db);
     });
 
@@ -217,8 +210,17 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         await undo.SaveAsync(db);
     });
 
-    /// <summary>For when the bank says that it went another way than what was recorded, for the caller to save.</summary>
-    public static Task TakeBackAsync(BudgetDb db, Transaction transaction) => RemoveAsync(db, transaction, Release(transaction));
+    /// <summary>Undoes a match, for the caller to save. What a person recorded stays, and what a rule made goes.</summary>
+    public static async Task TakeBackAsync(BudgetDb db, Transaction transaction)
+    {
+        var bank = Release(transaction);
+        if (!transaction.IsByHand || transaction.RecordedBy is null) await RemoveAsync(db, transaction, bank);
+        else if (transaction.RecordedAmount is { } entered)
+        {
+            transaction.ChangeAmount(entered);
+            transaction.RecordedAmount = null;
+        }
+    }
 
     private static List<BankTransaction> Release(Transaction transaction)
     {

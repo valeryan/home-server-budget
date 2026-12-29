@@ -259,12 +259,12 @@ public class PlaidBanks(
                 var from = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(linked.PublicToken)));
                 try
                 {
-                    // Plaid hands it over only once, so first find out that it can be saved.
+                    // Plaid hands it over only once, so first find out that it can be saved, and don't stop halfway.
                     if (!keys.IsPractice) vault.CheckCanSave();
                     // The app may have stopped after keeping it and before the database had it.
                     access = unsaved.TryGetValue(linked.PublicToken, out var kept) ? kept
                         : !keys.IsPractice && vault.Read().FirstOrDefault(bank => bank.From == from) is { Token: { } token } found ? new(token, found.ItemId)
-                        : unsaved[linked.PublicToken] = await plaid.ExchangeAsync(keys, linked.PublicToken, stop);
+                        : unsaved[linked.PublicToken] = await plaid.ExchangeAsync(keys, linked.PublicToken, CancellationToken.None);
                 }
                 catch (PlaidRefusal problem) when (problem.Code == "INVALID_PUBLIC_TOKEN")
                 {

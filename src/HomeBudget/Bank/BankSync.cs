@@ -307,7 +307,7 @@ public class BankSync(
         connection.NeedsSignIn = needsSignIn || item.Ends is { } ends && ends < clock.Now.AddDays(14);
         if (connection.NeedsSignIn && !needsSignIn) problems.Add($"The bank wants someone to sign in again by {clock.AtHome(item.Ends!.Value):MMM d}.");
         var byAccount = sent.ToLookup(one => one.AccountId, one => one.Transaction);
-        return new([.. accounts.Select(account => new BankFeedAccount(account.Id, NameOf(account), account.Balance, updated, [.. byAccount[account.Id]], account.Kind,
+        return new([.. accounts.Select(account => new BankFeedAccount(account.Id, NameOf(account), account.Balance, updated, [.. byAccount[account.Id].DistinctBy(one => one.Id)], account.Kind,
                 account.IsInvestment ? areAllPlans : isAllCash, account.IsInvestment ? arePlansRead : isCashRead,
                 // Nothing in the setup guide reads what happened in an investment account.
                 account.IsInvestment || isCashLoaded))],
@@ -358,9 +358,11 @@ public class BankSync(
         foreach (var from in feed.Accounts)
         {
             var account = known[from.Id];
-            await CorrectAsync(db, account, account.IsUsed ? from.Transactions : [], gone, clock.Today.AddDays(1 - DaysFromPlaid));
+            // Nothing new comes in for one that isn't used, so what was recorded there stays as it was.
+            if (!account.IsUsed) continue;
+            await CorrectAsync(db, account, from.Transactions, gone, clock.Today.AddDays(1 - DaysFromPlaid));
             await db.SaveChangesAsync();
-            if (account.IsUsed && from.IsRead) await SaveTransactionsAsync(db, account, from.Transactions, from.IsAll);
+            if (from.IsRead) await SaveTransactionsAsync(db, account, from.Transactions, from.IsAll);
         }
 
         foreach (var account in known.Values.Where(a => a.Connection == connection)) account.IsMissing = feed.Accounts.All(from => from.Id != account.ExternalId);
@@ -464,8 +466,8 @@ public class BankSync(
         Func<BankTransaction, BankFeedTransaction, bool>[] likely =
         [
             .. Same,
-            (old, now) => old.Amount == now.Amount,
-            (old, now) => Math.Sign(old.Amount) == Math.Sign(now.Amount) && IsSameText(old, now),
+            (old, now) => old.Amount == now.Amount && IsOnlyPair(old, now, (one, other) => one.Amount == other.Amount),
+            (old, now) => IsSamePlace(old, now) && IsOnlyPair(old, now, IsSamePlace),
         ];
         foreach (var isLikely in likely)
         {
@@ -504,11 +506,18 @@ public class BankSync(
             }
             db.BankTransactions.Remove(old);
         }
+
+        static bool IsSamePlace(BankTransaction old, BankFeedTransaction now) => Math.Sign(old.Amount) == Math.Sign(now.Amount) && IsSameText(old, now);
+
+        // With several to choose from, it could be another purchase, and then a person decides.
+        bool IsOnlyPair(BankTransaction old, BankFeedTransaction now, Func<BankTransaction, BankFeedTransaction, bool> isAlike) =>
+            added.Count(from => SpendingData.Apart(from.Date, old.Date) <= Matcher.TransferDays && isAlike(old, from)) == 1
+            && lost.Count(t => !t.IsPending && SpendingData.Apart(now.Date, t.Date) <= Matcher.TransferDays && isAlike(t, now)) == 1;
     }
 
     /// <summary>
-    /// The bank's amount wins, and it stays matched. If the money went the other way after all, what was recorded is wrong
-    /// and goes back to review.
+    /// The bank's amount wins, and it stays matched. If the money went the other way after all, it goes back to
+    /// review. What a person recorded is kept for them to decide.
     /// </summary>
     private static async Task CorrectAsync(BudgetDb db, BankTransaction transaction, BankFeedTransaction from)
     {

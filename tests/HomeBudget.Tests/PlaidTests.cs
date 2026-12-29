@@ -54,6 +54,8 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
             Asked.Add((path, JsonNode.Parse(await request.Content!.ReadAsStringAsync(stop))!,
                 request.Headers.GetValues("PLAID-CLIENT-ID").Single(), request.Headers.GetValues("PLAID-SECRET").Single()));
             var (status, body) = answers[path].Count > 1 ? answers[path].Dequeue() : answers[path].Peek();
+            // Plaid has done it by now, whether or not anyone still waits for the answer.
+            stop.ThrowIfCancellationRequested();
             return new HttpResponseMessage(status) { Content = new StringContent(body) };
         }
     }
@@ -662,16 +664,44 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         }
     }
 
-    [Fact]
-    public async Task Money_that_went_the_other_way_after_all_goes_back_to_review()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Money_that_went_the_other_way_after_all_goes_back_to_review(bool isByHand)
     {
         await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
         await RecordAsync("X");
+        await using (var db = CreateDbContext()) await db.Transactions.ExecuteUpdateAsync(set => set.SetProperty(t => t.IsByHand, isByHand).SetProperty(t => t.Notes, "For the party"));
         await ChangeAsync(modified: Sent("X", "2026-12-20", "-20", "MARKET"));
         var data = await LoadAsync();
-        Assert.Empty(data.Transactions);
         Assert.Equal((20m, null, true), (data.Bank.Single().Amount, data.Bank.Single().TransactionId, data.Bank.Single().IsLeftToPeople));
-        Assert.Equal(100.5m, Spent(data));
+        // What a person wrote is still there for them to look at.
+        Assert.Equal(isByHand ? [("For the party", 1)] : [], data.Transactions.Select(t => (t.Notes, t.Lines.Count)));
+    }
+
+    [Fact]
+    public async Task What_the_bank_took_back_is_never_handed_to_one_of_several_others()
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        await ChangeAsync(added: string.Join(',', Sent("1", "2026-12-21", "20", "KIOSK"), Sent("2", "2026-12-22", "20", "CAFE"), Sent("3", "2026-12-21", "7", "MARKET"), Sent("4", "2026-12-22", "8", "MARKET")), removed: Gone("X"));
+        var data = await LoadAsync();
+        Assert.Equal((20m, 0), (data.Transactions.Single().Amount, data.Transactions.Single().BankTransactions.Count));
+        Assert.Equal(4, data.Bank.Count);
+    }
+
+    [Fact]
+    public async Task What_was_recorded_stays_while_its_account_is_not_used()
+    {
+        await AddAsync(history: Sent("X", "2026-12-20", "20", "MARKET"));
+        await RecordAsync("X");
+        await using (var db = CreateDbContext())
+        {
+            await db.Transactions.ExecuteUpdateAsync(set => set.SetProperty(t => t.IsByHand, false));
+            await Sync.ChooseAsync((await db.BankAccounts.SingleAsync()).Id, null);
+        }
+        await ChangeAsync(added: Sent("Y", "2026-12-20", "20", "MARKET"), removed: Gone("X"));
+        Assert.Equal("X", (await LoadAsync()).Transactions.Single().BankTransactions.Single().ExternalId);
     }
 
     private const string CheckingAndSavings = """
@@ -705,7 +735,7 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
 
         await ChangeAsync(modified: Sent("X", "2026-12-20", "-30", "TO SAVINGS"));
         data = await LoadAsync();
-        Assert.Empty(data.Transactions);
+        Assert.Empty(data.Transactions.Single().BankTransactions);
         Assert.All(data.Bank, bank => Assert.Null(bank.TransactionId));
     }
 
@@ -1000,6 +1030,27 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Contains("still being picked up", (await Assert.ThrowsAsync<SetupProblem>(() => Banks.SaveKeysAsync("another", "another", false))).Message);
     }
 
+    [Fact]
+    public async Task Stopping_the_app_while_plaid_hands_over_a_bank_does_not_lose_it()
+    {
+        await KeysAsync();
+        fake.Says("/link/token/create", Started).Says("/link/token/get", Done()).Says("/item/public_token/exchange", Access()).Refuses("/item/public_token/exchange", "INVALID_PUBLIC_TOKEN", "INVALID_INPUT")
+            .Says("/item/get", Fine).Says("/accounts/get", Accounts);
+        await Banks.StartAsync(false, null);
+        using var stop = new CancellationTokenSource();
+        fake.Before = path =>
+        {
+            if (path == "/item/public_token/exchange") stop.Cancel();
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Banks.PickUpAsync(stop.Token));
+        Assert.Equal("access-1", Assert.Single(Get<PlaidVault>().Read()).Token);
+
+        fake.Before = null;
+        Restart();
+        await Banks.PickUpAsync();
+        Assert.Equal("item-1", Assert.Single((await LoadAsync()).Connections).ItemId);
+    }
+
     // Starting over, and moving to another copy
 
     [Fact]
@@ -1100,7 +1151,11 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal(2, fake.Asked.Count(one => one.Path == "/item/public_token/exchange"));
         Assert.DoesNotContain(fake.Asked, one => one.Path == "/item/remove");
 
-        // Again changes nothing, and another Plaid account's keys aren't replaced.
+        // Again changes nothing, not even if the other one has lost a way in since.
+        Get<PlaidVault>().Take([new("item-1", null, "Test Credit Union", IsEnded: true)]);
+        Assert.Equal(("access-1", false), Get<PlaidVault>().Read().Where(bank => bank.ItemId == "item-1").Select(bank => (bank.Token, bank.IsEnded)).Single());
+
+        // Another Plaid account's keys aren't replaced.
         Assert.Equal(0, await TakeBanksCommand.RunAsync(services, [other]));
         Assert.Equal(2, (await Banks.FindAsync()).Used);
         await using (var db = CreateDbContext()) await db.PlaidClients.ExecuteUpdateAsync(set => set.SetProperty(client => client.ClientId, "another"));
