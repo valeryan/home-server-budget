@@ -1,0 +1,34 @@
+@page "/setup/connections"
+@inherits SetupPage
+
+<SetupHead Title="Connections" />
+<p>Each of these is optional. A part of the app that needs one shows up once it works. Passwords and keys are kept encrypted, and are never shown again.</p>
+
+@if (loaded)
+{
+    <section class="card links">
+        <SetupLink Href="setup/bank" Icon="landmark" Title="Bank">@(bank is null ? "Not connected"
+            : bank.Problem is not null ? "Needs a look"
+            : bank.LastChecked is { } at ? $"Connected. Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}." : "Connected")</SetupLink>
+    </section>
+    <EmailCard />
+    <GoogleCard Answer="@Google" OnChange="() => again++" />
+    <DriveCard @key="again" Answer="@Drive" />
+}
+
+@code {
+    [SupplyParameterFromQuery] private string? Google { get; set; }
+    [SupplyParameterFromQuery] private string? Drive { get; set; }
+
+    private bool loaded;
+
+    /// <summary>Google Drive goes through the Google part, so it's read again when that changes.</summary>
+    private int again;
+    private BankConnection? bank;
+
+    protected override async Task OnInitializedAsync()
+    {
+        bank = await Store.ReadAsync(db => db.BankConnections.SingleOrDefaultAsync());
+        loaded = true;
+    }
+}

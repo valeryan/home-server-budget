@@ -1,15 +1,21 @@
+using HomeBudget.Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomeBudget.Setup;
 
+/// <summary>A login, and the ways into it.</summary>
+public record Login(string Name, bool HasPassword, bool HasGoogle);
+
 /// <summary>Adds logins and sets passwords, for both the command line and the setup page.</summary>
 public class Logins(IServiceScopeFactory scopes)
 {
-    public async Task<List<string>> NamesAsync()
+    public async Task<List<Login>> AllAsync()
     {
         await using var scope = scopes.CreateAsyncScope();
-        return await Users(scope).Users.Select(user => user.UserName!).OrderBy(name => name).ToListAsync();
+        var db = scope.ServiceProvider.GetRequiredService<BudgetDb>();
+        return await db.Users.OrderBy(user => user.UserName)
+            .Select(user => new Login(user.UserName!, user.PasswordHash != null, db.UserLogins.Any(way => way.UserId == user.Id))).ToListAsync();
     }
 
     public async Task<bool> ExistsAsync(string name)
@@ -23,7 +29,15 @@ public class Logins(IServiceScopeFactory scopes)
         await using var scope = scopes.CreateAsyncScope();
         name = name.Trim();
         if (name == "") throw new SetupProblem("Enter a name.");
-        Check(await Users(scope).CreateAsync(new IdentityUser(name), password));
+        await AddAsync(Users(scope), name, password, null);
+    }
+
+    /// <summary>With a password, a Google account, or both.</summary>
+    internal static async Task AddAsync(UserManager<IdentityUser> users, string name, string? password, UserLoginInfo? google)
+    {
+        var user = new IdentityUser(name);
+        Check(password is null && google is not null ? await users.CreateAsync(user) : await users.CreateAsync(user, password ?? ""));
+        if (google is not null) Check(await users.AddLoginAsync(user, google));
     }
 
     /// <summary>Also signs that person out everywhere, and lets them back in if wrong passwords had locked them out.</summary>

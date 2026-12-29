@@ -5,6 +5,7 @@ using HomeBudget.Bank;
 using HomeBudget.Budgeting;
 using HomeBudget.Cli;
 using HomeBudget.Components;
+using HomeBudget.Connections;
 using HomeBudget.Data;
 using HomeBudget.Rules;
 using HomeBudget.Setup;
@@ -43,10 +44,17 @@ builder.Services.AddSingleton<ILabeler, Ollama>();
 builder.Services.AddSingleton<Labeling>();
 builder.Services.AddHostedService(services => services.GetRequiredService<Labeling>());
 builder.Services.AddSingleton<Logins>();
+builder.Services.AddSingleton<Secrets>();
+builder.Services.AddSingleton<IPostman, SmtpPostman>();
+builder.Services.AddSingleton<Mail>();
+builder.Services.AddSingleton<Invites>();
+builder.Services.AddSingleton<Drive>();
+builder.Services.AddSingleton<Pictures>();
 builder.Services.AddSingleton<BackupStore>();
+builder.Services.AddSingleton<Backup>();
 builder.Services.AddHostedService<NightlyBackup>();
 
-// These keys sign the login cookie. Kept next to the database so logins survive a new container.
+// These keys sign the login cookie and encrypt saved connections. Kept next to the database so logins survive a new container.
 var keyPath = Directory.CreateDirectory(config.GetRequiredSection("DataProtection:KeyPath").Value!);
 builder.Services.AddDataProtection().SetApplicationName("HomeBudget").PersistKeysToFileSystem(keyPath);
 
@@ -55,7 +63,7 @@ builder.Services.AddScoped<AuthenticationStateProvider, LoginRevalidation>();
 // How soon a changed password signs out everyone still using the old one.
 builder.Services.Configure<SecurityStampValidatorOptions>(options => 
     options.ValidationInterval = config.GetValue("Login:RecheckEvery", TimeSpan.FromMinutes(5)));
-builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
+builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddGoogleSignIn().AddIdentityCookies();
 builder.Services.AddIdentityCore<IdentityUser>()
     .AddEntityFrameworkStores<BudgetDb>()
     .AddSignInManager()
@@ -79,7 +87,7 @@ builder.Services.AddRateLimiter(options =>
     options.OnRejected = async (rejected, stop) =>
         await rejected.HttpContext.Response.WriteAsync("Too many tries. Wait 15 minutes, then go back and log in.", stop);
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-        HttpMethods.IsPost(context.Request.Method) && context.Request.Path.StartsWithSegments("/login")
+        HttpMethods.IsPost(context.Request.Method) && (context.Request.Path.StartsWithSegments("/login") || context.Request.Path.StartsWithSegments("/invite"))
             ? RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new()
             {
                 PermitLimit = config.GetValue("Login:TriesPerAddress", 20),
@@ -96,6 +104,10 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 var app = builder.Build();
+
+// Before the database is opened, because this puts another one in its place.
+if (args is [RestoreCommand.Name, .. var restore])
+    return await RestoreCommand.RunAsync(app.Configuration, restore);
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
@@ -126,6 +138,8 @@ app.MapPost("/logout", async (SignInManager<IdentityUser> signIn) =>
     await signIn.SignOutAsync();
     return Results.LocalRedirect("/login");
 });
+
+app.MapGoogle();
 
 app.Run();
 return 0;

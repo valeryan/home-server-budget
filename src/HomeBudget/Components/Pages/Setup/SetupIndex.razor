@@ -1,6 +1,7 @@
 @page "/setup"
 @inherits SetupPage
-@inject Backups.BackupStore Backups
+@inject BackupStore Backups
+@inject Backup Backup
 
 <PageTitle>Setup</PageTitle>
 <div class="head"><h1>Setup</h1></div>
@@ -18,7 +19,8 @@
         <SetupLink Href="setup/rules" Icon="zap" Title="Rules" Count="rules">Sort bank transactions on their own</SetupLink>
         <SetupLink Href="setup/categories" Icon="tag" Title="Categories" Count="categories">What money is spent on, and where it comes from</SetupLink>
         <SetupLink Href="setup/payees" Icon="store" Title="Payees" Count="payees">Who gets paid, and who pays you</SetupLink>
-        <SetupLink Href="setup/users" Icon="users" Title="Users" Count="users">Add a login or set a new password</SetupLink>
+        <SetupLink Href="setup/connections" Icon="plug" Title="Connections">Email, Google sign-in, and backups to Google Drive</SetupLink>
+        <SetupLink Href="setup/users" Icon="users" Title="Users" Count="users">Invite someone, or set a new password</SetupLink>
     </section>
 
     <section class="card row">
@@ -28,6 +30,9 @@
             <span class="sm @(isOld ? "neg" : "mut")">
                 @(latest is { } at ? $"Last one {at:MMM d} at {at:h:mm tt}. A new one is made every night." : "There isn't one yet.")
             </span>
+            @if (drive is { Problem: not null }) { <span class="sm neg">The copy to Google Drive didn't work. <a href="setup/connections">See why</a></span> }
+            else if (drive?.LastBackup is { } sent) { <span class="sm @(Clock.Now - sent > TimeSpan.FromDays(2) ? "neg" : "mut")">The last copy went to Google Drive on @($"{Clock.AtHome(sent):MMM d}").</span> }
+            else { <span class="sm mut">They're only on this server. <a href="setup/connections">Copy them to Google Drive</a></span> }
         </span>
         <button type="button" class="sec" disabled="@IsSaving" @onclick="BackUpAsync">Back up now</button>
     </section>
@@ -49,6 +54,7 @@
 
     private int accounts, unused, items, rules, categories, payees, users;
     private DateTimeOffset? latest;
+    private DriveConnection? drive;
     private bool isOld;
 
     protected override async Task OnInitializedAsync()
@@ -62,29 +68,20 @@
             await db.Payees.CountAsync(p => !p.IsRetired),
             await db.Users.CountAsync()));
         connection = await Store.ReadAsync(db => db.BankConnections.SingleOrDefaultAsync());
-        ReadLatest();
+        await ReadLatestAsync();
         loaded = true;
     }
 
-    private void ReadLatest()
+    private async Task ReadLatestAsync()
     {
+        drive = await Store.ReadAsync(db => db.DriveConnections.SingleOrDefaultAsync());
         latest = Backups.Latest;
         isOld = latest is null || Clock.Now - latest > TimeSpan.FromDays(2);
     }
 
     private async Task BackUpAsync()
     {
-        await TryAsync(async () =>
-        {
-            try
-            {
-                await Backups.RunAsync();
-            }
-            catch (Exception problem) when (problem is IOException or UnauthorizedAccessException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                throw new SetupProblem($"The backup didn't work: {problem.Message}");
-            }
-        }, "Backed up.");
-        ReadLatest();
+        await TryAsync(Backup.RunAsync, "Backed up.");
+        await ReadLatestAsync();
     }
 }

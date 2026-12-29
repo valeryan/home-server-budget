@@ -1,0 +1,91 @@
+@inherits SetupPage
+@inject GoogleClients Clients
+@inject Logins Logins
+
+@if (loaded)
+{
+    <section class="card">
+        <ConnectionHead Title="Google sign-in" Icon="log-in" IsOn="@(inUse is not null)" IsStarted="@(untried is not null)" />
+        @if ((inUse ?? untried) is null || isChanging)
+        {
+            <p>Lets people log in with Google, once they add their Google account to the login they have. Passwords keep working, and nobody else can get in. Backups to Google Drive use it too.</p>
+            <p class="gap">Google needs to know this app first. It's free, and you only do it once.</p>
+            <GoogleSteps />
+            <form class="add gap" @onsubmit="SaveAsync">
+                <label><span class="lb">Client ID</span><input class="in" autocomplete="off" @bind="id" /></label>
+                <label><span class="lb">Client secret</span><input class="in" type="password" autocomplete="off" @bind="secret" /></label>
+                <button type="submit" class="pri" disabled="@IsSaving">Save</button>
+                @if ((inUse ?? untried) is not null) { <button type="button" class="sec" disabled="@IsSaving" @onclick="() => isChanging = false">Cancel</button> }
+            </form>
+        }
+        else
+        {
+            <p>@(untried is not null && inUse is not null ? "The new client is saved. Now try it with your Google account. The old one stays in use until the new one works."
+                : untried is not null ? "Saved. Now add your own Google account to try it. After that, the login page offers Google to everyone."
+                : hasGoogle ? "It works, and your Google account is added. Other people can add theirs on their Profile page."
+                : "It works. Add your own Google account to log in with it.")</p>
+            <div class="act gap">
+                @if (!hasGoogle || untried is not null)
+                {
+                    <form method="post" action="setup/google/add" data-enhance="false"><AntiforgeryToken /><button type="submit" class="pri">@(untried is not null && inUse is not null ? "Try the new client" : "Add my Google account")</button></form>
+                }
+                @if (untried is not null && inUse is not null) { <button type="button" class="sec" disabled="@IsSaving" @onclick="ForgetAsync">Keep the old one</button> }
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => (isChanging, isLeaving) = (true, false)">Use another client</button>
+                <button type="button" class="sec" disabled="@IsSaving" @onclick="() => isLeaving = !isLeaving">Remove</button>
+            </div>
+            @if (isLeaving)
+            {
+                <p class="gap">Everyone goes back to logging in with their password.</p>
+                <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="RemoveAsync">Yes, remove it</button><button type="button" class="sec" @onclick="() => isLeaving = false">Keep it</button></div>
+            }
+        }
+        <div class="gap"><Notice Problem="@(Problem ?? (Done is null ? GoogleAnswer.Problem(Answer) : null))" Done="@(Done ?? GoogleAnswer.Done(Answer))" /></div>
+    </section>
+}
+
+@code {
+    /// <summary>What Google sign-in came back with, from the address.</summary>
+    [Parameter] public string? Answer { get; set; }
+    [Parameter] public EventCallback OnChange { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Who { get; set; }
+
+    private bool loaded, hasGoogle, isLeaving, isChanging;
+    private GoogleClient? inUse, untried;
+    private string? id, secret;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        (inUse, untried) = await Clients.FindAsync();
+        var me = Who is null ? null : (await Who).User.Identity?.Name;
+        hasGoogle = (await Logins.AllAsync()).Exists(login => login.Name == me && login.HasGoogle);
+        loaded = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(() => Clients.SaveAsync(id ?? "", secret ?? ""), "Saved. It hasn't been tried yet.")) return;
+        (id, secret, isChanging) = (null, null, false);
+        await ReloadAsync();
+    }
+
+    private async Task ForgetAsync()
+    {
+        await TryAsync(Clients.ForgetUntriedAsync, "The old one stays.");
+        await ReloadAsync();
+    }
+
+    private async Task RemoveAsync()
+    {
+        await TryAsync(Clients.RemoveAsync, "Removed.");
+        isLeaving = false;
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+        await OnChange.InvokeAsync();
+    }
+}

@@ -3,7 +3,7 @@ using HomeBudget.Budgeting;
 namespace HomeBudget.Backups;
 
 /// <summary>Backs up once a night, and on starting if a night was missed.</summary>
-public class NightlyBackup(BackupStore backups, HomeClock clock, IConfiguration config, ILogger<NightlyBackup> log) : BackgroundService
+public class NightlyBackup(BackupStore backups, Backup backup, HomeClock clock, IConfiguration config, ILogger<NightlyBackup> log) : BackgroundService
 {
     private readonly TimeOnly at = config.GetRequiredSection("Backup:Time").Get<TimeOnly>();
 
@@ -24,7 +24,7 @@ public class NightlyBackup(BackupStore backups, HomeClock clock, IConfiguration 
     {
         try
         {
-            await backups.RunAsync();
+            await backup.RunAsync();
         }
         catch (Exception problem)
         {

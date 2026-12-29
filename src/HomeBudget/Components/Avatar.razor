@@ -1,0 +1,19 @@
+@inject Pictures Pictures
+
+@* The person's Google picture, or the first letter of their name. *@
+<span class="av @(IsLarge ? "lg2" : "")" aria-hidden="true">@if (version is not null) { <img src="profile/picture?v=@version" alt="" /> } else { @Letter }</span>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? Who { get; set; }
+    [Parameter] public bool IsLarge { get; set; }
+
+    private long? version;
+    private string Letter { get; set; } = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Who is null || (await Who).User is not { Identity.Name: { Length: > 0 } name } user) return;
+        Letter = StringInfo.GetNextTextElement(name).ToUpperInvariant();
+        if (user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { } id) version = await Pictures.VersionAsync(id);
+    }
+}

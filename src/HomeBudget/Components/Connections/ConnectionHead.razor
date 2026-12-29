@@ -1,0 +1,11 @@
+<div class="ch row"><span class="ico"><Icon Name="@Icon" /></span><h2 class="grow">@Title</h2>
+    @if (HasProblem) { <span class="pill need">Needs a look</span> } else if (IsOn) { <span class="pill now">On</span> } else { <span class="pill">@(IsStarted ? "Not finished" : "Off")</span> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Icon { get; set; } = "";
+    [Parameter] public bool IsOn { get; set; }
+    [Parameter] public bool IsStarted { get; set; }
+    [Parameter] public bool HasProblem { get; set; }
+}

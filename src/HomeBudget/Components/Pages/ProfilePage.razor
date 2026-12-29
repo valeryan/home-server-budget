@@ -1,0 +1,116 @@
+@page "/profile"
+@attribute [ExcludeFromInteractiveRouting]
+@inject SignInManager<IdentityUser> SignIn
+@inject UserManager<IdentityUser> Users
+@inject GoogleClients Clients
+@inject NavigationManager Navigation
+
+@* A normal page with forms, because changing a name or password also has to renew the login cookie. *@
+<PageTitle>Profile</PageTitle>
+<div class="head"><Avatar IsLarge="true" /><h1>@user.UserName</h1></div>
+<Notice Problem="@(error ?? GoogleAnswer.Problem(Google))" Done="@(GoogleAnswer.Done(Google) ?? Saved switch { "name" => "Your name is changed.", "password" => "Your password is changed. Anywhere else you were logged in, you'll need to log in again.", _ => null })" />
+
+<section class="card">
+    <h2>Name</h2>
+    <form method="post" class="add gap" @formname="name" @onsubmit="RenameAsync">
+        <AntiforgeryToken />
+        <label><span class="lb">The name you log in with</span><input class="in" name="NameForm.Name" value="@(NameForm.Name ?? user.UserName)" autocomplete="username" maxlength="50" required /></label>
+        <button type="submit" class="pri">Save</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>Password</h2>
+    @if (!hasPassword) { <p class="gap">You log in with Google. Add a password to have a second way in.</p> }
+    <form method="post" class="add gap" @formname="password" @onsubmit="SetPasswordAsync">
+        <AntiforgeryToken />
+        @if (hasPassword) { <label><span class="lb">Your password now</span><input class="in" name="PasswordForm.Now" type="password" autocomplete="current-password" required /></label> }
+        <label><span class="lb">New password</span><input class="in" name="PasswordForm.New" type="password" autocomplete="new-password" required /></label>
+        <label><span class="lb">The same password again</span><input class="in" name="PasswordForm.Again" type="password" autocomplete="new-password" required /></label>
+        <button type="submit" class="pri">@(hasPassword ? "Change password" : "Add password")</button>
+        <p class="mut sm">At least 10 characters.</p>
+    </form>
+</section>
+
+@if (offersGoogle || hasGoogle)
+{
+    <section class="card">
+        <h2>Google</h2>
+        <p class="gap">@(!hasGoogle ? "Add your Google account to log in with it. Your password keeps working."
+            : "Your Google account is added. Your picture is updated each time you log in with it.")</p>
+        <div class="act gap">
+            @if (!hasGoogle)
+            {
+                <form method="post" action="setup/google/add"><AntiforgeryToken /><input type="hidden" name="back" value="profile" /><button type="submit" class="pri">Add my Google account</button></form>
+            }
+            else
+            {
+                <form method="post" action="setup/google/remove"><AntiforgeryToken /><button type="submit" class="sec">Remove my Google account</button></form>
+            }
+        </div>
+    </section>
+}
+
+@code {
+    [CascadingParameter] private HttpContext Http { get; set; } = null!;
+    [SupplyParameterFromForm(FormName = "name")] private NameFields NameForm { get; set; } = null!;
+    [SupplyParameterFromForm(FormName = "password")] private PasswordFields PasswordForm { get; set; } = null!;
+    [SupplyParameterFromQuery] private string? Google { get; set; }
+    [SupplyParameterFromQuery] private string? Saved { get; set; }
+
+    private IdentityUser user = new();
+    private bool hasPassword, hasGoogle, offersGoogle;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        NameForm ??= new();
+        PasswordForm ??= new();
+        user = (await Users.GetUserAsync(Http.User))!;
+        hasPassword = await Users.HasPasswordAsync(user);
+        hasGoogle = (await Users.GetLoginsAsync(user)).Count > 0;
+        offersGoogle = await Clients.WorksAsync();
+    }
+
+    private async Task RenameAsync()
+    {
+        var name = NameForm.Name?.Trim() ?? "";
+        if (name == user.UserName) return;
+        var before = user.UserName;
+        var result = await Users.SetUserNameAsync(user, name);
+        if (!result.Succeeded) user.UserName = before;
+        await FinishAsync(result, "name");
+    }
+
+    private async Task SetPasswordAsync()
+    {
+        if (PasswordForm.New != PasswordForm.Again)
+        {
+            error = "Those passwords don't match. Type them again.";
+            return;
+        }
+        await FinishAsync(hasPassword
+            ? await Users.ChangePasswordAsync(user, PasswordForm.Now ?? "", PasswordForm.New ?? "")
+            : await Users.AddPasswordAsync(user, PasswordForm.New ?? ""), "password");
+    }
+
+    private async Task FinishAsync(IdentityResult result, string what)
+    {
+        if (!result.Succeeded)
+        {
+            error = string.Join(" ", result.Errors.Select(problem => problem.Code == nameof(IdentityErrorDescriber.PasswordMismatch) ? "Your password now isn't right. Type it again." : problem.Description));
+            return;
+        }
+        await SignIn.RefreshSignInAsync(user);
+        Navigation.NavigateTo($"/profile?saved={what}", forceLoad: true);
+    }
+
+    private sealed class NameFields { public string? Name { get; set; } }
+
+    private sealed class PasswordFields
+    {
+        public string? Now { get; set; }
+        public string? New { get; set; }
+        public string? Again { get; set; }
+    }
+}

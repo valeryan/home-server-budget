@@ -73,12 +73,13 @@ public sealed class OutsiderTests : IDisposable
     }
 
     [Fact]
-    public void Only_the_login_and_error_pages_and_the_look_of_the_app_are_open()
+    public void Only_the_login_invite_privacy_and_error_pages_and_the_look_of_the_app_are_open()
     {
         var open = Routes.Where(route => route.Metadata.GetMetadata<IAllowAnonymous>() is not null)
             .Select(route => "/" + route.RoutePattern.RawText!.TrimStart('/')).Distinct()
             .Where(route => !IsLook(route));
-        Assert.Equal(["/error", "/login"], open.Order());
+        Assert.Equal(["/error", "/invite/{Token}", "/invite/{token}/google", "/invite/{token}/google/done", "/login", "/login/google", "/login/google/done", "/privacy", "/terms"],
+            open.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -91,7 +92,7 @@ public sealed class OutsiderTests : IDisposable
             var response = await outsider.SendAsync(new HttpRequestMessage(method, address));
             var body = await response.Content.ReadAsStringAsync();
             Assert.False(body.Contains(Secret) || body.Contains("4321"), $"{method} {address} gives data away");
-            if (address is "/login" or "/error" || IsLook(address)) continue;
+            if (address is "/login" or "/error" or "/privacy" or "/terms" || IsLook(address)) continue;
             Assert.False(response.IsSuccessStatusCode, $"{method} {address} answered {response.StatusCode}");
             tried++;
         }
@@ -112,14 +113,35 @@ public sealed class OutsiderTests : IDisposable
     [InlineData("/register")]
     [InlineData("/Account/Register")]
     [InlineData("/setup/users")]
+    [InlineData("/setup/connections")]
+    [InlineData("/setup/drive/connected")]
+    [InlineData("/setup/google/added")]
+    [InlineData("/signin-google")]
+    [InlineData("/signin-google-drive")]
+    [InlineData("/signin-google?code=made-up&state=made-up")]
+    [InlineData("/invite/made-up")]
+    [InlineData("/invite/made-up/google/done")]
     [InlineData("/swagger")]
     [InlineData("/nothing-here")]
     public async Task Guessed_addresses_give_nothing(string address)
     {
         var response = await outsider.GetAsync(address);
-        Assert.True(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.NotFound, $"{address} answered {response.StatusCode}");
-        if (response.StatusCode == HttpStatusCode.Redirect) Assert.Equal("/login", response.Headers.Location!.AbsolutePath);
+        Assert.True(response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.NotFound or HttpStatusCode.Gone, $"{address} answered {response.StatusCode}");
+        if (response.StatusCode == HttpStatusCode.Redirect)
+            Assert.StartsWith(address.StartsWith("/invite") ? "/invite/made-up?google=failed" : "/login", new Uri(new("https://localhost"), response.Headers.Location!).PathAndQuery);
         Assert.DoesNotContain(Secret, await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task The_login_page_says_what_the_app_is_and_links_to_its_privacy_page()
+    {
+        var login = await outsider.GetStringAsync("/login");
+        Assert.Contains("one household", login);
+        foreach (var page in new[] { "privacy", "terms" })
+        {
+            Assert.Contains($"href=\"{page}\"", login);
+            Assert.Contains("Home Budget is a private app", await outsider.GetStringAsync($"/{page}"));
+        }
     }
 
     [Theory]

@@ -1,0 +1,48 @@
+@page "/privacy"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+
+@* Google wants this to match what the app really does with an account. Change it when that changes. *@
+<PageTitle>Privacy</PageTitle>
+<article class="card read">
+    <h1>Privacy</h1>
+    <p>Home Budget is a private app that one household uses to plan its money. It runs on that household's own server. Only people they invite can log in.</p>
+
+    <h2>What it keeps</h2>
+    <ul>
+        <li>The budgets, bills and transactions that people enter or bring in from their bank.</li>
+        <li>A name for each login, and a scrambled form of its password.</li>
+        <li>An email address, if an invite was sent to it. It's deleted once the invite is used or cancelled, or some time after it runs out.</li>
+        <li>Backups, which keep older copies of all this for about a month.</li>
+    </ul>
+
+    <h2>If you log in with Google</h2>
+    <ul>
+        <li>Google tells the app your name, your email address, your picture and an ID for your account.</li>
+        <li>The app keeps only the ID, to log you in, and a copy of the picture, to show it to you.</li>
+        <li>You can remove your Google account on your Profile page. That deletes both.</li>
+    </ul>
+
+    <h2>If you connect Google Drive</h2>
+    <ul>
+        <li>The app puts its own backups in a folder it makes. They're encrypted first, so Google can't read them.</li>
+        <li>It can only see, change and delete files it made itself. It can't see anything else in your Drive.</li>
+        <li>It keeps the email address of that Google account, and an encrypted key that lets it add backups.</li>
+        <li>Disconnecting under Setup, Connections deletes both. The backups in your Drive stay until you delete them.</li>
+    </ul>
+
+    <h2>Who else sees it</h2>
+    <ul>
+        <li>Only the services the household connects itself: the one that reads its bank, its mailbox for sending invites, and its Google Drive.</li>
+        <li>Nothing is sold, used for ads, or passed on to anyone else.</li>
+        <li>Suggestions from AI are made on the same server, so nothing is sent to an AI company.</li>
+        <li>Everyone in the household with a login can see and change the whole budget.</li>
+        <li>What the app gets from Google is used only as this page says. That follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</li>
+    </ul>
+
+    <h2>Your choices</h2>
+    <ul>
+        <li>You can take away the app's access to your Google account at any time, on <a href="https://myaccount.google.com/connections">Google's own page</a>.</li>
+        <li>To have your login or data deleted, ask the person who invited you. They run the app.</li>
+    </ul>
+</article>

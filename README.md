@@ -4,7 +4,7 @@ A home budget app: ASP.NET Core and Blazor on .NET 10, SQLite, TypeScript for br
 Podman container behind the proxy from [valeryan/home-server](https://github.com/valeryan/home-server).
 
 It has logins, a setup guide, the Overview, Spending, Forecast and Accounts pages, bank sync, rules,
-AI suggestions and nightly backups. An older Next.js app that it replaced is only in the git history.
+AI suggestions, invites, optional Google sign-in, and nightly backups that can go to Google Drive, encrypted. An older Next.js app that it replaced is only in the git history.
 
 ## Run it on the server
 
@@ -28,15 +28,16 @@ exists sets a new password.
 - `TimeZone` decides when a day starts. The container itself runs in UTC.
 - `appsettings.Development.json` is not tracked. Copy `appsettings.Development.example.json` to start one.
 
-The database and the keys that sign the login cookie live in the `data` volume, mounted at `/data`.
+The database and the keys that sign the login cookie and encrypt saved connections live in the `data` volume, mounted at `/data`.
 
 ## Backups
 
 Every night at `Backup:Time` the app copies the database to `Backup:Folder`, checks the copy and keeps the
 newest `Backup:Keep`. It also makes one before an update changes the database, and Setup has a button for it.
-The copies are on the same server, so they don't protect against losing the machine.
+The copies are on the same server, so they don't protect against losing the machine. Setup, Connections can send an
+encrypted copy of each one to Google Drive, once someone has saved its recovery key.
 
-To go back to one, pick a file from the list and put its name in place of `FILE`:
+To go back to a copy on the server, pick a file from the list and put its name in place of `FILE`:
 
 ```sh
 podman exec home-budget ls /data/backups
@@ -46,11 +47,41 @@ podman run --rm -v home-budget_data:/data --entrypoint sh localhost/home-budget 
 podman start home-budget
 ```
 
+### Restore from Google Drive
+
+It takes two things: a file from the "Home budget backups" folder in Google Drive, and the recovery key that was
+saved in a password manager. The file also holds `/data/keys`, so logins, the bank, email and Google all work again
+without setting them up. On a new server, first follow "Run it on the server" up to `podman-compose build`.
+
+```sh
+podman stop home-budget   # if it's there
+podman run --rm -it -v home-budget_data:/data -v ./FILE.hbb:/backup.hbb:ro localhost/home-budget restore /backup.hbb
+podman-compose up -d
+```
+
+It asks for the key, checks the backup before changing anything, and keeps the database it replaces in
+`/data/before-restore-...`. The file format is described in `src/HomeBudget/Backups/LockedBackup.cs`.
+
+## Connections
+
+Setup, Connections holds everything that talks to another service. Each part is optional, and what it's saved with is
+encrypted in the database and never shown.
+
+- **Email** sends invites through any mail server with a password and TLS. It's saved only if a test gets through.
+- **Google sign-in** needs an OAuth client of your own, and the page has the steps. People add their Google account to a
+  login they already have, or use one to accept an invite. Any other Google account is turned away.
+- **Google Drive** uses the same client, with the `drive.file` permission, which only reaches files the app made. Each
+  backup is downloaded and opened again before it counts, and the newest `Backup:Keep` stay.
+- `/privacy` and `/terms` open without a login, because Google asks for them. They say what the app does with a Google
+  account, so change them when that changes.
+- The Google app has to be published ("In production"). While it's in Testing, Google ends the Drive connection
+  after 7 days. The permissions used here don't need a review by Google.
+
 ## Bank sync
 
 Setup, Bank and accounts connects to [SimpleFIN](https://www.simplefin.org) with a setup token. The app trades the token
 for a link, which it keeps only in the database, encrypted, and never shows. The key to it is in `/data/keys` and
-isn't part of a backup, so after a restore without that folder the app asks for a new token.
+isn't part of the backups on the server, so after a restore without that folder the app asks for a new token.
 
 - The app checks every `Bank:CheckEvery` and when someone presses "Check now", up to `Bank:MostRequestsPerDay`.
 - What the bank sent is never edited. Money that nobody has explained still counts, and waits for review.
