@@ -447,6 +447,8 @@
             if (Bank is null && string.IsNullOrWhiteSpace(payee)) payee = item.Payee?.Name;
             if (Bank is not null && item.Payee is not null) payee = item.Payee.Name;
         }
+        // The bank can write the same for other payments, and then only the amount tells them apart.
+        if (linked is { Rule: null } && !showRule) (smallest, largest) = chosen is { } due ? new Suggester(Data).RangeFor(linked, due.Item) : (Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest);
         return PreviewAsync();
     }
 

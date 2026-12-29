@@ -44,13 +44,13 @@
                     }
                     else if (suggestion.IsComplete && !Labeling.IsBusyWith(suggestion.Pattern.Text))
                     {
-                        var others = RuleStore.Preview(Data, suggestion.Rule).Waiting.Count(other => other.Id != bank.Id);
+                        var others = Others(bank, suggestion);
                         <div class="act">
                             <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Save just this one</button>
                             <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Future ones too</button>
                             <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
                         </div>
-                        <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? "Nothing else that's waiting fits." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
+                        <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? suggestion.Due is null ? "Nothing else that's waiting fits." : "It sorts nothing else that's waiting." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
                     }
                     else
                     {
@@ -72,6 +72,14 @@
     [Parameter] public EventCallback<(BankTransaction, Transaction)> OnSame { get; set; }
 
     [Parameter] public EventCallback<(BankTransaction, Suggestion, bool AsRule)> OnSave { get; set; }
+
+    /// <summary>How many more a rule would sort now. For a recurring item, each time it's due takes only one.</summary>
+    private int Others(BankTransaction bank, Suggestion suggestion)
+    {
+        var fits = RuleStore.Preview(Data, suggestion.Rule).Waiting.Where(other => other.Id != bank.Id && !other.IsLeftToPeople);
+        return suggestion.Due is not { } due ? fits.Count()
+            : fits.Select(other => Data.OpenNear(due.Item, other.Date, due.Scheduled)?.Scheduled).Where(scheduled => scheduled is not null).Distinct().Count();
+    }
 
     private List<LedgerLine> lines = [];
     private Suggester? suggester;

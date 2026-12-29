@@ -41,7 +41,13 @@ public class Matcher(SpendingData data)
         if (rule.Type == MoneyType.Expense && bank.IsMoneyIn || rule.Type == MoneyType.Income && !bank.IsMoneyIn) return false;
         if (rule.Type == MoneyType.Transfer && rule.OtherAccountId == bank.BankAccount.AccountId) return false;
 
-        var pattern = RuleText.Clean(rule.Contains);
+        return Says(bank, rule.Contains);
+    }
+
+    /// <summary>Whether what the bank sent has some text in it.</summary>
+    public static bool Says(BankTransaction bank, string text)
+    {
+        var pattern = RuleText.Clean(text);
         return RuleText.Clean(bank.Description).Contains(pattern) || RuleText.Clean(bank.Payee).Contains(pattern);
     }
 

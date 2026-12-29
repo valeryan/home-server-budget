@@ -1201,4 +1201,45 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await spending.UndoAsync(undo);
         Assert.Empty((await ViewAsync()).Budget.SetAside);
     }
+
+    private async Task<int> YearlyAsync(string name, decimal amount, string due) => await setup.SaveItemAsync(null,
+        new(name, ItemKind.Bill, amount, On(Repeats.Yearly, due), null, null, checking, null, utilities, null));
+
+    [Fact]
+    public async Task A_rule_for_a_recurring_item_gets_amounts_when_the_bank_writes_the_same_for_other_payments()
+    {
+        await ConnectAsync(Sent("yearly", "2026-12-22", -40, "ELECTRONIC WITHDRAWAL PAYSERVICE / 261221ABCD1N - PURCHASE", "PayService"), Sent("other", "2026-12-26", -10, "ELECTRONIC WITHDRAWAL PAYSERVICE / INSTANT TRANSFER - PURCHASE", "PayService Instant Transfer"),
+            Sent("power", "2026-12-21", -90, "CITY POWER"));
+        var games = await YearlyAsync("Games", 40, "2026-12-20");
+        await BillAsync("Power", 90, "2026-12-21");
+
+        var suggestion = await SuggestedAsync("yearly");
+        Assert.Equal((games, "PAYSERVICE", 36m, 44m), (suggestion.Due!.Item.Id, suggestion.Rule.Contains, suggestion.Rule.SmallestAmount!.Value, suggestion.Rule.LargestAmount!.Value));
+        // Nothing else has this text, so it can cost anything.
+        Assert.Equal((null, null), ((await SuggestedAsync("power")).Rule.SmallestAmount, (await SuggestedAsync("power")).Rule.LargestAmount));
+
+        await spending.SaveAsync(suggestion.For(await BankAsync("yearly"), asRule: true), "Kat");
+        Assert.Equal(games, (await BankAsync("yearly")).Transaction?.RecurringItemId ?? (await spending.LoadAsync()).Transactions.Single().RecurringItemId);
+        Assert.Null((await BankAsync("other")).TransactionId);
+        var data = await spending.LoadAsync();
+        Assert.DoesNotContain(data.Rules, rule => Matcher.Fits(rule, data.Bank.Single(b => b.ExternalId == "other")));
+    }
+
+    [Fact]
+    public async Task A_recurring_item_is_still_suggested_when_its_price_is_more_than_its_rule_allows()
+    {
+        await ConnectAsync(Sent("new", "2026-12-22", -50, "ELECTRONIC WITHDRAWAL PAYSERVICE / 261221ABCD1N - PURCHASE", "PayService"), Sent("late", "2026-12-28", -48, "ELECTRONIC WITHDRAWAL PAYSERVICE / INSTANT TRANSFER - PURCHASE", "PayService Instant Transfer"));
+        var games = await YearlyAsync("Games", 40, "2026-12-20");
+        Assert.Null((await SuggestedAsync("new")).Due);
+
+        await rules.SaveAsync(null, new("Games", "payservice", MoneyType.Expense, 36, 44, RecurringItemId: games));
+        Assert.Null((await BankAsync("new")).TransactionId);
+        var suggestion = await SuggestedAsync("new");
+        Assert.Equal(games, suggestion.Due?.Item.Id);
+        Assert.Contains("The price is $50.00 this time.", suggestion.Reason);
+        // More than a week from the day it's due, the text alone says too little.
+        Assert.Null((await SuggestedAsync("late")).Due);
+        // Another one is so close in price that only the exact amount will do.
+        Assert.Equal((50m, 50m), (suggestion.Rule.SmallestAmount!.Value, suggestion.Rule.LargestAmount!.Value));
+    }
 }

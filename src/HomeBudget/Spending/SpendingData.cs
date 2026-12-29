@@ -122,7 +122,8 @@ public class SpendingData
         Occurrences.Of(item, Book.CalendarFor(item), today, today.AddMonths(13)).Where(due => due.Amount > 0 && !IsSettled(item, due.Scheduled)).Select(due => (DateOnly?)due.Date).FirstOrDefault();
 
     /// <summary>The time a payment on a day was for: the nearest one still open, close enough that it can't be another one.</summary>
-    public Occurrence? OpenNear(RecurringItem item, DateOnly day)
+    /// <param name="except">A time that is about to be recorded.</param>
+    public Occurrence? OpenNear(RecurringItem item, DateOnly day, DateOnly? except = null)
     {
         var repeats = item.TermsOn(day).Schedule.Repeats;
         if (repeats == Repeats.EveryBudget)
@@ -130,7 +131,7 @@ public class SpendingData
             // Any day of the budget is as good as another, so the nearest date says nothing.
             if (Book.CalendarFor(item)?.Containing(day) is not { } budget) return null;
             return Occurrences.Of(item, Book.CalendarFor(item), budget.Start, budget.End)
-                .FirstOrDefault(occurrence => occurrence.Amount > 0 && !IsSettled(item, occurrence.Scheduled));
+                .FirstOrDefault(occurrence => occurrence.Amount > 0 && occurrence.Scheduled != except && !IsSettled(item, occurrence.Scheduled));
         }
 
         var days = repeats switch
@@ -142,6 +143,6 @@ public class SpendingData
             Repeats.Monthly => 14,
             _ => 31,
         };
-        return Open(item, day, days).MinBy(occurrence => Apart(occurrence.Date, day));
+        return Open(item, day, days).Where(occurrence => occurrence.Scheduled != except).MinBy(occurrence => Apart(occurrence.Date, day));
     }
 }

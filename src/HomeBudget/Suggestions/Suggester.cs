@@ -79,7 +79,34 @@ public class Suggester
         var pattern = patterns.GetValueOrDefault(bank)
             ?? new Pattern(bank.BankAccount.Account!, bank.IsMoneyIn, RuleText.Suggest(bank.Description, bank.Payee), [bank]);
         var suggestion = For(pattern);
-        return FindDue(bank, suggestion) is { } due ? Settling(suggestion, due) : suggestion;
+        if (FindDue(bank, suggestion) is not { } due) return suggestion;
+        var (smallest, largest) = pattern.Smallest is null ? RangeFor(bank, due.Item) : (pattern.Smallest, pattern.Largest);
+        return Settling(suggestion with { Pattern = pattern with { Smallest = smallest, Largest = largest } }, due, HasNewPrice(bank, due.Item) && Math.Abs(bank.Amount) != due.Amount ? Math.Abs(bank.Amount) : null);
+    }
+
+    /// <summary>The item has a rule for this text, but not for this amount.</summary>
+    private bool HasNewPrice(BankTransaction bank, RecurringItem item) =>
+        data.Rules.Where(rule => !rule.IsOff && rule.RecurringItemId == item.Id && Matcher.Says(bank, rule.Contains)).ToList() is { Count: > 0 } known
+        && !known.Exists(rule => Matcher.FitsAnywhere(rule, bank));
+
+    /// <summary>
+    /// The amounts a rule for a recurring item needs when the bank writes the same for other payments too, as it does
+    /// for everything paid through PayPal. Nothing when the text alone is enough.
+    /// </summary>
+    public (decimal? Smallest, decimal? Largest) RangeFor(BankTransaction bank, RecurringItem item)
+    {
+        if (item.Kind == ItemKind.Transfer) return (null, null);
+        var pattern = patterns.GetValueOrDefault(bank);
+        if (pattern?.Smallest is not null) return (pattern.Smallest, pattern.Largest);
+        var text = RuleText.Suggest(bank.Description, bank.Payee);
+        var amount = Math.Abs(bank.Amount);
+        // A bill that changes every month is still one bill, if it keeps to a schedule.
+        var others = data.Bank.Where(b => b != bank && b.BankAccountId == bank.BankAccountId && b.IsMoneyIn == bank.IsMoneyIn && Matcher.Says(b, text)
+            && b.Transaction?.RecurringItemId != item.Id && !(pattern?.Rhythm is not null && pattern.Seen.Contains(b))).Select(b => Math.Abs(b.Amount)).ToList();
+        // Wide enough for a small price change, unless that would reach one of the others.
+        var (low, high) = (decimal.Round(amount * 0.9m, 2), decimal.Round(amount * 1.1m, 2));
+        if (others.All(other => Patterns.AreAlike([other, amount]))) return (null, null);
+        return others.Exists(other => other >= low && other <= high) ? (amount, amount) : (low, high);
     }
 
     /// <summary>The same without looking for the bill it pays, because there may not be one yet.</summary>
@@ -134,10 +161,10 @@ public class Suggester
 
     // Bills and other things that were expected
 
-    private static Suggestion Settling(Suggestion suggestion, Occurrence due) => suggestion with
+    private static Suggestion Settling(Suggestion suggestion, Occurrence due, decimal? newPrice) => suggestion with
     {
         By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Fund = null, Toward = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
-        Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}{(due.Item.FromAccount is { } planned && !suggestion.Pattern.IsMoneyIn && planned != suggestion.Pattern.Account ? $", which you planned to pay from {planned.Name}" : "")}. {suggestion.Pattern.Reason}",
+        Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}{(due.Item.FromAccount is { } planned && !suggestion.Pattern.IsMoneyIn && planned != suggestion.Pattern.Account ? $", which you planned to pay from {planned.Name}" : "")}. {(newPrice is { } price ? $"The price is {Show.Money(price)} this time. Press Edit if you want to budget that from now on. " : "")}{suggestion.Pattern.Reason}",
     };
 
     private Occurrence? FindDue(BankTransaction bank, Suggestion suggestion)
@@ -150,6 +177,9 @@ public class Suggester
             .Select(item => (Item: item, Due: data.OpenNear(item, bank.Date))).Where(found => found.Due is not null)
             .OrderBy(found => Math.Abs(found.Due!.Amount - amount)).ToList();
         if (due.Find(found => (bank.IsMoneyIn ? found.Item.ToAccountId : found.Item.FromAccountId) == account && Fits(found.Item, found.Due!)).Due is { } here) return here;
+        // A new price can be outside what its rule allows. The rule's text and the day still say what it was.
+        if (due.Find(found => (bank.IsMoneyIn ? found.Item.ToAccountId : found.Item.FromAccountId) == account && SpendingData.Apart(found.Due!.Date, bank.Date) <= 7
+            && Math.Abs(found.Due.Amount - amount) <= found.Due.Amount * 0.4m && HasNewPrice(bank, found.Item)).Due is { } changed) return changed;
 
         // Someone may have paid it from another account this time. Its own rule has to know it, because an amount alone says little there.
         return bank.IsMoneyIn ? null : due.Find(found => found.Item.FromAccountId != account && found.Item.TakesFrom(account, suggestion.Other?.Id)
