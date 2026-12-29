@@ -35,6 +35,9 @@ public class Account
     /// <summary>Yearly interest as a percentage, such as 8.125.</summary>
     public decimal? InterestRate { get; set; }
 
+    /// <summary>The most a card or line of credit lets someone owe. Null if it isn't known.</summary>
+    public decimal? CreditLimit { get; set; }
+
     public bool IsRetired { get; set; }
 
     /// <summary>Every set of budget dates this account has used. Each applies until the next one starts.</summary>

@@ -1,6 +1,7 @@
 @page "/setup/accounts/new"
 @page "/setup/accounts/{Id:int}"
 @inherits GuidedPage
+@inject BudgetChanges Changes
 
 <SetupHead Title="@(Id is null ? "Add account" : account?.Name ?? "Account")" Back="@BackTo("setup/accounts")">
     @if (account?.IsRetired == true)
@@ -179,6 +180,7 @@ else if (loaded)
         int id = 0;
         var form = new AccountForm(name ?? "", type, use, IsDebt ? -balance : balance, balanceDate, rate, start, length, HasDatesLater);
         if (!await TryAsync(async () => id = await Store.SaveAccountAsync(Id, form), "Saved.")) return;
+        Changes.Announce();
         if (Id is null || Guide is not null) Navigation.NavigateTo(BackTo("setup/accounts"));
         else await LoadAsync();
     }

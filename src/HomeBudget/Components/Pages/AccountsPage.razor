@@ -6,7 +6,7 @@
 
 <PageTitle>Accounts</PageTitle>
 <div class="head"><h1>Accounts</h1></div>
-<p class="mut">Budget the accounts you care about. Each gets its own page, so transactions never mix. The rest just show a balance or a payoff date.</p>
+<p class="mut">What's in each account or owed on it. Open one to change its details, interest rate or payment, and to see its transactions.</p>
 
 @if (data is not null)
 {
@@ -21,16 +21,22 @@
                 var count = data.ToReview(account);
                 <div class="acc">
                     <span class="ico"><Icon Name="@Show.Icon(account.Type)" /></span>
-                    <span><b>@account.Name</b><br /><span class="sm mut">@Show.Label(account.Type)@(account.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span></span>
-                    <span><b>@(view is null ? Show.Label(account.Use) : $"Budgeted, {Show.AtATime(Length(account))}")</b>@if (count > 0) { <span class="pill warn">@count to review</span> }<br />
-                        <span class="sm mut">@(view is null ? account.Use == AccountUse.Budgeted ? "Choose when its budgets start" : "Its transactions stay out of your way" : view.Period.Start > Clock.Today ? $"Starts {Show.Day(view.Period.Start)}" : Show.Period(view.Period))</span></span>
+                    <span><a href="accounts/@account.Id"><b>@account.Name</b></a><br /><span class="sm mut">@Show.Label(account.Type)@(account.InterestRate is { } rate ? $", {rate:0.###}% interest" : "")</span></span>
+                    <span>@if (account.IsDebt)
+                        {
+                            if (planner!.NextPayment(account) is { } next)
+                            {
+                                <b>@planner.Monthly(account).Paid.ToString("C0") a month</b><br /><span class="sm mut">Next payment @Show.Day(next.Date)</span>
+                            }
+                            else { <span class="amb">No payment planned</span> }
+                        }
+                        else if (view is not null) { <b>@Show.Money(view.Budget.ExpectedLeft)</b><br /><span class="sm mut">Left on @Show.Day(view.Period.End)</span> }
+                        @if (count > 0) { <span class="pill warn">@count to review</span> }</span>
                     <span class="r"><span class="am">@Show.Money(Amount(account))</span>
-                        <span class="sm mut">@(view is null ? $"Updated {(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))}"
-                            : account.IsDebt ? $"About {Show.Money(-view.Budget.ExpectedLeft)} on {Show.Day(view.Period.End)}" : $"{Show.Money(view.Budget.ExpectedLeft)} left on {Show.Day(view.Period.End)}")</span></span>
+                        <span class="sm mut">Updated @(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))</span></span>
                     <span class="act">
-                        <button type="button" class="sec" aria-label="@(view is null ? "Start a budget for" : "Dates for") @account.Name" @onclick="() => (dates, toast) = (account, null)">@(view is not null ? "Dates" : account.Use == AccountUse.Budgeted ? "Set the dates" : "Budget this")</button>
-                        @if (view is not null) { <a class="pri" href="spending/@account.Id" aria-label="Open the budget for @account.Name">Open budget</a> }
-                        else if (account.IsDebt) { <a class="sec" href="accounts/@account.Id" aria-label="See the payoff for @account.Name">See payoff</a> }
+                        <a class="sec" href="accounts/@account.Id" aria-label="Open @account.Name">Open</a>
+                        @if (view is not null) { <a class="sec" href="spending/@account.Id" aria-label="See the budget for @account.Name">Budget</a> }
                     </span>
                 </div>
             }
@@ -42,23 +48,13 @@
     }
     else
     {
-        <p class="sm mut">Names, types and interest rates are under <a href="setup/accounts">Setup, Bank and accounts</a>.</p>
+        <p class="sm mut">To choose which accounts have a budget, or add one, go to <a href="setup/accounts">Setup, Bank and accounts</a>.</p>
     }
-
-    @if (dates is not null)
-    {
-        <DatesDrawer @key="dates" Account="dates" Main="data.Budgeted.FirstOrDefault()" OnClose="() => { dates = null; }" OnDone="Done" />
-    }
-}
-@if (toast is not null)
-{
-    <div class="toast" role="status"><span>@toast</span><button type="button" class="tx" aria-label="Dismiss" @onclick="() => { toast = null; }"><Icon Name="x" /></button></div>
 }
 
 @code {
     private SpendingData? data;
-    private Account? dates;
-    private string? toast;
+    private DebtPlanner? planner;
 
     protected override Task OnInitializedAsync()
     {
@@ -74,19 +70,14 @@
         StateHasChanged();
     });
 
-    private async Task LoadAsync() => data = await Store.LoadAsync();
-
-    private async Task Done(string message)
+    private async Task LoadAsync()
     {
-        (dates, toast) = (null, message);
-        await LoadAsync();
+        var read = await Store.LoadAsync();
+        (planner, data) = (new DebtPlanner(read, Clock.Today), read);
     }
 
     private List<Account> All(bool isDebt) => [.. data!.Accounts.Where(a => !a.IsRetired && a.IsDebt == isDebt).OrderBy(a => a.Use).ThenBy(a => a.Type)];
 
     /// <summary>As people say it: what is there, or what is owed.</summary>
     private decimal Amount(Account account) => (account.IsDebt ? -1 : 1) * (account.IsConnected ? account.Balance : data!.BalanceNow(account, Clock.Today));
-
-    private BudgetLength Length(Account account) =>
-        (account.BudgetDates.Where(dates => dates.Start <= Clock.Today).MaxBy(dates => dates.Start) ?? account.BudgetDates.MinBy(dates => dates.Start)!).Length;
 }

@@ -51,10 +51,11 @@
                     <li @key="bank.Id" class="@(ours is null ? "no" : "")">
                         <span class="tick" aria-hidden="true">@if (ours is not null) { <Icon Name="check" /> }</span>
                         <span class="who"><span><b>@(ours is null || ours.Name == bank.Name ? bank.ShortName : ours.Name)</b>@if (ours is not null) { <button type="button" class="ed1" aria-label="Edit @ours.Name" @onclick="() => editing = ours"><Icon Name="pencil" /></button> }</span>
-                            <span class="sm mut">@Show.Label(ours?.Type ?? bank.LikelyType)@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")</span>
+                            <span class="sm mut">@Show.Label(ours?.Type ?? bank.LikelyType)@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
                             @if (bank.IsMissing) { <span class="sm amb">The bank isn't sending this one now.</span> }
                             else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse)}")</span> }
                             else if (NeedsDates(ours)) { @DatesFor(ours!) }
+                            else if (ours is not null) { @ChangeDates(ours) }
                         </span>
                         <span class="am">@Show.Money(bank.Balance)</span>
                         <UseChoice Name="@bank.ShortName" Type="ours?.Type ?? bank.LikelyType" Value="ours?.Use" Disabled="IsSaving" OnChoose="use => ChooseAsync(bank, use)" />
@@ -101,7 +102,7 @@
                     {
                         <li @key="hand.Id">
                             <span class="tick" aria-hidden="true"><Icon Name="check" /></span>
-                            <span class="who"><span><b>@hand.Name</b><a class="ed1" aria-label="Edit @hand.Name" href="@($"setup/accounts/{hand.Id}{(IsGuide ? "?guide=2" : "")}")"><Icon Name="pencil" /></a></span><span class="sm mut">@Show.Label(hand.Type)</span>@if (NeedsDates(hand)) { @DatesFor(hand) }</span>
+                            <span class="who"><span><b>@hand.Name</b><a class="ed1" aria-label="Edit @hand.Name" href="@($"setup/accounts/{hand.Id}{(IsGuide ? "?guide=2" : "")}")"><Icon Name="pencil" /></a></span><span class="sm mut">@Show.Label(hand.Type)</span>@if (NeedsDates(hand)) { @DatesFor(hand) } else { @ChangeDates(hand) }</span>
                             <span class="am">@Show.Money(hand.Balance)</span>
                             <UseChoice Name="@hand.Name" Type="hand.Type" Value="hand.Use" CanBeUnused="false" Disabled="IsSaving" OnChoose="use => SetUseAsync(hand, use!.Value)" />
                         </li>
@@ -150,6 +151,9 @@
 
     private RenderFragment DatesFor(Account account) =>
         @<text>@if (!IsGuide) { <button type="button" class="lnk sm" @onclick="() => dating = account">Choose when its budgets start</button> }</text>;
+
+    private RenderFragment ChangeDates(Account account) =>
+        @<text>@if (!IsGuide && account.FirstBudgetStart is not null) { <button type="button" class="lnk sm" @onclick="() => dating = account">Change its budget dates</button> }</text>;
 
     protected override Task OnInitializedAsync() => LoadAsync();
 

@@ -132,6 +132,8 @@ public class OverviewTests
         var payoff = Payoff.Of(Data([loan], [payment]), loan, D("2027-01-01"));
         // By hand: n = -ln(1 - 1000 * 0.01 / 100) / ln(1.01) = 10.6 payments.
         Assert.Equal((10m, D("2027-11-20")), (payoff.MonthlyInterest, payoff.PaidOff));
+        // The interest comes out of the payment, so 90 of the first 100 comes off.
+        Assert.Equal((1000m, 910m, 0m, 12), (payoff.Ahead![0], payoff.Ahead[1], payoff.Ahead[^1], payoff.Ahead.Count));
 
         var big = Loan(10000, 12);
         Assert.Null(Payoff.Of(Data([big], [payment]), big, D("2027-01-01")).PaidOff);
@@ -147,10 +149,11 @@ public class OverviewTests
     }
 
     [Fact]
-    public void New_purchases_on_a_card_count_unless_they_are_planned()
+    public void New_purchases_on_a_card_are_shown_next_to_the_plan_unless_they_are_planned()
     {
         var payment = Item(ItemKind.Transfer, 300, On(Repeats.Monthly, "2027-04-20"), Checking, Heloc);
         var card = Loan(1000, null, "2027-04-01");
+        card.Type = AccountType.CreditCard;
         // 90 days: 292 of purchases less a refund of 22 is 270, so 91.25 in a month of 365 / 12 days.
         Transaction[] moves = [Move("2027-01-02", 292, Heloc, null), Move("2027-02-10", 22, null, Heloc), Move("2027-03-20", 300, Checking, Heloc)];
         var data = Data([card], [payment], moves);
@@ -158,9 +161,11 @@ public class OverviewTests
         Assert.Equal(91.25m, activity.Lately);
         Assert.Equal([(3, 0m, 300m), (2, -22m, 0m), (1, 292m, 0m)], activity.Months.Select(month => (month.First.Month, month.WentOn, month.Paid)));
 
-        // 1000 goes down by 208.75 a month: five payments instead of four.
+        Assert.Equal(101.39m, activity.PaidLately);
+
+        // The plan is four payments of 300. What was bought lately doesn't change it.
         var payoff = Payoff.Of(data, card, D("2027-04-01"));
-        Assert.Equal((91.25m, D("2027-08-20")), (payoff.Lately, payoff.PaidOff));
+        Assert.Equal((91.25m, D("2027-07-20")), (payoff.Lately, payoff.PaidOff));
 
         var plan = Item(ItemKind.Bill, 50, On(Repeats.Monthly, "2027-04-05"), Heloc);
         Assert.Equal(0, Payoff.Of(Data([card], [payment, plan], moves), card, D("2027-04-01")).Lately);

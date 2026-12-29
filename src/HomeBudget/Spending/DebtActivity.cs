@@ -25,6 +25,9 @@ public class DebtActivity
     /// <summary>About what goes on it in a month, from the last 90 days. Leaves out interest if the rate is known, because that is worked out.</summary>
     public decimal Lately { get; }
 
+    /// <summary>About what is paid on it in a month, from the same days.</summary>
+    public decimal PaidLately { get; }
+
     public DebtActivity(SpendingData data, Account debt, DateOnly today)
     {
         var known = data.Transactions.Where(t => t.EffectOn(debt.Id) != 0).Select(t => new DebtMove(t.Date,
@@ -47,7 +50,11 @@ public class DebtActivity
         if (recent.Count == 0) return;
         // One busy week isn't a month like any other.
         var days = Math.Max(30, today.DayNumber - recent.Min(move => move.Date).DayNumber + 1);
+        decimal PerMonth(decimal sum) => Math.Max(0, decimal.Round(sum / days * 365 / 12, 2));
+        PaidLately = PerMonth(recent.Where(move => move.IsPayment).Sum(move => move.Amount));
+        // Nobody shops with a loan. What goes on it is the money that was borrowed, and that happens once.
+        if (debt.Type == AccountType.Loan) return;
         var wentOn = -recent.Where(move => !move.IsPayment && (debt.InterestRate is null || !move.Name.Contains("interest", StringComparison.OrdinalIgnoreCase))).Sum(move => move.Amount);
-        Lately = Math.Max(0, decimal.Round(wentOn / days * 365 / 12, 2));
+        Lately = PerMonth(wentOn);
     }
 }

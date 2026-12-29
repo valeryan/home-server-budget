@@ -103,15 +103,22 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         await db.SaveChangesAsync();
     }
 
-    /// <summary>Changes what describes an account, without touching its balance, use or dates.</summary>
-    public async Task DescribeAccountAsync(int id, string name, AccountType type, decimal? interestRate)
+    /// <summary>Changes what describes an account, without touching its use or dates.</summary>
+    /// <param name="balance">What it's worth, for one kept by hand. The bank keeps the others, so it's left out there.</param>
+    public async Task DescribeAccountAsync(int id, string name, AccountType type, decimal? interestRate, decimal? limit = null, (decimal Amount, DateOnly Day)? balance = null)
     {
         await using var db = await databases.CreateDbContextAsync();
         name = Clean(name);
         CheckRate(interestRate);
         if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != id)) throw new SetupProblem($"There is already an account called {name}.");
-        var account = await db.Accounts.FindAsync(id) ?? throw Gone();
-        (account.Name, account.Type, account.InterestRate) = (name, type, interestRate);
+        if (limit <= 0) throw new SetupProblem("Enter a credit limit above zero, or leave it empty.");
+        var account = await db.Accounts.Include(a => a.BankAccount).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
+        (account.Name, account.Type, account.InterestRate, account.CreditLimit) = (name, type, interestRate, limit);
+        if (balance is { } now && !account.IsConnected)
+        {
+            (account.Balance, account.BalanceDate) = now;
+            await KnownBalance.KeepAsync(db, account);
+        }
         await db.SaveChangesAsync();
     }
 

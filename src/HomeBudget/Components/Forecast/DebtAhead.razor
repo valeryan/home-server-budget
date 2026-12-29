@@ -1,4 +1,4 @@
-@* When everything owed is paid off, and what paying extra changes. *@
+@* When everything owed is paid off, going by the plan, and what paying extra or another order changes. *@
 <section class="card go" aria-labelledby="free">
     <div class="ch row">
         <div class="grow">
@@ -15,11 +15,11 @@
             }
             else
             {
-                <p class="num huge neg">Not at this rate</p>
-                <p class="neg">The payments don't keep up with the interest and what's planned to go on.</p>
+                <p class="num huge neg">Not with this plan</p>
+                <p>@Names(stuck) @(stuck.Count == 1 ? "never gets" : "never get") paid off.@(rest is { } others ? $" Everything else is gone by {others:MMMM yyyy}." : "")</p>
             }
         </div>
-        @if (Extra > 0) { <div class="leg"><span><i class="key"></i>With extra</span><span><i class="key p"></i>As you pay now</span></div> }
+        @if (Extra > 0) { <div class="leg"><span><i class="key"></i>With extra</span><span><i class="key p"></i>As planned now</span></div> }
     </div>
     @if (!nobodyPays || Extra > 0)
     {
@@ -27,59 +27,78 @@
                    Main="@([.. plan.Totals.Take(steps + 1)])" Plan="@(Extra > 0 ? [.. now!.Totals.Take(steps + 1)] : [])" Ticks="ticks"
                    Marks="@([.. plan.Debts.Where(debt => debt.Month <= steps).Select(debt => (debt.Month!.Value, plan.Totals[debt.Month.Value]))])" />
     }
-    <div class="cr"><label for="extra" class="lb">Extra toward debt each month</label><span class="num big">@Extra.ToString("C0")</span></div>
+    <div class="fd gap">
+        <span class="lb">Pay extra on</span>
+        <Choice Label="Pay extra on" T="DebtOrder" Value="Order" ValueChanged="OrderChanged" Options="@([(DebtOrder.SmallestFirst, "Smallest debt first"), (DebtOrder.HighestInterestFirst, "Highest interest first")])" />
+        <p class="sm mut">When one is done, its payment moves to the next. @versus</p>
+    </div>
+    <div class="cr gap"><label for="extra" class="lb">Extra toward debt each month</label><span class="num big">@Extra.ToString("C0")</span></div>
     <input id="extra" class="rng" type="range" min="0" max="@Most" step="@Step" value="@Extra.ToString("0", CultureInfo.InvariantCulture)" aria-valuetext="@Extra.ToString("C0")"
            @oninput="change => ExtraChanged.InvokeAsync(decimal.Parse((string)change.Value!, CultureInfo.InvariantCulture))" />
-    <p class="sm mut">Only to try it out. It doesn't change your budget.@(HasCharges ? " It counts the bills you've planned to put on these accounts." : "")@(counted.Count > 0 ? $" It also counts new charges on {string.Join(", ", counted.Select(debt => $"{debt.Name}, about {Planner.Lately(debt):C0} a month"))}, like lately." : "")</p>
+    @if (LeftOver >= Step)
+    {
+        <p class="sm">Your plan leaves about <b>@LeftOver.ToString("C0")</b> a month after bills, funds and debt payments. <button type="button" class="lnk" @onclick="() => ExtraChanged.InvokeAsync(Math.Min(Most, Math.Floor(LeftOver / Step) * Step))">Try all of it</button></p>
+    }
+    else if (LeftOver < 0) { <p class="sm amb">Your plan is already short by about @((-LeftOver).ToString("C0")) a month, so there's nothing extra yet.</p> }
+    @if (lately.Count > 0)
+    {
+        <p class="sm amb">This assumes no new purchases on @Names(lately). Lately it was @string.Join(", ", lately.Select(debt => $"about {Planner.Lately(debt):C0} a month{(lately.Count > 1 ? $" on {debt.Name}" : "")}")).</p>
+    }
+    <p class="sm mut">Only to try things out. It doesn't change your budget.</p>
     @if (withoutRate.Count > 0)
     {
-        <p class="sm amb">Interest isn't counted for @foreach (var (debt, i) in withoutRate.Select((debt, i) => (debt, i))) { <text>@(i == 0 ? "" : ", ")</text><a href="setup/accounts/@debt.Id">@debt.Name</a> }, because the rate is missing.</p>
+        <p class="sm amb">Interest isn't counted for @foreach (var (debt, i) in withoutRate.Select((debt, i) => (debt, i))) { <text>@(i == 0 ? "" : ", ")</text><a href="accounts/@debt.Id">@debt.Name</a> }, because the rate is missing.</p>
     }
 </section>
 
 @code {
-    public const int Most = 800, Step = 50;
+    public const int Most = 3000, Step = 50;
 
     [Parameter, EditorRequired] public DebtPlanner Planner { get; set; } = null!;
     [Parameter] public decimal Extra { get; set; }
     [Parameter] public EventCallback<decimal> ExtraChanged { get; set; }
+    [Parameter] public DebtOrder Order { get; set; }
+    [Parameter] public EventCallback<DebtOrder> OrderChanged { get; set; }
+
+    /// <summary>What the budget has left in a month.</summary>
+    [Parameter] public decimal LeftOver { get; set; }
 
     private DebtPlan? now, plan;
-    private DebtPlanner? read;
-    private bool nobodyPays, HasCharges;
-    private List<Account> withoutRate = [], counted = [];
-    private string? gain;
+    private bool nobodyPays;
+    private List<Account> withoutRate = [], lately = [], stuck = [];
+    private DateOnly? rest;
+    private string? gain, versus;
     private int steps;
     private List<(int, string)> ticks = [];
 
     protected override void OnParametersSet()
     {
-        if (read != Planner)
-        {
-            (read, now) = (Planner, Planner.Plan());
-            nobodyPays = Planner.Debts.All(debt => Planner.NextPayment(debt) is null);
-            HasCharges = Planner.Debts.Any(Planner.HasCharges);
-            counted = [.. Planner.Debts.Where(debt => Planner.Lately(debt) > 0)];
-            withoutRate = [.. Planner.Debts.Where(debt => debt.InterestRate is null)];
-        }
-        plan = Extra == 0 ? now! : Planner.Plan(Extra);
+        nobodyPays = Planner.Debts.All(debt => Planner.NextPayment(debt) is null);
+        lately = [.. Planner.Debts.Where(debt => Planner.Lately(debt) >= 1)];
+        withoutRate = [.. Planner.Debts.Where(debt => debt.InterestRate is null)];
+        now = Planner.Plan(0, Order);
+        plan = Extra == 0 ? now : Planner.Plan(Extra, Order);
+        stuck = [.. plan.Debts.Where(debt => debt.PaidOff is null).Select(debt => debt.Account)];
+        rest = plan.Debts.Max(debt => debt.PaidOff);
+        versus = Versus();
 
         gain = null;
         if (Extra > 0 && plan.DebtFree is not null)
         {
-            var months = now!.Totals.Count - plan.Totals.Count;
+            var months = now.Totals.Count - plan.Totals.Count;
             var saved = now.Interest - plan.Interest;
             gain = now.DebtFree is null ? "Without the extra, it never gets there."
-                : months == 0 && saved < 1 ? "That doesn't change much."
-                : $"{(months == 0 ? "The same month" : $"{Show.Months(months)} sooner")}{(saved >= 1 ? $", and {saved:C0} less interest" : "")}";
+                : months <= 0 && saved < 1 ? "That doesn't change much."
+                : $"{(months <= 0 ? "About the same time" : $"{Show.Months(months)} sooner")}{(saved >= 1 ? $", and {saved:C0} less interest" : "")}";
         }
 
-        // Something that never ends is only shown for as long as it helps to compare, or for ten years.
-        steps = (now!.DebtFree, plan.DebtFree) switch
+        // Something that never ends is shown until the others are done, and never for more than ten years.
+        static int Open(DebtPlan one) => Math.Clamp((one.Debts.Max(debt => debt.Month) ?? 0) + 6, 24, 120);
+        steps = (now.DebtFree, plan.DebtFree) switch
         {
-            (null, null) => 120,
+            (null, null) => Math.Max(Open(now), Open(plan)),
             (null, _) => Math.Min(now.Totals.Count - 1, plan.Totals.Count * 3 / 2),
-            _ => now.Totals.Count - 1,
+            _ => Math.Max(now.Totals.Count, plan.Totals.Count) - 1,
         };
         var from = Planner.Today;
         var every = Math.Max(1, (int)Math.Ceiling(steps / 12m / 5));
@@ -91,4 +110,18 @@
             if ((year - from.Year) % every == 0 && at * 100 > steps * 18) ticks.Add((at, year.ToString(CultureInfo.InvariantCulture)));
         }
     }
+
+    /// <summary>How the other order would do.</summary>
+    private string Versus()
+    {
+        var (other, name) = Order == DebtOrder.SmallestFirst ? (DebtOrder.HighestInterestFirst, "Highest interest first") : (DebtOrder.SmallestFirst, "Smallest debt first");
+        var there = Planner.Plan(Extra, other);
+        if ((plan!.DebtFree, there.DebtFree) is not ({ } here, { } ends))
+            return there.DebtFree is { } only ? $"{name} would get you debt-free by {only:MMMM yyyy}." : "";
+        var (cost, months) = (there.Interest - plan.Interest, there.Totals.Count - plan.Totals.Count);
+        if (Math.Abs(cost) < 1 && months == 0) return "Both orders come out the same.";
+        return $"{name} would end in {ends:MMMM yyyy}, with {Math.Abs(cost):C0} {(cost > 0 ? "more" : "less")} interest.";
+    }
+
+    private static string Names(List<Account> debts) => debts.Count == 1 ? debts[0].Name : $"{string.Join(", ", debts.SkipLast(1).Select(debt => debt.Name))} and {debts[^1].Name}";
 }

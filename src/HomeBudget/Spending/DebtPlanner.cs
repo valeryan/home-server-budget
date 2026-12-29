@@ -5,7 +5,22 @@ namespace HomeBudget.Spending;
 
 /// <param name="PaidOff">Null if it isn't paid off within the years looked at.</param>
 /// <param name="Month">How many months from now that is.</param>
-public record DebtOutcome(Account Account, decimal Owed, DateOnly? PaidOff, int? Month);
+/// <param name="Left">What is owed on it now and after each month.</param>
+public record DebtOutcome(Account Account, decimal Owed, DateOnly? PaidOff, int? Month, IReadOnlyList<decimal> Left);
+
+/// <summary>Which debt gets the extra money, and the payments of the ones that are done.</summary>
+public enum DebtOrder { SmallestFirst, HighestInterestFirst }
+
+/// <summary>What a usual month does to one debt, going by the plan for the next year.</summary>
+/// <param name="GoesOn">Bills and purchases, without interest.</param>
+public record DebtMonthly(decimal Paid, decimal GoesOn, decimal Interest)
+{
+    /// <summary>What it takes to keep it from growing.</summary>
+    public decimal ToHold => GoesOn + Interest;
+
+    /// <summary>How much more is owed after each month. Below zero when it goes down.</summary>
+    public decimal Grows => ToHold - Paid;
+}
 
 /// <param name="Totals">What is owed in total now and after each month, until it's gone.</param>
 /// <param name="Debts">In the order they're paid off. Any that never are come last.</param>
@@ -17,9 +32,8 @@ public record DebtPlan(IReadOnlyList<decimal> Totals, IReadOnlyList<DebtOutcome>
 }
 
 /// <summary>
-/// Works out how every debt goes down, month by month, from the payments and charges that are planned, or
-/// from what went on it lately when no charges are. Anything extra
-/// goes to the highest interest first. When a debt is done, its payment moves to the next one.
+/// Works out how every debt goes down, month by month, from what is owed, the rate, and the payments and charges
+/// that are planned. It never guesses new charges: a debt without a budget only gets its payments. When a debt is done, its payment moves to the next one.
 /// </summary>
 public class DebtPlanner(SpendingData data, DateOnly today)
 {
@@ -37,14 +51,14 @@ public class DebtPlanner(SpendingData data, DateOnly today)
 
     private readonly List<Dictionary<int, Month>> months = [];
 
-    /// <summary>What still has something owed on it, highest interest first.</summary>
+    /// <summary>What still has something owed on it, the most owed last.</summary>
     public IReadOnlyList<Account> Debts { get; } =
         [.. data.Accounts.Where(a => a is { IsDebt: true, IsRetired: false } && data.BalanceNow(a, today) < 0)
-            .OrderByDescending(a => a.InterestRate ?? 0).ThenBy(a => -data.BalanceNow(a, today))];
+            .OrderBy(a => -data.BalanceNow(a, today)).ThenBy(a => a.Name)];
 
     private readonly Dictionary<int, decimal> lately = [];
 
-    /// <summary>What to expect to go on a debt each month when nothing is planned for it: about what went on it lately.</summary>
+    /// <summary>About what went on a debt each month lately, when nothing is planned for it. Only to show next to the plan.</summary>
     public decimal Lately(Account debt)
     {
         if (!lately.TryGetValue(debt.Id, out var amount)) lately[debt.Id] = amount = HasCharges(debt) ? 0 : new DebtActivity(data, debt, today).Lately;
@@ -73,18 +87,36 @@ public class DebtPlanner(SpendingData data, DateOnly today)
             var (start, end) = (today.AddMonths(months.Count), today.AddMonths(months.Count + 1).AddDays(-1));
             bool IsDebt(int? id) => Debts.Any(debt => debt.Id == id);
             months.Add(Debts.ToDictionary(debt => debt.Id, debt => new Month(
-                [.. ChargesOn(debt).SelectMany(item => Due(item, start, end)).Select(due => (due.Amount, IsDebt(due.Item.ToAccountId) ? due.Item.ToAccountId : null)),
-                    .. Lately(debt) is > 0 and var usual ? [(usual, null)] : Array.Empty<(decimal, int?)>()],
+                [.. ChargesOn(debt).SelectMany(item => Due(item, start, end)).Select(due => (due.Amount, IsDebt(due.Item.ToAccountId) ? due.Item.ToAccountId : null))],
                 [.. PaymentsTo(debt).SelectMany(item => Due(item, start, end)).OrderBy(due => due.Date).Select(due => (due.Date, due.Amount, IsDebt(due.Item.FromAccountId)))])));
         }
         return months[month];
     }
 
-    public DebtPlan Plan(decimal extra = 0)
+    /// <summary>What a usual month does to a debt now.</summary>
+    public DebtMonthly Monthly(Account debt)
     {
+        var year = Enumerable.Range(0, 12).Select(month => Planned(month)[debt.Id]).ToList();
+        return new(decimal.Round(year.Sum(month => month.Payments.Sum(payment => payment.Amount)) / 12, 2),
+            decimal.Round(year.Sum(month => month.Charges.Sum(charge => charge.Amount)) / 12, 2),
+            decimal.Round(-data.BalanceNow(debt, today) * (debt.InterestRate ?? 0) / 1200, 2));
+    }
+
+    /// <summary>The monthly payment that would clear a debt in some years, with what is planned to go on it.</summary>
+    public decimal PaymentFor(Account debt, int years)
+    {
+        var (owed, rate, count) = (-data.BalanceNow(debt, today), (double)(debt.InterestRate ?? 0) / 1200, years * 12);
+        var share = rate == 0 ? 1m / count : (decimal)(rate / (1 - Math.Pow(1 + rate, -count)));
+        return Math.Ceiling(Monthly(debt).GoesOn + owed * share);
+    }
+
+    public DebtPlan Plan(decimal extra = 0, DebtOrder order = DebtOrder.SmallestFirst)
+    {
+        var line = order == DebtOrder.SmallestFirst ? Debts : [.. Debts.OrderByDescending(debt => debt.InterestRate ?? 0)];
         var owed = Debts.ToDictionary(debt => debt.Id, debt => -data.BalanceNow(debt, today));
         var left = new Dictionary<int, decimal>(owed);
         var done = new Dictionary<int, (DateOnly Day, int Month)>();
+        var each = Debts.ToDictionary(debt => debt.Id, debt => new List<decimal> { owed[debt.Id] });
         var totals = new List<decimal> { left.Values.Sum() };
         var interest = 0m;
 
@@ -103,8 +135,9 @@ public class DebtPlanner(SpendingData data, DateOnly today)
                 var fromCash = payments.Where(payment => !payment.FromDebt).Sum(payment => payment.Amount);
                 if (finished.Contains(debt.Id))
                 {
-                    // Its payment is free for the next debt, after paying for what still goes on this one.
-                    spare += Math.Max(0, fromCash - goesOn);
+                    // Its payment is free for the next debt, after paying for what still goes on this one. When that is more
+                    // than the payment was, the rest has to come from what is free, or it would start to grow again.
+                    spare += fromCash - goesOn;
                     continue;
                 }
 
@@ -120,7 +153,7 @@ public class DebtPlanner(SpendingData data, DateOnly today)
                 left[debt.Id] = Math.Max(0, rest);
             }
 
-            foreach (var debt in Debts.Where(debt => !done.ContainsKey(debt.Id)))
+            foreach (var debt in line.Where(debt => !done.ContainsKey(debt.Id)))
             {
                 if (spare <= 0) break;
                 var pays = Math.Min(spare, left[debt.Id]);
@@ -128,10 +161,11 @@ public class DebtPlanner(SpendingData data, DateOnly today)
                 if ((left[debt.Id] -= pays) <= 0) done[debt.Id] = (last, month + 1);
             }
             totals.Add(left.Values.Sum());
+            foreach (var (id, still) in left) each[id].Add(still);
         }
 
         return new DebtPlan(totals, [.. Debts.Select(debt => done.TryGetValue(debt.Id, out var end)
-                ? new DebtOutcome(debt, owed[debt.Id], end.Day, end.Month) : new DebtOutcome(debt, owed[debt.Id], null, null))
+                ? new DebtOutcome(debt, owed[debt.Id], end.Day, end.Month, each[debt.Id][..(end.Month + 1)]) : new DebtOutcome(debt, owed[debt.Id], null, null, each[debt.Id]))
             .OrderBy(debt => debt.PaidOff ?? DateOnly.MaxValue)], interest);
     }
 }

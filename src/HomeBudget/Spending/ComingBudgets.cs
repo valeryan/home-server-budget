@@ -30,6 +30,15 @@ public static class ComingBudgets
         return budgets;
     }
 
+    /// <summary>What the plan leaves in a month, over the coming year.</summary>
+    public static decimal LeftOver(SpendingData data, Account account, DateOnly today)
+    {
+        var budgets = Of(data, account, today, 27);
+        if (budgets.Count < 2) return 0;
+        var days = budgets[^1].Budget.Period.End.DayNumber - budgets[0].Budget.Period.End.DayNumber;
+        return decimal.Round((budgets[^1].Left - budgets[0].Left) / days * 365 / 12, 2);
+    }
+
     private const int DaysToLookAt = 90;
 
     /// <summary>

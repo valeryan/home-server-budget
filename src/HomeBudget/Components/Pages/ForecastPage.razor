@@ -28,25 +28,32 @@
     <div class="g21">
         @if (planner!.Debts.Count > 0)
         {
-            <DebtAhead Planner="planner" Extra="extra" ExtraChanged="value => { extra = value; }" />
+            <DebtAhead Planner="planner" @bind-Extra="extra" @bind-Order="order" LeftOver="leftOver" />
         }
         <section class="card" aria-labelledby="order">
             @if (planner.Debts.Count > 0)
             {
-                var now = planner.Plan();
+                var now = planner.Plan(0, order);
                 <h2 id="order">Paid off in this order</h2>
-                <p class="sm mut">Anything extra goes to the highest interest first. When one is done, its payment moves to the next.</p>
-                @foreach (var debt in planner.Plan(extra).Debts)
+                <p class="sm mut">From what's owed, the rate and the payment you planned.</p>
+                @foreach (var debt in planner.Plan(extra, order).Debts)
                 {
                     var before = now.Debts.First(one => one.Account == debt.Account);
+                    var each = planner.Monthly(debt.Account);
+                    var isPlanned = planner.NextPayment(debt.Account) is not null;
                     <a class="lr" href="accounts/@debt.Account.Id">
                         <span class="ico"><Icon Name="@Show.Icon(debt.Account.Type)" /></span>
-                        <span class="grow"><b>@debt.Account.Name</b><span class="sm mut">@debt.Owed.ToString("C0")@(debt.Account.InterestRate is { } rate ? $" at {rate:0.###}%" : "")</span></span>
-                        <span class="r"><b>@(debt.PaidOff?.ToString("MMM yyyy") ?? "Not yet")</b>
+                        <span class="grow"><b>@debt.Account.Name</b><span class="sm mut">@debt.Owed.ToString("C0")@(debt.Account.InterestRate is { } rate ? $" at {rate:0.###}%" : "")</span>
+                            @if (isPlanned) { <span class="sm mut">@each.Paid.ToString("C0") a month@(each.Interest <= 0 ? "" : each.Interest < each.Paid ? $", {each.Interest:C0} of it interest now" : ", less than the interest")</span> }</span>
+                        <span class="r"><b class="@(debt.PaidOff is null && isPlanned ? "neg" : "")">@(debt.PaidOff?.ToString("MMM yyyy") ?? (isPlanned ? "Never" : "Not known"))</b>
                             @if (before.Month > debt.Month) { <span class="sm pos">@Show.Months(before.Month.Value - debt.Month.Value) sooner</span> }
-                            else if (planner.NextPayment(debt.Account) is null) { <span class="sm amb">No payment planned</span> }
+                            else if (!isPlanned) { <span class="sm amb">No payment planned</span> }
                         </span>
                     </a>
+                    @if (debt.PaidOff is null && isPlanned)
+                    {
+                        <StuckDebt Monthly="each" InTenYears="planner.PaymentFor(debt.Account, 10)" PaidLately="new DebtActivity(data, debt.Account, Clock.Today).PaidLately" Account="debt.Account" Owed="debt.Owed" HasLink="true" />
+                    }
                 }
             }
             else
@@ -79,7 +86,8 @@
     private IReadOnlyList<Occurrence> rare = [];
     private (decimal, IReadOnlyList<(Account, decimal)>)? lately;
     private DebtPlanner? planner;
-    private decimal extra;
+    private decimal extra, leftOver;
+    private DebtOrder order;
 
     protected override Task OnInitializedAsync()
     {
@@ -110,6 +118,7 @@
     {
         account = cash.Find(one => one.Id == id) ?? cash.FirstOrDefault();
         budgets = account is null ? [] : ComingBudgets.Of(data!, account, Clock.Today, Ahead);
+        leftOver = account is null ? 0 : ComingBudgets.LeftOver(data!, account, Clock.Today);
         lately = budgets.Count > 1 && budgets[1].Budget.Period is var next ? ComingBudgets.Lately(data!, account!, Clock.Today, next.End.DayNumber - next.Start.DayNumber + 1) : null;
     }
 }

@@ -30,6 +30,9 @@ namespace HomeBudget.Data.Migrations
                     b.Property<DateOnly>("BalanceDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<long?>("CreditLimit")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long?>("InterestRate")
                         .HasColumnType("INTEGER");
 
