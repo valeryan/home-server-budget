@@ -10,7 +10,7 @@ namespace HomeBudget.Components.Wizard;
 public class FundPlan
 {
     /// <summary>The saved one. Its name and amount are changed on its own page.</summary>
-    public RecurringItem? Item { get; init; }
+    public RecurringItem? Item { get; set; }
 
     /// <summary>The account the money is set aside in. Only purchases from it can count.</summary>
     public int AccountId { get; init; }
@@ -68,9 +68,12 @@ public class FundBoard
 
     private readonly Dictionary<string, (Choice Choice, FundPlan? Fund)> chosen = [];
     private List<Category> categories = [];
+
+    /// <summary>Which place of the page everything had when it first came up.</summary>
+    private readonly Dictionary<string, int> shown = [];
     private bool? isFirst;
 
-    /// <summary>Saved ones first, then new ones by how much goes to them.</summary>
+    /// <summary>Saved ones first, then new ones by how much goes to them. Once shown, each keeps its place, and what comes later goes last.</summary>
     public List<FundPlan> Funds { get; private set; } = [];
     public List<Place> Places { get; private set; } = [];
 
@@ -96,18 +99,27 @@ public class FundBoard
         Places = [.. everyday.GroupBy(draft => draft.IsTransfer ? draft.Key : draft.Finding.Pattern.Account.Id + "|" + (draft.Payee ?? draft.Finding.Pattern.Text).Trim().ToUpperInvariant())
             .Select(group => group.OrderByDescending(draft => draft.Finding.Pattern.Seen.Count).ToList())
             .Select(drafts => new Place(drafts[0].IsTransfer ? drafts[0].Finding.Suggestion.Other!.Name : drafts[0].Payee ?? drafts[0].Finding.Pattern.Text, drafts))
-            .OrderByDescending(place => place.Total)];
+            .OrderBy(place => place.Drafts.Min(draft => shown.GetValueOrDefault(draft.Key, int.MaxValue))).ThenByDescending(place => place.Total)];
+        foreach (var draft in Places.SelectMany(place => place.Drafts)) shown.TryAdd(draft.Key, shown.Count);
 
-        // A new fund that has been saved since is now the saved one.
+        var order = Funds;
         var before = Funds.Where(fund => fund.Item is null).ToList();
-        Funds = [.. saved.Select(item => new FundPlan
+        Funds = [.. saved.Select(item =>
         {
-            Item = item, AccountId = item.FromAccountId!.Value, Name = item.Name, Amount = item.LatestTerms.Amount, IsKept = true,
-            Categories = [.. new[] { item.CategoryId }.Concat(item.MoreCategories.Select(more => (int?)more.CategoryId)).OfType<int>()],
+            // The same one as before, because what someone moved into it points to it.
+            var fund = order.Find(there => there.Item?.Id == item.Id && there.AccountId == item.FromAccountId) ?? new FundPlan { AccountId = item.FromAccountId!.Value, IsKept = true };
+            (fund.Item, fund.Name, fund.Amount) = (item, item.Name, item.LatestTerms.Amount);
+            fund.Categories = [.. new[] { item.CategoryId }.Concat(item.MoreCategories.Select(more => (int?)more.CategoryId)).OfType<int>()];
+            return fund;
         })];
+        // A new fund that has been saved since is now the saved one.
         foreach (var fund in before)
         {
-            if (fund.IsKept && Funds.Find(there => there.Item is not null && there.AccountId == fund.AccountId && string.Equals(there.Name, fund.Name?.Trim(), StringComparison.OrdinalIgnoreCase)) is { } same) Swap(fund, same);
+            if (fund.IsKept && Funds.Find(there => there.Item is not null && there.AccountId == fund.AccountId && string.Equals(there.Name, fund.Name?.Trim(), StringComparison.OrdinalIgnoreCase)) is { } same)
+            {
+                Swap(fund, same);
+                if (!order.Contains(same)) order[order.IndexOf(fund)] = same;
+            }
             else if (fund.IsTouched) Funds.Add(fund);
         }
         // Saved or not, one the history suggested and nobody touched is only as good as the latest suggestion.
@@ -130,7 +142,8 @@ public class FundBoard
             fund.IsKept = isFirst == true && fund.Places.Sum(place => place.Times) > 2 && fund.Name != "Other";
         }
         Funds.RemoveAll(fund => fund is { Item: null, IsTouched: false, Places.Count: 0 });
-        Funds = [.. Funds.OrderBy(fund => fund.Item is null).ThenByDescending(fund => fund.Average)];
+        // Nothing moves away from under someone who is changing it.
+        Funds = [.. order.Where(Funds.Contains), .. Funds.Except(order).OrderBy(fund => fund.Item is null).ThenByDescending(fund => fund.Average)];
     }
 
     /// <summary>What someone spends, rounded up to the next 5.</summary>
@@ -229,6 +242,8 @@ public class FundBoard
 
     public void Keep(FundPlan fund, bool isKept)
     {
+        // One made from the list below goes last, right above that list.
+        if (isKept && !fund.IsKept && Funds.Remove(fund)) Funds.Add(fund);
         (fund.IsKept, fund.IsTouched) = (isKept, true);
         if (!isKept && fund.Places.Count == 0) Funds.Remove(fund);
     }

@@ -641,6 +641,44 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task Funds_and_places_stay_where_they_are_while_someone_changes_them()
+    {
+        var dining = await setup.SaveCategoryAsync(null, "Dining", false);
+        await ConnectAsync(
+            [.. Every("a", -60, "FRESH FOODS", "2026-12-01", "2026-12-09", "2026-12-20").Select((one, i) => one with { Amount = -60 - i }),
+            .. Every("b", -30, "GAS STOP", "2026-12-02", "2026-12-07", "2026-12-21").Select((one, i) => one with { Amount = -30 - i }), Sent("t", "2026-12-05", -100, "FISH TANKS"),
+            .. Every("c", -40, "CITY SHOP", "2026-12-03", "2026-12-08", "2026-12-22").Select((one, i) => one with { Amount = -40 - i })]);
+        var found = await FoundAsync();
+        Draft Of(string text, int category) => new(found.Everyday.Single(f => f.Pattern.Text == text)) { Payee = text, CategoryId = category };
+        List<Draft> drafts = [Of("FRESH FOODS", groceries), Of("GAS STOP", utilities), Of("FISH TANKS", utilities), Of("CITY SHOP", dining)];
+        var board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts);
+        var before = board.Funds.ToList();
+        Assert.Equal([utilities, groceries, dining], before.Select(fund => fund.Categories[0]));
+
+        // Without the fish tanks it's the smallest of the three.
+        board.Move(board.Places.Single(place => place.Name == "FISH TANKS"), null);
+        board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts, board);
+        Assert.Equal(before, board.Funds);
+        Assert.True(before[0].Average < before[2].Average);
+
+        board.Make(board.Asked.Single());
+        board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts, board);
+        Assert.Equal(before, board.Funds.SkipLast(1));
+    }
+
+    [Fact]
+    public async Task A_place_moved_into_a_saved_fund_stays_there_when_the_page_loads_again()
+    {
+        await ConnectAsync(Sent("a", "2026-12-20", -40, "CORNER MARKET"));
+        await setup.SaveItemAsync(null, new("Food", ItemKind.SpendingFund, 200, On(Repeats.EveryBudget, "2026-12-18"), null, null, checking, null, groceries, null));
+        List<Draft> drafts = [new((await FoundAsync()).Everyday.Single()) { CategoryId = utilities }];
+        var board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts);
+        board.Move(board.Places.Single(), board.Funds.Single(fund => fund.Item is not null));
+        board = await BoardAsync(spending.LoadAsync, FoundAsync, drafts, board);
+        Assert.Equal("Food", board.Places.Single().Fund?.Name);
+    }
+
+    [Fact]
     public async Task Transfers_to_one_account_are_one_thing_whatever_they_were_called()
     {
         bank.Sends("S", 500, Sent("4", "2026-11-03", 100, "Deposit House fund"), Sent("5", "2026-11-19", 130, "Deposit Car and roof"), Sent("6", "2026-12-20", 90, "Deposit House fund"));

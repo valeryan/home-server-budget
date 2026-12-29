@@ -172,6 +172,9 @@
     private RecurringItem? editing;
     private ItemKind? adding;
     private Place? open;
+
+    /// <summary>Which place in the recurring list everything had when it first came up. Changing a date doesn't move it.</summary>
+    private readonly Dictionary<string, int> shown = [];
     private (string Name, IReadOnlyList<string> Keys, PatternKind? Was)? moved;
     private bool isChanged;
 
@@ -203,13 +206,21 @@
             .Where(draft => taken.Contains(draft.Name!) || found.Exists(other => other != draft && other.ItemId is null && other.Finding.Suggestion.Payee == draft.Name)).ToList())
             draft.Name = draft.Suggested = $"{draft.Name} {Show.Money(draft.Amount ?? 0)}";
         rows = [.. there.Select(item => ((RecurringItem?)item, (Draft?)null, Data.NextDue(item, Clock.Today))).Concat(found.Select(draft => ((RecurringItem?)null, (Draft?)draft, draft.Next)))
-            .OrderBy(row => row.Item3 is null).ThenBy(row => row.Item3)];
+            .OrderBy(row => shown.GetValueOrDefault(KeyOf(row.Item1, row.Item2), int.MaxValue)).ThenBy(row => row.Item3 is null).ThenBy(row => row.Item3)];
+        foreach (var (item, draft, _) in rows) shown.TryAdd(KeyOf(item, draft), shown.Count);
         Refresh();
     }
 
-    private void Refresh() => board.Refresh([.. drafts.Where(draft => !draft.Finding.IsRecurring)],
-        [.. Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && IsOurs(item.FromAccountId) && IsGoing(item))], Data.Categories,
-        (account, total) => FoundOn(account).PerBudget(total, LengthOf(account)), fund => FoundOn(fund.FromAccountId!.Value).SortedInto(fund));
+    private static string KeyOf(RecurringItem? item, Draft? draft) => item is null ? draft!.Key : $"item {item.Id}";
+
+    private void Refresh()
+    {
+        board.Refresh([.. drafts.Where(draft => !draft.Finding.IsRecurring)],
+            [.. Data.Items.Where(item => item.Kind == ItemKind.SpendingFund && IsOurs(item.FromAccountId) && IsGoing(item))], Data.Categories,
+            (account, total) => FoundOn(account).PerBudget(total, LengthOf(account)), fund => FoundOn(fund.FromAccountId!.Value).SortedInto(fund));
+        // The places are made again, and the one someone has open stays open.
+        if (open is { } was) open = board.Places.Find(place => place.Drafts.Exists(draft => draft.Key == was.Drafts[0].Key));
+    }
 
     /// <summary>Several payments one service takes, which the bank writes the same way. Null if it's the only one.</summary>
     private List<Draft>? Service(Draft draft) => rows.Where(row => row.Draft is { IsTransfer: false } other && other.Finding.Pattern is var pattern
