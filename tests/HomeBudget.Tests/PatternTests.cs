@@ -126,7 +126,7 @@ public class PatternTests
         Sent("PAYSERVICE", -88, "2026-07-19");
         Sent("PAYSERVICE", -7.5m, "2026-09-02", "2026-09-20");
         // Almost the same amount, by chance.
-        Sent("PAYSERVICE", -21.89m, "2026-11-20");
+        Sent("PAYSERVICE", -21.89m, "2026-11-27");
         var bill = Only();
         Assert.Equal((21.99m, 7, true), (bill.Pattern.Usual, bill.Pattern.Times, bill.IsLikely));
         // Neither the old price nor the purchase that costs almost the same is what the rule looks for.
