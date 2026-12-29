@@ -330,6 +330,7 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .plot .main { stroke: var(--blue); stroke-width: 2.5; }
 .plot .next { stroke-dasharray: 6 4; }
 .plot .plan { stroke: var(--plan); stroke-width: 1.5; }
+.plot .side { stroke: var(--blue); stroke-width: 1.5; stroke-dasharray: 2 4; }
 .plot .fill { fill: var(--blue); fill-opacity: .14; }
 .gl { position: absolute; left: 0; right: 0; height: 1px; background: var(--l1); }
 .gl.z { background: var(--l2); }
@@ -357,6 +358,7 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .huge { margin: 5px 0 6px; font-size: 42px; line-height: 1.05; overflow-wrap: anywhere; }
 .date { margin: 5px 0 6px; font-size: 30px; line-height: 1.15; }
 .key.d { border-top-style: dashed; }
+.key.s { border-top-style: dotted; }
 .go { --blue: var(--go); }
 .vl { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--l2); pointer-events: none; }
 .xl.now { color: var(--ink); font-weight: 600; }

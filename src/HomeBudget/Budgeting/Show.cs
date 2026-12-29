@@ -79,6 +79,8 @@ public static class Show
         AccountType.CreditCard => "credit-card",
         AccountType.LineOfCredit => "landmark",
         AccountType.Loan => "car",
+        AccountType.HealthSavings => "heart-handshake",
+        AccountType.Retirement or AccountType.Investment => "trending-up",
         _ => "wallet",
     };
 
@@ -132,8 +134,14 @@ public static class Show
     {
         AccountType.CreditCard => "Credit card",
         AccountType.LineOfCredit => "Line of credit",
+        AccountType.Retirement => "Retirement, such as a 401k",
+        AccountType.HealthSavings => "Health savings (HSA)",
+        AccountType.Investment => "Other investments",
         _ => type.ToString(),
     };
+
+    /// <summary>What an account is used for. An investment account shows more than its balance.</summary>
+    public static string Label(AccountUse use, AccountType type) => use == AccountUse.BalanceOnly && Account.IsInvestmentType(type) ? "Growth" : Label(use);
 
     public static string Label(AccountUse use) => use switch
     {

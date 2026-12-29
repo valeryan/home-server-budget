@@ -2,7 +2,17 @@ using System.ComponentModel.DataAnnotations;
 
 namespace HomeBudget.Data;
 
-public enum AccountType { Checking, Savings, CreditCard, LineOfCredit, Loan }
+public enum AccountType
+{
+    Checking, Savings, CreditCard, LineOfCredit, Loan,
+
+    /// <summary>Money for later, such as a 401k or an IRA.</summary>
+    Retirement,
+
+    /// <summary>An HSA. It grows like the others, and pays for medical costs.</summary>
+    HealthSavings,
+    Investment,
+}
 
 public enum AccountUse
 {
@@ -52,6 +62,9 @@ public class Account
     /// <summary>The bank's side of it, when it's connected.</summary>
     public BankAccount? BankAccount { get; set; }
 
+    /// <summary>What goes in and what's expected of it, for an investment account. Null until someone says.</summary>
+    public InvestmentPlan? Investment { get; set; }
+
     public bool IsConnected => BankAccount is not null;
 
     public DateOnly? FirstBudgetStart => Use == AccountUse.Budgeted && BudgetDates.Count > 0 ? BudgetDates.Min(dates => dates.Start) : null;
@@ -60,6 +73,12 @@ public class Account
 
     public static bool IsDebtType(AccountType type) =>
         type is AccountType.CreditCard or AccountType.LineOfCredit or AccountType.Loan;
+
+    /// <summary>Its worth changes by itself, and it's never budgeted.</summary>
+    public bool IsInvestment => IsInvestmentType(Type);
+
+    public static bool IsInvestmentType(AccountType type) =>
+        type is AccountType.Retirement or AccountType.HealthSavings or AccountType.Investment;
 
     /// <summary>Uses new dates from a day forward. Budgets before that day keep the dates they had.</summary>
     public void ChangeBudgetDates(DateOnly start, BudgetLength length)

@@ -9,6 +9,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
 {
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<KnownBalance> Balances => Set<KnownBalance>();
+    public DbSet<InvestmentPlan> InvestmentPlans => Set<InvestmentPlan>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Payee> Payees => Set<Payee>();
     public DbSet<RecurringItem> RecurringItems => Set<RecurringItem>();
@@ -55,7 +56,9 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             account.Property(a => a.Name).UseCollation("NOCASE");
             account.HasIndex(a => a.Name).IsUnique();
             account.Property(a => a.InterestRate).HasConversion(Rate);
+            account.HasOne(a => a.Investment).WithOne().HasForeignKey<InvestmentPlan>(plan => plan.AccountId);
         });
+        builder.Entity<InvestmentPlan>().HasMany(plan => plan.Loans).WithOne().HasForeignKey(loan => loan.AccountId);
         builder.Entity<KnownBalance>().HasKey(known => new { known.AccountId, known.Date });
         builder.Entity<BudgetDates>().HasIndex(dates => new { dates.AccountId, dates.Start }).IsUnique();
 
@@ -112,6 +115,8 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
         {
             var isPart = key.DeclaringEntityType.ClrType == typeof(BudgetDates)
                 || key.DeclaringEntityType.ClrType == typeof(KnownBalance)
+                || key.DeclaringEntityType.ClrType == typeof(InvestmentPlan)
+                || key.DeclaringEntityType.ClrType == typeof(InvestmentLoan)
                 || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
                 || (key.DeclaringEntityType.ClrType == typeof(FundCategory) && key.PrincipalEntityType.ClrType == typeof(RecurringItem))

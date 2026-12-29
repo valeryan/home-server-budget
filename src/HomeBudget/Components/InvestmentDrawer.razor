@@ -1,0 +1,133 @@
+@* What goes into an investment account and what to expect of it. *@
+@inherits SetupPage
+@inject BudgetChanges Changes
+
+<Drawer Title="What goes in" Subtitle="@Account.Name" OnClose="OnClose">
+    <form class="col" @onsubmit="SaveAsync">
+        <div class="fd"><label for="often">Money goes in</label>
+            <select id="often" class="in" @bind="often">@foreach (var choice in new[] { Repeats.Weekly, Repeats.EveryTwoWeeks, Repeats.TwiceAMonth, Repeats.EveryFourWeeks, Repeats.Monthly, Repeats.Yearly }) { <option value="@choice">@Show.Label(choice)</option> }</select></div>
+        <fieldset>
+            <legend>You</legend>
+            <Choice Label="How you put money in" T="bool" @bind-Value="isShare" Options="@([(false, "An amount"), (true, "A percentage of pay")])" />
+            @if (isShare)
+            {
+                <div class="two">
+                    <div class="fd"><label for="pay">One paycheck, before anything is taken out</label><MoneyInput Id="pay" @bind-Value="pay" /></div>
+                    <div class="fd"><label for="share">You put in, %</label><input id="share" class="in num" type="number" min="0" max="100" step="0.01" @bind="percent" /></div>
+                </div>
+            }
+            else
+            {
+                <div class="fd"><label for="yours">You put in each time</label><MoneyInput Id="yours" @bind-Value="amount" /></div>
+            }
+        </fieldset>
+        <fieldset>
+            <legend>Your employer</legend>
+            @if (isShare)
+            {
+                <div class="two">
+                    <div class="fd"><label for="match">Adds this much of yours, %</label><input id="match" class="in num" type="number" min="0" max="1000" step="0.01" placeholder="No match" @bind="matchRate" /></div>
+                    <div class="fd"><label for="upto">Up to this much of your pay, %</label><input id="upto" class="in num" type="number" min="0" max="100" step="0.01" @bind="matchUpTo" /></div>
+                </div>
+                <p class="sm mut">For "half of what you put in, up to 6% of your pay", enter 50 and 6.</p>
+            }
+            <div class="fd"><label for="employer">@(isShare ? "Also puts in each time, whatever you do (optional)" : "Puts in each time (optional)")</label><MoneyInput Id="employer" @bind-Value="employer" /></div>
+        </fieldset>
+        @if (Lately > 0 && !IsHsa) { <p class="sm mut">The bank sends one amount for both of you. The app splits it using what you enter here.</p> }
+        @if (Lately > 0) { <p class="sm mut">Lately about @Lately.ToString("C0") a month went in, yours and your employer's together.</p> }
+        <div class="fd"><label for="spends">@(IsHsa ? "Usually spent on medical costs each month" : "Usually taken out each month") (optional)</label><MoneyInput Id="spends" @bind-Value="spends" /></div>
+        @if (Account.Type == AccountType.Retirement)
+        {
+            <fieldset>
+                <legend>Loans you took from it (optional)</legend>
+                @foreach (var loan in loans)
+                {
+                    <div class="fund" @key="loan">
+                        <div class="fd"><label for="@($"name{loan.Key}")">Name</label><input id="@($"name{loan.Key}")" class="in" maxlength="100" @bind="loan.Name" /></div>
+                        <div class="two">
+                            <div class="fd"><label for="@($"owed{loan.Key}")">Still owed</label><MoneyInput Id="@($"owed{loan.Key}")" @bind-Value="loan.Owed" /></div>
+                            <div class="fd"><label for="@($"on{loan.Key}")">At the end of</label><input id="@($"on{loan.Key}")" class="in" type="date" @bind="loan.OwedOn" /></div>
+                            <div class="fd"><label for="@($"pays{loan.Key}")">Paid back each time</label><MoneyInput Id="@($"pays{loan.Key}")" @bind-Value="loan.Payment" /></div>
+                            <div class="fd"><label for="@($"rate{loan.Key}")">Yearly interest, %</label><input id="@($"rate{loan.Key}")" class="in num" type="number" min="0" max="100" step="0.01" @bind="loan.Rate" /></div>
+                        </div>
+                        <button type="button" class="lnk" @onclick="() => loans.Remove(loan)"><Icon Name="x" />Remove @loan.Name</button>
+                    </div>
+                }
+                <button type="button" class="sec" @onclick="AddLoan"><Icon Name="plus" />Add a loan</button>
+                <p class="sm mut">The bank doesn't send these. Repayments go back into the account, so they aren't counted as new money or growth.</p>
+            </fieldset>
+        }
+        <fieldset>
+            <legend>Looking ahead</legend>
+            <div class="two">
+                <div class="fd"><label for="until">Until the end of</label><input id="until" class="in num" type="number" min="@(Clock.Today.Year + 1)" max="@(Clock.Today.Year + InvestmentPlan.MostYears)" step="1" @bind="until" /></div>
+                <div class="fd"><label for="growth">Yearly growth, %</label><input id="growth" class="in num" type="number" min="0" max="20" step="0.01" @bind="growth" /></div>
+            </div>
+            <p class="sm mut">Growth is on top of rising prices. It's your guess, and nobody knows what markets will do.</p>
+            <div class="fd"><label for="invested">How much of it is in funds, %</label><input id="invested" class="in num" type="number" min="0" max="100" step="0.01" @bind="invested" /></div>
+            <p class="sm mut">The rest is cash, which isn't counted as growing.@(IsHsa ? " Many HSAs keep everything in cash until you invest it, so check yours." : "")</p>
+        </fieldset>
+        <Notice Problem="@Problem" />
+        <div class="act"><button type="submit" class="pri" disabled="@IsSaving">Save</button></div>
+        <p class="sm mut">None of this changes your budgets.</p>
+    </form>
+</Drawer>
+
+@code {
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+
+    /// <summary>What the bank says went in each month.</summary>
+    [Parameter] public decimal Lately { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnDone { get; set; }
+
+    private Repeats often;
+    private bool isShare;
+    private decimal? pay, percent, amount, employer, matchRate, matchUpTo, spends, growth, invested;
+    private int? until;
+
+    /// <summary>A loan while it's being typed in.</summary>
+    private class Loan
+    {
+        public required int Key { get; init; }
+        public string? Name { get; set; }
+        public decimal? Owed { get; set; }
+        public DateOnly OwedOn { get; set; }
+        public decimal? Payment { get; set; }
+        public decimal? Rate { get; set; }
+    }
+
+    private readonly List<Loan> loans = [];
+    private int nextLoan = 1;
+
+    private void AddLoan() => loans.Add(new Loan { Key = nextLoan, Name = $"Loan {nextLoan++}", OwedOn = Clock.Today });
+
+    private bool IsHsa => Account.Type == AccountType.HealthSavings;
+
+    protected override void OnInitialized()
+    {
+        var plan = InvestmentPlan.Of(Account, Clock.Today);
+        (often, isShare, pay, percent, matchRate, matchUpTo) = (plan.Often, Account.Investment is null ? Account.Type == AccountType.Retirement : plan.IsShareOfPay, plan.Pay, plan.Percent, plan.MatchRate, plan.MatchUpTo);
+        foreach (var loan in plan.Loans) loans.Add(new Loan { Key = nextLoan++, Name = loan.Name, Owed = loan.Owed, OwedOn = loan.OwedOn, Payment = loan.Payment, Rate = loan.InterestRate });
+        static decimal? Some(decimal value) => value == 0 ? null : value;
+        (amount, employer, spends, growth, invested, until) = (Some(plan.Amount), Some(plan.Employer), Some(plan.Spends), plan.Growth, plan.Invested, plan.Until);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!await TryAsync(() =>
+        {
+            if (isShare && (pay is null || percent is null)) throw new SetupProblem("Enter your pay and the percentage you put in, or choose An amount.");
+            return Store.SaveInvestmentAsync(new InvestmentPlan
+            {
+                AccountId = Account.Id, Often = often, Amount = isShare ? 0 : amount ?? 0, Employer = employer ?? 0, Spends = spends ?? 0,
+                Pay = isShare ? pay : null, Percent = isShare ? percent : null, MatchRate = isShare ? matchRate : null, MatchUpTo = isShare ? matchUpTo : null,
+                Growth = growth ?? throw new SetupProblem("Enter the yearly growth you expect."), Invested = invested ?? throw new SetupProblem("Enter how much of it is in funds."),
+                Until = until ?? 0,
+                Loans = Account.Type != AccountType.Retirement ? [] : [.. loans.Select(loan => new InvestmentLoan { AccountId = Account.Id, Name = loan.Name ?? "", Owed = loan.Owed ?? 0, OwedOn = loan.OwedOn, Payment = loan.Payment ?? 0, InterestRate = loan.Rate ?? 0 })],
+            }, Clock.Today);
+        })) return;
+        Changes.Announce();
+        await OnDone.InvokeAsync();
+    }
+}

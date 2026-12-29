@@ -1,8 +1,8 @@
-@* Up to three lines on one scale. The numbers it draws are always also given in words next to it. *@
+@* A few lines on one scale. The numbers it draws are always also given in words next to it. *@
 <div class="chart @Class" style="height:@(Height)px" role="@(Marks.Count > 0 ? "group" : "img")" aria-label="@Label">
     @foreach (var level in marks)
     {
-        <div class="gl @(level == 0 ? "z" : "")" style="top:@Y(level)%"><span>@level.ToString("C0")</span></div>
+        <div class="gl @(level == 0 ? "z" : "")" style="top:@Y(level)%"><span>@Scale(level)</span></div>
     }
     <svg class="plot" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         @if (Main.Count > 1)
@@ -12,6 +12,10 @@
         @if (Plan.Count > 1)
         {
             <path d="@Path(Plan, 0)" class="plan"></path>
+        }
+        @foreach (var side in Range)
+        {
+            <path d="@Path(side, 0)" class="side"></path>
         }
         @if (Main.Count > 1)
         {
@@ -64,6 +68,9 @@
     [Parameter] public IReadOnlyList<decimal> Main { get; set; } = [];
     [Parameter] public IReadOnlyList<decimal> Plan { get; set; } = [];
 
+    /// <summary>How far below and above the main line it could be.</summary>
+    [Parameter] public IReadOnlyList<IReadOnlyList<decimal>> Range { get; set; } = [];
+
     /// <summary>Where the main line is headed from its last step.</summary>
     [Parameter] public IReadOnlyList<decimal> Ahead { get; set; } = [];
 
@@ -94,15 +101,19 @@
 
     protected override void OnParametersSet()
     {
-        var all = Main.Concat(Plan).Concat(Ahead).DefaultIfEmpty(0).ToList();
+        var all = Main.Concat(Plan).Concat(Ahead).Concat(Range.SelectMany(side => side)).DefaultIfEmpty(0).ToList();
         if (FromZero) all.Add(0);
         var (min, max) = (all.Min(), all.Max());
-        var step = new decimal[] { 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000 }.First(size => (max - min) / size <= 3 || size == 100000);
+        var step = new decimal[] { 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2500000, 5000000, 10000000 }.First(size => (max - min) / size <= 3 || size == 10000000);
         low = Math.Floor(min / step) * step;
         high = Math.Max(low + step, Math.Ceiling(max / step) * step);
         marks = [];
         for (var mark = low; mark <= high; mark += step) marks.Add(mark);
     }
+
+    /// <summary>Millions are shortened, or they wouldn't fit next to the chart on a phone.</summary>
+    private string Scale(decimal level) => high < 1_000_000 || level == 0 ? level.ToString("C0")
+        : Math.Abs(level) >= 1_000_000 ? $"{(level < 0 ? "-" : "")}${Math.Abs(level) / 1_000_000:0.##}M" : $"{(level < 0 ? "-" : "")}${Math.Abs(level) / 1000:0}k";
 
     private string X(int at) => Number(Steps == 0 ? 0 : 100m * at / Steps);
     private string Y(decimal value) => Number(100 - (value - low) / (high - low) * 100);

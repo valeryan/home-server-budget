@@ -101,6 +101,20 @@ it was taken. The same AI reads it in the background, and nothing is saved from 
 - **Misreads show up as a total that's off.** A split can't be saved until it adds up to the amount.
 - **Photos are kept in the database,** so every backup has them.
 
+## Investments
+
+A 401k, IRA or HSA is an investment account. It has no budget, because what comes out of a paycheck never reaches checking.
+
+- **The bank sends one amount** for what you and your employer put in. The app splits it by what someone entered as their
+  share of pay and the match (`InvestmentPlan`).
+- **Loans from a 401k aren't sent at all**, so people type them in. Repayments go back into the account and count as neither
+  new money nor growth.
+- **The words decide what moved**, not the sign (`InvestmentActivity`). Fidelity sends contributions as money going out.
+- **Forecasts are in today's dollars** (`Growth`). The yearly growth is a person's guess on top of rising prices, and cash
+  doesn't grow. An HSA counts as all cash until someone says how much of it is in funds.
+- **"Debt or 401k?"** (`SpareMoney`) compares two ways that spend the same each month. Taxes and the yearly legal limits
+  aren't in it.
+
 ## AI suggestions
 
 Setup, Setup guide builds a first budget from the bank's history. Later, whatever no rule sorts gets a suggestion

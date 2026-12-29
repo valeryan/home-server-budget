@@ -43,7 +43,7 @@
     {
         <section class="card">
             <div class="ch"><h2>@(IsGuide ? "Choose what to use" : "Its accounts")</h2>@if (!IsGuide) { <p class="mut">@found.Count(a => a.IsUsed) in use, @found.Count(a => a is { IsUsed: false, IsMissing: false }) not used</p> }</div>
-            <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
+            <p><b>Budget</b> plans the money in it. <b>Payoff</b> shows when a debt will be gone. <b>Growth</b> shows what a 401k or HSA could become. <b>Balance only</b> just shows the amount. Include every account that money moves between.</p>
             <ul class="uses">
                 @foreach (var bank in found.Where(a => !a.IsMissing || a.IsUsed))
                 {
@@ -53,7 +53,7 @@
                         <span class="who"><span><b>@(ours is null || ours.Name == bank.Name ? bank.ShortName : ours.Name)</b>@if (ours is not null) { <button type="button" class="ed1" aria-label="Edit @ours.Name" @onclick="() => editing = ours"><Icon Name="pencil" /></button> }</span>
                             <span class="sm mut">@Show.Label(ours?.Type ?? bank.LikelyType)@(bank.LastDigits is { } digits ? $" ending in {digits}" : "")@(ours?.InterestRate is { } rate ? $", {rate:0.###}%" : "")</span>
                             @if (bank.IsMissing) { <span class="sm amb">The bank isn't sending this one now.</span> }
-                            else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse)}")</span> }
+                            else if (ours is null && bank.Account is null) { <span class="sm mut">@(Match(bank) is { } same ? $"Carries on as {same}" : $"Suggested: {Show.Label(bank.LikelyUse, bank.LikelyType)}")</span> }
                             else if (NeedsDates(ours)) { @DatesFor(ours!) }
                             else if (ours is not null) { @ChangeDates(ours) }
                         </span>

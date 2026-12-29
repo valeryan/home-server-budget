@@ -3,7 +3,7 @@
     @foreach (var choice in Choices)
     {
         <button type="button" class="@(choice == Value ? choice is null ? "on" : "on yes" : "")" aria-pressed="@(choice == Value ? "true" : "false")" disabled="@Disabled"
-                @onclick="() => choice == Value ? Task.CompletedTask : OnChoose.InvokeAsync(choice)">@(choice is { } use ? Show.Label(use) : "Not used")</button>
+                @onclick="() => choice == Value ? Task.CompletedTask : OnChoose.InvokeAsync(choice)">@(choice is { } use ? Show.Label(use, Type) : "Not used")</button>
     }
 </div>
 
@@ -24,7 +24,7 @@
         get
         {
             var usual = Account.IsDebtType(Type) ? AccountUse.Payoff : AccountUse.BalanceOnly;
-            yield return AccountUse.Budgeted;
+            if (!Account.IsInvestmentType(Type) || Value == AccountUse.Budgeted) yield return AccountUse.Budgeted;
             yield return usual;
             if (Value is { } other && other != AccountUse.Budgeted && other != usual) yield return other;
             if (CanBeUnused) yield return null;

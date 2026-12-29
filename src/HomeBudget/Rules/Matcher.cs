@@ -18,7 +18,7 @@ public class Matcher(SpendingData data)
     public void Run()
     {
         var open = data.Bank.Where(b => b is { IsPending: false, TransactionId: null, Transaction: null, IsLeftToPeople: false }
-            && b.BankAccount.AccountId is not null).OrderBy(b => b.Date).ThenBy(b => b.Id).ToList();
+            && b.BankAccount.AccountId is not null && b.BankAccount.Account is not { IsInvestment: true }).OrderBy(b => b.Date).ThenBy(b => b.Id).ToList();
         foreach (var bank in open)
         {
             if (Pair(bank) || !SpendingData.IsForReview(bank)) continue;

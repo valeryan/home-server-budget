@@ -1,0 +1,90 @@
+@* Where spare money does more: paying debt sooner, or an investment account. *@
+@inject HomeClock Clock
+
+<section class="card" aria-labelledby="which">
+    <h2 id="which">Debt or @account.Name?</h2>
+    <p class="@(extra == 0 ? "mut" : "") under">@words</p>
+    @if (Accounts.Count > 1)
+    {
+        <Choice Label="Compare with" T="int" Value="account.Id" ValueChanged="Choose" Options="@([.. Accounts.Select(one => (one.Id, one.Name))])" />
+    }
+    <div class="cr gap"><label for="spare" class="lb">Spare money each month</label><span class="num big">@extra.ToString("C0")</span></div>
+    <input id="spare" class="rng" type="range" min="0" max="@DebtAhead.Most" step="@DebtAhead.Step" value="@extra.ToString("0", CultureInfo.InvariantCulture)" aria-valuetext="@extra.ToString("C0")"
+           @oninput="change => Try(decimal.Parse((string)change.Value!, CultureInfo.InvariantCulture))" />
+    @if (LeftOver >= DebtAhead.Step) { <p class="sm">Your plan leaves about <b>@LeftOver.ToString("C0")</b> a month. <button type="button" class="lnk" @onclick="() => Try(Math.Min(DebtAhead.Most, Math.Floor(LeftOver / DebtAhead.Step) * DebtAhead.Step))">Try all of it</button></p> }
+    @if (extra > 0)
+    {
+        <div class="g11 gap">
+            @foreach (var (title, one) in new[] { ("All of it toward debt", debt!), ($"All of it into {account.Name}", invest!) })
+            {
+                <div class="hint">
+                    <h3>@title</h3>
+                    <div class="eq">
+                        <div class="cr"><span>Debt-free by</span><span>@(one.DebtFree?.ToString("MMMM yyyy") ?? "Not with this plan")</span></div>
+                        <div class="cr"><span>@account.Name at the end of @plan.Until</span><span class="am">@one.Worth.ToString("C0")</span></div>
+                        @if (one.Owed > 0) { <div class="cr"><span>Still owed then</span><span class="am">-@one.Owed.ToString("C0")</span></div> }
+                        <div class="cr t"><span>Together</span><span class="am">@one.Total.ToString("C0")</span></div>
+                    </div>
+                </div>
+            }
+        </div>
+        @if (note is not null) { <p class="gap">@note</p> }
+        <p class="sm mut">In today's dollars, with prices rising @SpareMoney.Prices.ToString("0.#")% a year. Both ways spend the same each month: once the debt is gone, its payments go into @account.Name too. Paying debt saves its interest for certain, and growth is only a guess. Taxes aren't counted. Money for a 401k or HSA usually goes in before tax, which helps that side.</p>
+    }
+    @if (withoutRate.Count > 0) { <p class="sm amb">The interest rate is missing for @string.Join(", ", withoutRate.Select(one => one.Name)), so debt looks cheaper here than it is.</p> }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public DebtPlanner Planner { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyList<Account> Accounts { get; set; } = [];
+
+    /// <summary>Which debt gets the money first.</summary>
+    [Parameter] public DebtOrder Order { get; set; }
+    [Parameter] public decimal LeftOver { get; set; }
+
+    private Account account = null!;
+    private InvestmentPlan plan = null!;
+    private decimal extra;
+    private SpareOutcome? debt, invest;
+    private string words = "";
+    private string? note;
+    private List<Account> withoutRate = [];
+
+    protected override void OnParametersSet() =>
+        Work(Accounts.FirstOrDefault(one => one.Id == account?.Id) ?? Accounts.FirstOrDefault(one => one.Type == AccountType.Retirement) ?? Accounts[0]);
+
+    private void Choose(int id) => Work(Accounts.First(one => one.Id == id));
+
+    private void Try(decimal more)
+    {
+        extra = more;
+        Work(account);
+    }
+
+    private void Work(Account one)
+    {
+        account = one;
+        plan = InvestmentPlan.Of(one, Clock.Today);
+        withoutRate = [.. Planner.Debts.Where(owed => owed.InterestRate is null)];
+        (debt, invest, note) = (null, null, null);
+        if (extra == 0)
+        {
+            words = "Slide to see where a little extra does more.";
+            return;
+        }
+        var spare = new SpareMoney(Planner, plan, Data.BalanceNow(one, Clock.Today), Order);
+        (debt, invest) = (spare.ToDebt(extra), spare.ToAccount(extra));
+        var ahead = invest.Total - debt.Total;
+        // Too close to call next to everything that is only guessed here.
+        var isClose = Math.Abs(ahead) < 0.05m * extra * plan.MonthsFrom(Clock.Today);
+        if (isClose) words = "Both come out about the same, so the certain one, paying debt, is the safer choice.";
+        else words = $"{(ahead > 0 ? one.Name : "Paying debt first")} comes out about {Math.Abs(ahead):C0} ahead by the end of {plan.Until}.";
+
+        var cautious = spare.ToAccount(extra, -Growth.Spread).Total - spare.ToDebt(extra, -Growth.Spread).Total;
+        if (!isClose && ahead > 0 && cautious < 0) note = $"With {Growth.Spread:0} points less growth a year, paying debt first wins instead.";
+        var (_, now) = plan.Monthly();
+        var (_, more) = plan.Monthly(extra);
+        if (more - now >= 1) note = $"{(note is null ? "" : note + " ")}Your employer would add {more - now:C0} a month to it, and that's counted.";
+    }
+}

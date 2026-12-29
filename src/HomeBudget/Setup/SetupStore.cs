@@ -43,6 +43,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         var name = Clean(form.Name);
         if (form.Balance is not { } balance) throw new SetupProblem("Enter the balance as an amount, such as 1250.50.");
         CheckRate(form.InterestRate);
+        CheckUse(form.Type, form.Use);
         if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != id))
             throw new SetupProblem($"There is already an account called {name}.");
 
@@ -99,6 +100,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     {
         await using var db = await databases.CreateDbContextAsync();
         var account = await db.Accounts.FindAsync(id) ?? throw Gone();
+        CheckUse(account.Type, use);
         (account.Use, account.IsRetired) = (use, false);
         await db.SaveChangesAsync();
     }
@@ -113,6 +115,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         if (await db.Accounts.AnyAsync(a => a.Name == name && a.Id != id)) throw new SetupProblem($"There is already an account called {name}.");
         if (limit <= 0) throw new SetupProblem("Enter a credit limit above zero, or leave it empty.");
         var account = await db.Accounts.Include(a => a.BankAccount).SingleOrDefaultAsync(a => a.Id == id) ?? throw Gone();
+        CheckUse(type, account.Use);
         (account.Name, account.Type, account.InterestRate, account.CreditLimit) = (name, type, interestRate, limit);
         if (balance is { } now && !account.IsConnected)
         {
@@ -120,6 +123,40 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
             await KnownBalance.KeepAsync(db, account);
         }
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>Saves what goes into an investment account and what someone expects of it.</summary>
+    public async Task SaveInvestmentAsync(InvestmentPlan plan, DateOnly today)
+    {
+        if (new[] { plan.Pay, plan.Amount, plan.Employer, plan.Spends }.Any(amount => amount < 0)) throw new SetupProblem("Amounts can't be below zero.");
+        if (new[] { plan.Percent, plan.MatchUpTo, plan.Invested }.Any(percent => percent is < 0 or > 100)) throw new SetupProblem("Enter shares as a percentage between 0 and 100.");
+        if (plan.Percent is not null && plan.Pay is not > 0) throw new SetupProblem("Enter your pay before anything is taken out, so the percentage can be worked out.");
+        if (plan.MatchRate is null != plan.MatchUpTo is null) throw new SetupProblem("Enter both parts of the match, such as 50% of what you put in, up to 6% of your pay.");
+        if (plan.MatchRate is < 0 or > 1000) throw new SetupProblem("Enter how much your employer adds as a percentage, such as 50 or 100.");
+        if (plan.Growth is < 0 or > 20) throw new SetupProblem("Enter the yearly growth as a percentage between 0 and 20.");
+        foreach (var loan in plan.Loans)
+        {
+            loan.Name = Clean(loan.Name);
+            if (loan.Owed <= 0 || loan.Payment <= 0) throw new SetupProblem($"Enter what is owed on {loan.Name} and what you pay back each time.");
+            CheckRate(loan.InterestRate);
+            if (loan.OwedOn > today) throw new SetupProblem($"The day {loan.Name} was owed can't be in the future.");
+            if (LoanPayback.Of(loan, plan, today).PaidOff is null) throw new SetupProblem($"The payments on {loan.Name} don't cover its interest. Check the amounts.");
+        }
+        if (plan.Until <= today.Year || plan.Until > today.Year + InvestmentPlan.MostYears) throw new SetupProblem($"Choose a year from {today.Year + 1} to {today.Year + InvestmentPlan.MostYears}.");
+        await using var db = await databases.CreateDbContextAsync();
+        if (await db.Accounts.FindAsync(plan.AccountId) is not { IsInvestment: true }) throw Gone();
+        if (await db.InvestmentPlans.Include(one => one.Loans).SingleOrDefaultAsync(one => one.AccountId == plan.AccountId) is { } saved)
+        {
+            db.Entry(saved).CurrentValues.SetValues(plan);
+            saved.Loans = plan.Loans;
+        }
+        else db.InvestmentPlans.Add(plan);
+        await db.SaveChangesAsync();
+    }
+
+    private static void CheckUse(AccountType type, AccountUse use)
+    {
+        if (use == AccountUse.Budgeted && Account.IsInvestmentType(type)) throw new SetupProblem("An investment account can't have a budget. Choose Balance only, or another type.");
     }
 
     private static void CheckRate(decimal? rate)

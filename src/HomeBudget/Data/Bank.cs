@@ -65,7 +65,9 @@ public partial class BankAccount
 
     /// <summary>A guess from what the bank says, which people can change.</summary>
     public AccountType LikelyType =>
-        Card().IsMatch(Name) ? AccountType.CreditCard
+        HealthSavings().IsMatch(Name) ? AccountType.HealthSavings
+        : Retirement().IsMatch(Name) ? AccountType.Retirement
+        : Card().IsMatch(Name) ? AccountType.CreditCard
         : CreditLine().IsMatch(Name) ? AccountType.LineOfCredit
         : Balance < 0 && !Name.Contains("check", StringComparison.OrdinalIgnoreCase) && !Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Loan
         : Name.Contains("sav", StringComparison.OrdinalIgnoreCase) ? AccountType.Savings
@@ -75,12 +77,18 @@ public partial class BankAccount
     public AccountUse LikelyUse => LikelyType switch
     {
         AccountType.Checking => AccountUse.Budgeted,
-        AccountType.Savings => AccountUse.BalanceOnly,
+        AccountType.Savings or AccountType.Retirement or AccountType.HealthSavings or AccountType.Investment => AccountUse.BalanceOnly,
         _ => AccountUse.Payoff,
     };
 
     [GeneratedRegex(@"\s*\([Xx*•.\s-]*(?<end>\d{2,6})\)\s*$|\s+[Xx*•.]{2,}-?(?<end>\d{2,6})\s*$")]
     private static partial Regex HiddenNumber();
+
+    [GeneratedRegex(@"\b(hsa|health savings)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex HealthSavings();
+
+    [GeneratedRegex(@"\b(401\s?\(?k\)?|403\s?\(?b\)?|roth|ira|retirement)(?!\w)", RegexOptions.IgnoreCase)]
+    private static partial Regex Retirement();
 
     [GeneratedRegex(@"\b(card|visa|mastercard|amex)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Card();

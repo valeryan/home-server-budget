@@ -1,0 +1,125 @@
+@* One investment account: how it did, what goes in, and what it could become. *@
+@inject HomeClock Clock
+
+<div class="g21">
+    <section class="card" aria-labelledby="worth">
+        <h2 id="worth" class="lead">Worth now</h2>
+        <p class="num huge">@Show.Money(balance)</p>
+        @if (activity.Result is { } result)
+        {
+            <p class="@(result.Growth < 0 ? "amb" : "pos")">@(result.Growth < 0 ? "Lost" : "Grew") @Show.Money(Math.Abs(result.Growth)) since @Show.FullDay(result.Since)@(result.Yearly is { } yearly ? $", about {yearly:0.#}% a year" : "")</p>
+        }
+        @if (history.Count > 0)
+        {
+            <LineChart Label="@($"The balance over time. {Show.Money(history[0].Worth)} on {Show.Day(history[0].Day)}, {Show.Money(history[^1].Worth)} today.")" Height="180" Main="@([.. history.Select(point => point.Worth)])" Steps="history.Count - 1"
+                       Ticks="@([(0, Show.Day(history[0].Day)), (history.Count - 1, "Today")])" />
+        }
+        else { <p class="mut">How it really does shows up here once there's a week of balances.</p> }
+        @if (activity.Result is { } since)
+        {
+            <div class="eq">
+                @if (plan.YourShare is > 0 and < 1 and var share && since.PutIn > 0)
+                {
+                    <div class="cr"><span>You put in</span><span class="am">@Show.Money(since.PutIn * share)</span></div>
+                    <div class="cr"><span>Your employer put in</span><span class="am">@Show.Money(since.PutIn * (1 - share))</span></div>
+                }
+                else { <div class="cr"><span>Put in, by you and your employer</span><span class="am">@Show.Money(since.PutIn)</span></div> }
+                @if (since.PaidBack > 0) { <div class="cr"><span>Paid back on loans</span><span class="am">@Show.Money(since.PaidBack)</span></div> }
+                @if (since.TakenOut > 0) { <div class="cr"><span>Taken out</span><span class="am">@Show.Money(since.TakenOut)</span></div> }
+                <div class="cr"><span>Growth</span><span class="am">@Show.Money(since.Growth)</span></div>
+            </div>
+            <p class="sm mut">Growth is the change that isn't explained by a contribution, loan repayment or withdrawal from the bank@(Account.IsConnected ? "" : " or by you").@(since.PutIn == 0 ? " No contributions came through, so any there were are counted as growth." : "")</p>
+        }
+    </section>
+    <section class="card" aria-labelledby="become">
+        <h2 id="become" class="lead">Could grow to</h2>
+        <p class="num date">@growth.Expected[^1].ToString("C0")</p>
+        <p class="sm mut">By the end of @plan.Until, in today's dollars@(growth.HasRange ? $". Between {growth.Cautious[^1]:C0} and {growth.Strong[^1]:C0} if growth is {Growth.Spread:0} points lower or higher" : "").</p>
+        <a class="sec wide gap" href="forecast?grow=@Account.Id">Try putting in more</a>
+        <h2 class="later">What goes in</h2>
+        @if (Account.Investment is null)
+        {
+            <p class="amb">Not known yet, so only growth is counted.</p>
+            @if (activity.PutInLately > 0) { <p class="sm mut">Lately it was about @activity.PutInLately.ToString("C0") a month, yours and your employer's together.</p> }
+            <button type="button" class="pri gap" @onclick="() => isEditing = true"><Icon Name="plus" />Say what goes in</button>
+        }
+        else
+        {
+            var (yours, employer) = plan.Monthly();
+            <div class="eq">
+                <div class="cr"><span>You@(plan.IsShareOfPay ? $", {plan.Percent:0.##}% of pay" : "")</span><span class="am">@yours.ToString("C0") a month</span></div>
+                <div class="cr"><span>Your employer</span><span class="am">@employer.ToString("C0") a month</span></div>
+                @if (plan.Spends > 0) { <div class="cr"><span>@(Account.Type == AccountType.HealthSavings ? "Medical costs" : "Taken out")</span><span class="am">-@plan.Spends.ToString("C0") a month</span></div> }
+                <div class="cr"><span>Growth you expect</span><span>@plan.Growth.ToString("0.##")% a year above prices@(plan.Invested < 100 ? $", on the {plan.Invested:0.##}% in funds" : "")</span></div>
+            </div>
+            @if (activity.PutInLately > 0 && Math.Abs(activity.PutInLately - yours - employer) > (yours + employer) / 10)
+            {
+                <p class="sm amb">Lately about @activity.PutInLately.ToString("C0") a month really went in.</p>
+            }
+            <button type="button" class="lnk" @onclick="() => isEditing = true"><Icon Name="pencil" />Change</button>
+        }
+        @if (loans.Count > 0)
+        {
+            <h2 class="later">Borrowed from it</h2>
+            <div class="eq">
+                @foreach (var loan in loans)
+                {
+                    <div class="cr"><span><b>@loan.Loan.Name</b><br /><span class="sm mut">@(loan.Owed <= 0 ? "Paid off" : $"{Show.Money(loan.Loan.Payment)} each time, done about {loan.PaidOff:MMMM yyyy}")</span></span><span class="am">@Show.Money(loan.Owed)</span></div>
+                }
+            </div>
+            <p class="sm mut">About what is still owed, if every payment was made. Repayments go back into the account, so they're counted in what it could grow to.</p>
+        }
+        else if (activity.Moves.Any(move => move.Kind == InvestmentMoveKind.LoanPaidBack))
+        {
+            <p class="hint gap">Loan repayments are going in, but the bank doesn't send the loans. <button type="button" class="lnk txt" @onclick="() => isEditing = true">Add them</button> to see when they're paid off.</p>
+        }
+        <p class="sm mut">@Show.Label(Account.Type). Balance from @(Account.IsConnected ? "the bank" : "you"), @(Account.BalanceDate == Clock.Today ? "today" : Show.Day(Account.BalanceDate)).</p>
+    </section>
+</div>
+@if (activity.Moves.Count > 0)
+{
+    <section class="card" aria-labelledby="moves">
+        <h2 id="moves">Transactions</h2>
+        <ul class="rows">
+            @foreach (var move in activity.Moves.Take(isAll ? int.MaxValue : Few))
+            {
+                <li class="cr"><span><b>@move.Name</b><br /><span class="sm mut">@Show.Day(move.Date)@(move.Kind == InvestmentMoveKind.Other ? ", inside the account" : move.Kind == InvestmentMoveKind.PutIn && plan.YourShare is > 0 and < 1 and var part ? $", about {Show.Money(move.Amount * part)} from you and {Show.Money(move.Amount - decimal.Round(move.Amount * part, 2))} from your employer" : "")</span></span>
+                    <span class="am @(move.Kind is InvestmentMoveKind.PutIn or InvestmentMoveKind.LoanPaidBack ? "pos" : move.Kind == InvestmentMoveKind.Other ? "mut" : "")">@(move.Kind switch { InvestmentMoveKind.PutIn or InvestmentMoveKind.LoanPaidBack => "+", InvestmentMoveKind.TakenOut => "-", _ => "" })@Show.Money(move.Amount)</span></li>
+            }
+        </ul>
+        @if (activity.Moves.Count > Few) { <button type="button" class="lnk" @onclick="() => isAll = !isAll">@(isAll ? "Show fewer" : $"Show all {activity.Moves.Count}")</button> }
+    </section>
+}
+@if (isEditing) { <InvestmentDrawer Account="Account" Lately="activity.PutInLately" OnClose="() => { isEditing = false; }" OnDone="DoneAsync" /> }
+
+@code {
+    private const int Few = 10;
+
+    [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
+    [Parameter, EditorRequired] public Account Account { get; set; } = null!;
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private bool isEditing, isAll;
+    private decimal balance;
+    private InvestmentActivity activity = null!;
+    private InvestmentPlan plan = null!;
+    private Growth growth = null!;
+    private IReadOnlyList<LoanPayback> loans = [];
+    private IReadOnlyList<(DateOnly Day, decimal Worth)> history = [];
+
+    protected override void OnParametersSet()
+    {
+        balance = Data.BalanceNow(Account, Clock.Today);
+        activity = new InvestmentActivity(Data, Account, Clock.Today);
+        plan = InvestmentPlan.Of(Account, Clock.Today);
+        growth = Growth.Of(plan, balance, Clock.Today);
+        loans = LoanPayback.All(plan, Clock.Today);
+        history = InvestmentActivity.History(Account, Clock.Today);
+    }
+
+    private Task DoneAsync()
+    {
+        isEditing = false;
+        return OnSaved.InvokeAsync();
+    }
+}

@@ -283,6 +283,11 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     [InlineData("Rainy Day Savings", 5, "Rainy Day Savings", null, AccountType.Savings)]
     [InlineData("2018 Truck", -5, "2018 Truck", null, AccountType.Loan)]
     [InlineData("Travel Rewards Card (9999)", -5, "Travel Rewards Card", "9999", AccountType.CreditCard)]
+    [InlineData("ACME 401(K) PLAN", 5, "ACME 401(K) PLAN", null, AccountType.Retirement)]
+    [InlineData("Acme 401k Savings Plan (1234)", 5, "Acme 401k Savings Plan", "1234", AccountType.Retirement)]
+    [InlineData("Roth IRA", 5, "Roth IRA", null, AccountType.Retirement)]
+    [InlineData("Health Savings Account", 5, "Health Savings Account", null, AccountType.HealthSavings)]
+    [InlineData("Miracle Checking", 5, "Miracle Checking", null, AccountType.Checking)]
     [InlineData("Rewards Visa", 0, "Rewards Visa", null, AccountType.CreditCard)]
     public void The_name_from_the_bank_says_what_an_account_is(string name, int balance, string brief, string? digits, AccountType type)
     {
