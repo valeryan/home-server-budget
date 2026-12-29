@@ -29,7 +29,8 @@ else if (loaded)
             }
             @if (kind is ItemKind.Income or ItemKind.Transfer)
             {
-                <div class="fd"><label for="to">@(kind == ItemKind.Income ? "Goes into" : "To account")</label>@AccountPicker("to", toId, id => toId = id)</div>
+                <div class="fd"><label for="to">@(kind == ItemKind.Income ? "Goes into" : "To account")</label>@AccountPicker("to", toId, id => toId = id)
+                    @if (kind == ItemKind.Transfer && accounts.Find(a => a.Id == toId) is { IsDebt: true } debt) { <span class="sm mut">A payment on @debt.Name. It's planned once and changes both balances.</span> }</div>
             }
             @if (kind is ItemKind.Bill or ItemKind.Income)
             {
@@ -175,7 +176,7 @@ else if (loaded)
     {
         ItemKind.SpendingFund => "Spending fund: money set aside each budget, such as for groceries",
         ItemKind.Income => "Income: money coming in",
-        ItemKind.Transfer => "Transfer: money moved between your accounts",
+        ItemKind.Transfer => "Payment or transfer: money moved to another of your accounts, such as a card payment",
         _ => "Recurring expense: paid each time it's due, such as rent",
     };
 

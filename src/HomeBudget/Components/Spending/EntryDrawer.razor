@@ -41,7 +41,7 @@
         {
             <div class="vs">
                 <div><span class="lb">Budgeted</span><div class="num">@Show.Money(budgeted)</div></div>
-                <div class="fd"><label for="amount">@(isInBank ? "The bank's amount" : type switch { MoneyType.Income => "What came in", MoneyType.Transfer => "What you moved", _ => "What it really was" })</label>
+                <div class="fd"><label for="amount">@(isInBank ? "The bank's amount" : type switch { MoneyType.Income => "What came in", MoneyType.Transfer when !IsPayment => "What you moved", _ => "What it really was" })</label>
                     @if (isInBank) { <div class="num">@Show.Money(amount ?? 0)</div> } else { <MoneyInput Id="amount" @bind-Value="amount" /> }</div>
                 @if (amount is { } real)
                 {
@@ -69,14 +69,15 @@
             {
                 <p class="amb sm">@(toId is null ? "We don't track where this went, so it counts as a regular expense." : "We don't track where this came from, so it counts as income.")</p>
             }
+            else if (IsPayment && link.Length == 0) { <p class="sm mut">A payment on @AccountName(toId). It isn't counted as spending.</p> }
         }
         else if (type == MoneyType.Transfer)
         {
-            <p>From <b>@AccountName(fromId)</b> to <b>@AccountName(toId)</b></p>
+            <p>@(IsPayment ? "Payment from" : "From") <b>@AccountName(fromId)</b> to <b>@AccountName(toId)</b></p>
         }
 
         <div class="two">
-            <div class="fd"><label for="date">@(Due is null ? "Date" : type switch { MoneyType.Income => "Received on", MoneyType.Transfer => "Moved on", _ => "Paid on" })</label><input id="date" class="in" type="date" @bind="date" /></div>
+            <div class="fd"><label for="date">@(Due is null ? "Date" : type switch { MoneyType.Income => "Received on", MoneyType.Transfer when !IsPayment => "Moved on", _ => "Paid on" })</label><input id="date" class="in" type="date" @bind="date" /></div>
             @if (!IsTransfer)
             {
                 <div class="fd">
@@ -95,7 +96,7 @@
                 <div class="fd">
                     <label for="link">@(IsTransfer ? "Counts toward (optional)" : type == MoneyType.Income ? "Recurring item (optional)" : "Recurring item or fund")</label>
                     <select id="link" class="in" value="@link" @onchange="change => ChangeLink((string?)change.Value ?? string.Empty)">
-                        <option value="">@(IsTransfer ? "Nothing, just moving money" : "None")</option>
+                        <option value="">@(IsTransfer ? IsPayment ? "Nothing, just a payment" : "Nothing, just moving money" : "None")</option>
                         @if (funds.Count > 0) { <optgroup label="@(type == MoneyType.Income ? "Give back to a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
                         @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)@(IsElsewhere(one) ? $", planned from {one.Item.FromAccount?.Name}" : "")</option> }</optgroup> }
                     </select>
@@ -241,7 +242,7 @@
     [Parameter] public EventCallback OnPlan { get; set; }
     [Parameter] public EventCallback<(string Message, Undo Undo)> OnDone { get; set; }
 
-    private static readonly (MoneyType, string)[] Types = [(MoneyType.Expense, "Expense"), (MoneyType.Income, "Income"), (MoneyType.Transfer, "Transfer")];
+    private static readonly (MoneyType, string)[] Types = [(MoneyType.Expense, "Expense"), (MoneyType.Income, "Income"), (MoneyType.Transfer, "Payment or transfer")];
 
     private string title = "", subtitle = "";
     private string? problem;
@@ -269,8 +270,9 @@
     private RulePreview? preview;
 
     private bool IsTransfer => type == MoneyType.Transfer && fromId is not null && toId is not null;
+    private bool IsPayment => IsTransfer && Data.Accounts.Find(a => a.Id == toId)?.IsDebt == true;
     private bool CanBeRule => linked is not null && lines is null && !(chosen?.Item is { FromAccountId: { } on } && on != fromId);
-    private string Done => type switch { MoneyType.Income => "received", MoneyType.Transfer => "moved", _ => "paid" };
+    private string Done => type switch { MoneyType.Income => "received", MoneyType.Transfer when !IsPayment => "moved", _ => "paid" };
     private Occurrence? chosen => Due ?? due.Find(one => Key(one) == link);
     private decimal? planned => chosen?.Amount;
     private decimal Missing => (amount ?? 0) - (lines?.Sum(line => line.Price ?? 0) ?? 0) - (tax ?? 0);
@@ -346,7 +348,7 @@
         await PreviewAsync();
     }
 
-    private string Name(Transaction t) => t.RecurringItem?.Name ?? (t.IsTransfer ? $"Transfer to {t.ToAccount?.Name}" : t.Payee?.Name) ?? t.BankTransactions.FirstOrDefault()?.Description ?? "No payee";
+    private string Name(Transaction t) => t.RecurringItem?.Name ?? (t.IsTransfer ? Show.MoveTo(t.ToAccount) : t.Payee?.Name) ?? t.BankTransactions.FirstOrDefault()?.Description ?? "No payee";
     private string? AccountName(int? id) => Data.Accounts.Find(a => a.Id == id)?.Name;
     private bool IsElsewhere(Occurrence one) => one.Item.FromAccountId is { } on && on != fromId;
     private static string Key(Occurrence one) => $"o{one.Item.Id}:{one.Scheduled:yyyy-MM-dd}";

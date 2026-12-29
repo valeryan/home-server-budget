@@ -16,7 +16,7 @@
                 <div>@(view.IsNow ? "So far" : Show.Day(view.Period.Start))<b>@(net > 0 ? "+" : net < 0 ? "-" : "")@Math.Abs(net).ToString("C0")</b><span class="vh">, @Show.Money(view.Income) in and @Show.Money(view.Expenses) out</span></div>
             }
         </div>
-        <p class="sm mut">The amount under each date is money in minus money out, including transfers.</p>
+        <p class="sm mut">The amount under each date is money in minus money out, including debt payments and transfers.</p>
 </section>
 }
 

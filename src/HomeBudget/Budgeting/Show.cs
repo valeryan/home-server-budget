@@ -56,6 +56,9 @@ public static class Show
         _ => "wallet",
     };
 
+    /// <summary>What money moving to one of your accounts is called. Into a debt it's a payment, at whichever bank.</summary>
+    public static string MoveTo(Account? to) => $"{(to?.IsDebt == true ? "Payment" : "Transfer")} to {to?.Name}";
+
     /// <summary>Reads an amount as someone would type it, such as "$1,250.5". Null if it isn't one, or has part of a cent.</summary>
     public static decimal? ReadMoney(string? text) =>
         decimal.TryParse(text, NumberStyles.Currency & ~NumberStyles.AllowParentheses, CultureInfo.GetCultureInfo("en-US"), out var amount)

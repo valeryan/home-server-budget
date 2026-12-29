@@ -79,7 +79,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
             ItemKind.SpendingFund => throw new SetupProblem("A spending fund isn't one payment. Choose it under \"Count it toward\" instead."),
             _ => form.Type,
         };
-        if (item is null && type == MoneyType.Transfer && form.OtherAccountId is null) throw new SetupProblem("Choose the account on the other side of the transfer.");
+        if (item is null && type == MoneyType.Transfer && form.OtherAccountId is null) throw new SetupProblem("Choose the account the money moves to or from.");
         var category = type == MoneyType.Transfer && form.SpendingFundId is null ? null : form.CategoryId ?? item?.CategoryId;
         if (form.SpendingFundId is { } fundId)
             category ??= (await db.RecurringItems.FindAsync(fundId) ?? throw Gone()).CategoryId;

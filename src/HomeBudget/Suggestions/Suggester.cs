@@ -31,6 +31,10 @@ public partial record Suggestion(
     public bool IsElsewhere => !Pattern.IsMoneyIn && Due is { Item.FromAccountId: { } planned } && planned != Pattern.Account.Id;
 
     /// <summary>Whether there is enough to save as it is.</summary>
+    /// <summary>For a transfer, where the money goes.</summary>
+    public Account? To => Type != MoneyType.Transfer ? null : Pattern.IsMoneyIn ? Pattern.Account : Other;
+    public bool IsPayment => To?.IsDebt == true;
+
     public bool IsComplete => Type == MoneyType.Transfer ? Other is not null : Category is not null;
 
     /// <summary>One receipt there can be for several funds, so it takes a person to say that it's all one thing.</summary>
@@ -78,7 +82,7 @@ public class Suggester
     public Suggestion For(Pattern pattern)
     {
         if (pattern.Other is { } other)
-            return new(pattern, SuggestedBy.Pattern, MoneyType.Transfer, $"{pattern.Reason} It looks like money moved between your accounts.", Other: other);
+            return new(pattern, SuggestedBy.Pattern, MoneyType.Transfer, $"{pattern.Reason} {((pattern.IsMoneyIn ? pattern.Account : other) is { IsDebt: true } debt ? $"It looks like a payment on {debt.Name}." : "It looks like money moved between your accounts.")}", Other: other);
 
         var type = pattern.IsMoneyIn ? MoneyType.Income : MoneyType.Expense;
         if (LastTime(pattern) is { } before)

@@ -33,6 +33,9 @@ public class RecurringItem
     public int? ToAccountId { get; set; }
     public Account? ToAccount { get; set; }
 
+    /// <summary>Money going into a debt pays it down. Between other accounts it's only moved.</summary>
+    public bool IsPayment => Kind == ItemKind.Transfer && ToAccount?.IsDebt == true;
+
     public int? CategoryId { get; set; }
     public Category? Category { get; set; }
 

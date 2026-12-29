@@ -754,6 +754,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         var data = await spending.LoadAsync();
         AccountView On(int id) => AccountView.On(data, data.Accounts.Single(a => a.Id == id), D("2026-12-28"), D("2026-12-28"))!;
         Assert.Equal((0m, 30m), (On(checking).Spent, On(card).Spent));
+        Assert.Equal((100m, "Payment to Card"), (On(checking).DebtPayments, On(checking).Lines.Single(line => line.Effect == -100).Name));
         Assert.Equal(-130, data.BalanceNow(data.Accounts.Single(a => a.Id == card), D("2026-12-28")));
     }
 

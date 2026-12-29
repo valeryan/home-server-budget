@@ -22,7 +22,7 @@
         <dl>
             @if (Suggestion.Type == MoneyType.Transfer)
             {
-                <div><dt>@(Suggestion.Pattern.IsMoneyIn ? "Transfer from" : "Transfer to")</dt><dd>@Suggestion.Other!.Name</dd></div>
+                <div><dt>@(Suggestion.IsPayment ? "Payment" : "Transfer") @(Suggestion.Pattern.IsMoneyIn ? "from" : "to")</dt><dd>@Suggestion.Other!.Name</dd></div>
             }
             else
             {

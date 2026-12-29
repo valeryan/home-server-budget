@@ -89,13 +89,14 @@ public class AccountView
             : t.RecurringItem is { } item ? t.IsTransfer ? Direction(t.FromAccountId, other) : t.Payee?.Name ?? Show.Schedule(item.TermsOn(t.Scheduled ?? t.Date).Schedule)
             : t.Lines.Count > 1 ? $"Split: {string.Join(", ", t.Lines.Select(l => l.SpendingFund?.Name ?? l.Category?.Name).OfType<string>().Distinct())}"
             : funds.Count > 0 ? $"Counts toward {funds[0]}"
+            : t.IsPayment ? "Pays down what you owe"
             : t.IsTransfer ? "Between your accounts"
             : t.FromAccountId is null ? "" : "Not in the budget";
         var name = t.RecurringItem?.Name
-            ?? (t.IsTransfer ? $"Transfer {char.ToLower(Direction(t.FromAccountId, other)[0])}{Direction(t.FromAccountId, other)[1..]}" : t.Payee?.Name)
+            ?? (t.IsTransfer ? $"{(t.IsPayment ? "Payment" : "Transfer")} {char.ToLower(Direction(t.FromAccountId, other)[0])}{Direction(t.FromAccountId, other)[1..]}" : t.Payee?.Name)
             ?? t.BankTransactions.FirstOrDefault()?.Description ?? t.Lines.FirstOrDefault()?.Category?.Name ?? "No payee";
         if (!isOverdue && t.RecurringItem is { FromAccount: { } planned } && t.FromAccountId == Account.Id && planned != Account) detail = $"Planned from {planned.Name}";
-        var category = t.Lines.Count > 1 ? "Split" : t.Lines.FirstOrDefault()?.Category?.Name ?? (t.IsTransfer ? "Transfer" : null);
+        var category = t.Lines.Count > 1 ? "Split" : t.Lines.FirstOrDefault()?.Category?.Name ?? (t.IsPayment ? "Payment" : t.IsTransfer ? "Transfer" : null);
 
         return new LedgerLine(t.Date, isOverdue ? LineState.NeedsReview : t.InBank(Account.Id) is not null ? LineState.Matched : LineState.Recorded,
             name, detail, category, t.Notes ?? occurrence?.Note, t.EffectOn(Account.Id), occurrence, line, t);
@@ -116,7 +117,7 @@ public class AccountView
         var detail = item.Kind == ItemKind.Transfer
             ? Direction(item.FromAccountId, item.FromAccountId == Account.Id ? item.ToAccount : item.FromAccount)
             : item.Payee?.Name ?? Show.Schedule(item.TermsOn(line.Scheduled).Schedule);
-        return new LedgerLine(date, LineState.ToRecord, item.Name, detail, item.Category?.Name ?? (item.Kind == ItemKind.Transfer ? "Transfer" : null),
+        return new LedgerLine(date, LineState.ToRecord, item.Name, detail, item.Category?.Name ?? (item.IsPayment ? "Payment" : item.Kind == ItemKind.Transfer ? "Transfer" : null),
             line.Note, null, new Occurrence(item, line.Scheduled, line.Date, line.Planned, line.Note), line);
     }
 
@@ -163,7 +164,12 @@ public class AccountView
     public decimal Spent => SpentBy(Period.End);
     public decimal PlannedSpending => Budget.Lines.Where(line => line.Item.Kind is ItemKind.Bill or ItemKind.SpendingFund).Sum(line => line.Planned);
 
-    /// <summary>Bills and transfers that still have to leave this account.</summary>
+    /// <summary>What went from here into a debt. One that counts toward a fund is in <see cref="Spent"/> already.</summary>
+    public decimal DebtPayments => -Effects(t => t.IsPayment && t.FromAccountId == Account.Id && t.Lines.Count == 0);
+    public decimal PlannedDebtPayments => Budget.Lines.Where(line => line.Item.IsPayment && line.Item.FromAccountId == Account.Id).Sum(line => line.Planned);
+    public bool HasDebtPayments => DebtPayments > 0 || PlannedDebtPayments > 0;
+
+    /// <summary>Bills, payments and transfers that still have to leave this account.</summary>
     public decimal StillToPay => Lines.Where(line => line.State == LineState.ToRecord && line.Line!.Item.FromAccountId == Account.Id).Sum(line => line.Line!.Remaining);
 
     public decimal LeftToSpend => Budget.IsOver ? 0 : Funds.Sum(line => line.Remaining);

@@ -190,4 +190,66 @@ public class OverviewTests
         Assert.Equal(1030, -data.Book.BalanceWas(loan, D("2027-01-09")));
         Assert.Empty(Payoff.History(Data([loan = Loan(1, null)], []), loan, D("2027-01-01")));
     }
+
+    /// <summary>Checking pays the line of credit, which pays the truck. Some goes back to checking too.</summary>
+    private static (SpendingData Data, RecurringItem LumpSum, RecurringItem Truck) Payments()
+    {
+        const int truckId = 9;
+        var accounts = new[] { Account(Checking, 1000, "2026-12-31", "2027-01-01"), Account(Heloc, -5000, "2026-12-31", "2027-01-01"), Account(truckId, -9000, "2026-12-31") };
+        (accounts[1].Type, accounts[2].Type) = (AccountType.LineOfCredit, AccountType.Loan);
+        (accounts[0].Name, accounts[1].Name, accounts[2].Name) = ("Everyday", "Credit line", "Truck");
+        RecurringItem Between(RecurringItem item, int from, int to)
+        {
+            (item.FromAccount, item.ToAccount) = (accounts.Single(a => a.Id == from), accounts.Single(a => a.Id == to));
+            return item;
+        }
+        var lumpSum = Between(Item(ItemKind.Transfer, 400, On(Repeats.Monthly, "2027-01-05"), Checking, Heloc), Checking, Heloc);
+        var truck = Between(Item(ItemKind.Transfer, 150, On(Repeats.Monthly, "2027-01-08"), Heloc, truckId), Heloc, truckId);
+        Transaction Moved(string date, decimal amount, int from, int to)
+        {
+            var moved = Move(date, amount, from, to);
+            (moved.FromAccount, moved.ToAccount) = (accounts.Single(a => a.Id == from), accounts.Single(a => a.Id == to));
+            return moved;
+        }
+        var data = Data(accounts, [lumpSum, truck], Moved("2027-01-03", 50, Checking, Heloc), Moved("2027-01-05", 400, Checking, Heloc).Settling(lumpSum, "2027-01-05"), Moved("2027-01-06", 30, Heloc, Checking));
+        return (data, lumpSum, truck);
+    }
+
+    [Fact]
+    public void Money_into_a_debt_is_a_payment_and_money_out_of_one_is_a_transfer()
+    {
+        var (data, lumpSum, truck) = Payments();
+        Assert.True(lumpSum.IsPayment);
+        Assert.True(truck.IsPayment);
+
+        var lines = View(data, "2027-01-07").Lines;
+        Assert.Equal([("Payment to Credit line", "Payment"), ("Payment to Credit line", "Payment"), ("Transfer from Credit line", "Transfer")], lines.Select(line => (line.Name, line.Category!)));
+
+        var debt = AccountView.On(data, data.Accounts[1], D("2027-01-07"), D("2027-01-07"))!;
+        Assert.Equal(["Payment from Everyday", "Transfer to Everyday"], debt.Lines.Where(line => line.Line is null).Select(line => line.Name));
+    }
+
+    [Fact]
+    public void Debt_payments_have_a_total_of_their_own_and_are_never_spending()
+    {
+        var (data, _, _) = Payments();
+        var view = View(data, "2027-01-07");
+        Assert.Equal((450m, 400m, 0m), (view.DebtPayments, view.PlannedDebtPayments, view.Spent));
+        Assert.Equal(450, view.Expenses);
+
+        // The line of credit pays the truck itself, and what comes into it is no payment of its own.
+        var debt = AccountView.On(data, data.Accounts[1], D("2027-01-07"), D("2027-01-07"))!;
+        Assert.Equal((0m, 150m, 30m), (debt.DebtPayments, debt.PlannedDebtPayments, debt.Expenses));
+
+        Assert.False(View(Budget().Data, "2027-01-07").HasDebtPayments);
+    }
+
+    [Fact]
+    public void A_payment_that_counts_toward_a_fund_is_only_counted_there()
+    {
+        var (data, _, _) = Payments();
+        data.Transactions[0].Lines = [new SplitLine { Amount = 50, Category = Food, CategoryId = Food.Id }];
+        var view = View(data, "2027-01-07");
+        Assert.Equal((400m, 50m), (view.DebtPayments, view.Spent));
+    }
 }

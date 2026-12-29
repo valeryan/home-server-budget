@@ -36,7 +36,7 @@
             {
                 var part = t.Lines.Where(line => line.SpendingFundId == Line.Item.Id).Sum(line => line.Amount);
                 <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(t)">
-                    <span class="grow"><b>@(t.Payee?.Name ?? (t.IsTransfer ? $"Transfer to {t.ToAccount?.Name}" : "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(part != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
+                    <span class="grow"><b>@(t.Payee?.Name ?? (t.IsTransfer ? Show.MoveTo(t.ToAccount) : "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(part != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
                     <span class="am @(t.EffectOn(View.Account.Id) > 0 ? "pos" : "")">@(t.EffectOn(View.Account.Id) > 0 ? "+" : "")@Show.Money(part)</span>
                 </button>
             }

@@ -95,7 +95,7 @@
 
     private static readonly (LineState State, string Text, string Look, string Tip)[] States =
     [
-        (LineState.ToRecord, "To record", "todo", "Bills, income and transfers nobody has recorded yet."),
+        (LineState.ToRecord, "To record", "todo", "Bills, income, payments and transfers nobody has recorded yet."),
         (LineState.NeedsReview, "Needs review", "need", "The bank has it but no rule matched it, or the bank never sent it."),
         (LineState.Recorded, "Recorded", "rec", "You entered it. The bank hasn't sent it yet."),
         (LineState.Pending, "Pending", "wait", "The bank hasn't finished these. They can still change."),

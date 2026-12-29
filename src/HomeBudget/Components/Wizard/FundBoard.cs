@@ -42,6 +42,7 @@ public class Place(string name, List<Draft> drafts)
     public string Name => name;
     public List<Draft> Drafts => drafts;
     public bool IsTransfer => drafts[0].IsTransfer;
+    public bool IsPayment => drafts[0].IsPayment;
     public int AccountId => drafts[0].Finding.Pattern.Account.Id;
     public int Times => drafts.Sum(draft => draft.Finding.Pattern.Seen.Count);
     public decimal Total => drafts.Sum(draft => draft.Finding.Pattern.Total);
@@ -248,7 +249,7 @@ public class FundBoard
         var category = place.IsTransfer ? null : fund!.Categories.Contains(draft.CategoryId ?? 0) ? draft.CategoryId : fund.Categories[0];
         return new Agreed(suggestion.Rule with
         {
-            Name = place.IsTransfer ? $"Transfer to {place.Name}" : draft.Payee, Payee = place.IsTransfer ? null : draft.Payee, CategoryId = category,
+            Name = place.IsTransfer ? Show.MoveTo(suggestion.To) : draft.Payee, Payee = place.IsTransfer ? null : draft.Payee, CategoryId = category,
             RecurringItemId = null, SpendingFundId = fund?.Item?.Id, OtherAccountId = suggestion.Other?.Id,
         }, Fund: fund is { Item: null } ? made[fund] : null, AlsoTexts: draft.Finding.Pattern.AlsoTexts);
     }))];

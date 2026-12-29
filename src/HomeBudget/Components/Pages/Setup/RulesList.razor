@@ -56,7 +56,7 @@
         };
         string?[] results =
         [
-            rule.Payee?.Name, rule.Type == MoneyType.Transfer ? rule.OtherAccount is { } other ? $"transfer with {other.Name}" : "transfer" : rule.Category?.Name,
+            rule.Payee?.Name, rule.Type == MoneyType.Transfer ? rule.OtherAccount is { } other ? $"{(other.IsDebt ? "payment or transfer" : "transfer")} with {other.Name}" : rule.RecurringItem?.IsPayment == true ? "payment" : "transfer" : rule.Category?.Name,
             rule.RecurringItem is { } item ? $"recorded as {item.Name}" : null, rule.SpendingFund is { } fund ? $"counts toward {fund.Name}" : null,
         ];
         return $"{rule.Contains}{amount}: {string.Join(", ", results.OfType<string>())}";

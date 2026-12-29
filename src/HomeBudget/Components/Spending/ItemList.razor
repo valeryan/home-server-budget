@@ -1,7 +1,7 @@
 @* The budget by recurring item, planned against real. *@
 @foreach (var (title, kind) in Groups)
 {
-    var lines = View.Budget.Lines.Where(line => line.Item.Kind == kind || kind == ItemKind.Bill && !View.Account.IsDebt && line.Item.Kind == ItemKind.Transfer).ToList();
+    var lines = View.Budget.Lines.Where(line => GroupOf(line.Item) == kind).ToList();
     if (lines.Count == 0) continue;
     lines = byName ? [.. lines.OrderBy(line => line.Item.Name)] : lines;
     <section class="card">
@@ -47,14 +47,17 @@
     private bool byName => ByName;
 
     private (string, ItemKind)[] Groups => View.Account.IsDebt
-        ? [("Bills and charges", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund), ("Payments", ItemKind.Transfer), ("Income", ItemKind.Income)]
+        ? [("Recurring", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund), ("Payments", ItemKind.Transfer), ("Income", ItemKind.Income)]
         : [("Income", ItemKind.Income), ("Recurring", ItemKind.Bill), ("Spending funds", ItemKind.SpendingFund)];
+
+    /// <summary>What goes out is listed together, payments on other debts too. Only what pays this debt is apart.</summary>
+    private ItemKind GroupOf(RecurringItem item) => item.Kind == ItemKind.Transfer && !(View.Account.IsDebt && item.ToAccountId == View.Account.Id) ? ItemKind.Bill : item.Kind;
 
     private static string Summary(ItemKind kind, List<BudgetLine> lines)
     {
         if (kind == ItemKind.SpendingFund) return $"{Show.Money(lines.Sum(line => line.Actual ?? 0))} of {Show.Money(lines.Sum(line => line.Planned))}";
         var left = lines.Count(line => line.Actual is null && line.Planned > 0);
-        return left == 0 ? "All done" : $"{left} of {lines.Count} still to {kind switch { ItemKind.Income => "come in", ItemKind.Transfer => "move", _ => "pay" }}";
+        return left == 0 ? "All done" : $"{left} of {lines.Count} still to {kind switch { ItemKind.Income => "come in", _ => "pay" }}";
     }
 
     private bool IsLate(BudgetLine line) => line.Item.Kind != ItemKind.SpendingFund && line.Actual is null && line.Planned > 0 && line.Date <= View.Today;
@@ -62,7 +65,7 @@
     private string Status(BudgetLine line)
     {
         if (line.Item.Kind == ItemKind.SpendingFund) return $"{(line.Actual > line.Planned ? $"{Show.Money(line.Actual.Value - line.Planned)} over" : $"{Show.Money(line.Remaining)} left")}";
-        if (line.Actual is not null) return line.Item.Kind switch { ItemKind.Income => "Received", ItemKind.Transfer => "Moved", _ => "Paid" };
+        if (line.Actual is not null) return line.Item.Kind switch { ItemKind.Income => "Received", ItemKind.Transfer when !line.Item.IsPayment => "Moved", _ => "Paid" };
         if (line.Planned == 0) return "Skipped this time";
         return line.Date == View.Today ? "Due today" : line.Date < View.Today ? $"Was due {Show.Day(line.Date)}" : $"Due {Show.Day(line.Date)}";
     }

@@ -58,6 +58,9 @@ public class Transaction
 
     public bool IsTransfer => FromAccountId is not null && ToAccountId is not null;
 
+    /// <summary>Money going into a debt pays it down. Between other accounts it's only moved.</summary>
+    public bool IsPayment => IsTransfer && ToAccount?.IsDebt == true;
+
     public BankTransaction? InBank(int accountId) => BankTransactions.Find(bank => bank.BankAccount.AccountId == accountId);
 
     /// <summary>Changes the amount and keeps the lines adding up to it, each with the share it had.</summary>

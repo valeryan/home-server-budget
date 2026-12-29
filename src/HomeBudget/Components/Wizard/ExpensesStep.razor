@@ -4,7 +4,7 @@
 @* Everything that goes out: what comes on a schedule, and what money is set aside for. *@
 <section class="card col">
     <div class="cr"><h2>Recurring</h2><button type="button" class="sec" @onclick="() => adding = ItemKind.Bill"><Icon Name="plus" />Add one</button></div>
-    <p>Anything on a schedule, from every week to once a year. The app checks what came at least 3 times on a steady schedule and looks like a bill or a transfer. Check the rest yourself if they belong here, or open one to change it.</p>
+    <p>Anything on a schedule, from every week to once a year. The app checks what came at least 3 times on a steady schedule and looks like a bill, a payment on a debt or a transfer. Check the rest yourself if they belong here, or open one to change it.</p>
     <p class="sm mut">The bank's history is only about 90 days, so add what comes less often yourself, such as car registration or a yearly membership.</p>
     <div>
         @foreach (var (item, draft, _) in rows)
@@ -29,7 +29,7 @@
             <ul class="rows">
                 @foreach (var one in totals) { <li class="cr" @key="one.CategoryId"><span><b>@board.NameOf(one.CategoryId)</b> <span class="sm mut">@(one.Count == 1 ? "1 expense" : $"{one.Count} expenses")</span></span><span class="am">@Show.Money(one.Amount)</span></li> }
             </ul>
-            <p class="sm mut">This money is planned already, so these don't need a fund too. Transfers aren't counted.</p>
+            <p class="sm mut">This money is planned already, so these don't need a fund too. Payments on your debts and transfers aren't counted.</p>
         </details>
     }
     @if (rows.Count == 0) { <p class="hint">Nothing regular showed up in the history yet.</p> }
@@ -65,7 +65,7 @@
                     <div class="chips">
                         @foreach (var place in fund.Places)
                         {
-                            <span class="chip @(place == open ? "on" : "")" @key="place.Drafts[0].Key"><button type="button" aria-expanded="@(place == open ? "true" : "false")" @onclick="() => Open(place)">@(place.IsTransfer ? $"Transfers to {place.Name}" : place.Name)</button><button type="button" aria-label="Take @place.Name out of @fund.Name" @onclick="() => Change(() => board.Move(place, null))"><Icon Name="x" /></button></span>
+                            <span class="chip @(place == open ? "on" : "")" @key="place.Drafts[0].Key"><button type="button" aria-expanded="@(place == open ? "true" : "false")" @onclick="() => Open(place)">@(place.IsTransfer ? $"{(place.IsPayment ? "Payments" : "Transfers")} to {place.Name}" : place.Name)</button><button type="button" aria-label="Take @place.Name out of @fund.Name" @onclick="() => Change(() => board.Move(place, null))"><Icon Name="x" /></button></span>
                         }
                         @AddPlace(fund)
                     </div>
@@ -118,17 +118,17 @@
         </ul>
     </section>
 }
-@if (board.Transfers.Any(place => place.Fund is null))
+@foreach (var group in board.Transfers.Where(place => place.Fund is null).GroupBy(place => place.IsPayment).OrderByDescending(group => group.Key))
 {
-    <section class="card col">
-        <h2>Moved between your accounts</h2>
-        <p>This isn't spending, so it doesn't come out of a fund unless you say so.</p>
+    <section class="card col" @key="group.Key">
+        <h2>@(group.Key ? "Payments on your debts" : "Moved between your accounts")</h2>
+        <p>@(group.Key ? "These have no steady schedule. Paying a debt isn't spending" : "This isn't spending"), so it doesn't come out of a fund unless you say so.</p>
         <ul class="rows">
-            @foreach (var place in board.Transfers.Where(place => place.Fund is null))
+            @foreach (var place in group)
             {
-                <li class="cr ask" @key="place.Drafts[0].Key"><span><b>Transfer to @place.Name</b><br /><span class="sm mut">@place.Drafts[0].Finding.Pattern.Reason</span></span>
-                    <select class="in addto" aria-label="What to do with transfers to @place.Name" value="@(place.IsJustMoved ? "moved" : "")" @onchange="change => Put(place, change.Value)">
-                        <option value="moved">Just moving money</option><option value="">Ask me each time</option>
+                <li class="cr ask" @key="place.Drafts[0].Key"><span><b>@Show.MoveTo(place.Drafts[0].Finding.Suggestion.To)</b><br /><span class="sm mut">@place.Drafts[0].Finding.Pattern.Reason</span></span>
+                    <select class="in addto" aria-label="What to do with @(group.Key ? "payments" : "transfers") to @place.Name" value="@(place.IsJustMoved ? "moved" : "")" @onchange="change => Put(place, change.Value)">
+                        <option value="moved">@(group.Key ? "Just a payment" : "Just moving money")</option><option value="">Ask me each time</option>
                         @foreach (var (fund, i) in board.Funds.Select((fund, i) => (fund, i)).Where(one => one.fund.IsKept && one.fund.AccountId == place.AccountId)) { <option value="@i">Count it toward @fund.Name</option> }
                         <option value="recurring">It's on a schedule</option>
                     </select></li>
@@ -154,7 +154,7 @@
 </div>
 
 @if (adding is { } kind) { <ItemDrawer Title="@(kind == ItemKind.SpendingFund ? "Add a spending fund" : "Add something recurring")" Kinds="@(kind == ItemKind.SpendingFund ? [kind] : [ItemKind.Bill, ItemKind.Transfer])" Average="Average" OnClose="() => { adding = null; }" OnDone="words => { (adding, Done) = (null, words); }" /> }
-@if (editing is not null) { <ItemDrawer @key="editing.Id" Title="@editing.Name" Subtitle="@Show.Label(editing.Kind)" Id="editing.Id" Kinds="[editing.Kind]" Average="Average" OnClose="() => { editing = null; }" OnDone="words => { (editing, Done) = (null, words); }" /> }
+@if (editing is not null) { <ItemDrawer @key="editing.Id" Title="@editing.Name" Subtitle="@(editing.IsPayment ? "Payment" : Show.Label(editing.Kind))" Id="editing.Id" Kinds="[editing.Kind]" Average="Average" OnClose="() => { editing = null; }" OnDone="words => { (editing, Done) = (null, words); }" /> }
 
 @code {
     [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
@@ -300,7 +300,8 @@
             if (funds > 0) parts.Add(Count(funds, "spending fund", "spending funds"));
             var words = parts.Count > 0 ? $"This creates {string.Join(" and ", parts)}." : "";
             if (SortedPlaces > 0) words += $" Purchases from {Count(SortedPlaces, "place", "places")} will be sorted automatically.";
-            if (board.Transfers.Any(place => place.IsSorted)) words += " Transfers between your accounts will be recognized.";
+            if (board.Transfers.Any(place => place is { IsSorted: true, IsPayment: true })) words += " Payments on your debts will be recognized.";
+            if (board.Transfers.Any(place => place is { IsSorted: true, IsPayment: false })) words += " Transfers between your accounts will be recognized.";
             return $"{words} Anything else waits for you on the Spending page.".Trim();
         }
     }

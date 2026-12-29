@@ -20,6 +20,6 @@
     private string Words => string.Join(". ", new[]
     {
         $"{Show.Label(terms.Schedule.Repeats)}{(Next is { } day ? $", next on {(day.Year == Today.Year || day < Today.AddMonths(6) ? Show.Day(day) : Show.FullDay(day))}" : "")}",
-        Item.Kind == ItemKind.Transfer ? $"Transfer to {Item.ToAccount?.Name}" : Item.Category?.Name, Account,
+        Item.Kind == ItemKind.Transfer ? Show.MoveTo(Item.ToAccount) : Item.Category?.Name, Account,
     }.OfType<string>()) + ".";
 }

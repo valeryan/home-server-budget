@@ -15,7 +15,7 @@
             <li>@Show.Day(one.Budget.Period.End)<span class="vh">, @Show.Money(one.Left) left</span>@if (one.Special is { } special) { <span class="amb">@special.Item.Name</span> }</li>
         }
     </ul>
-    <p class="sm mut">For @Account.Name, counting your planned income, bills, transfers and spending funds.@(HasNews ? " Reviewing what's new from the bank may change it." : "")</p>
+    <p class="sm mut">For @Account.Name, counting your planned income, bills, debt payments, transfers and spending funds.@(HasNews ? " Reviewing what's new from the bank may change it." : "")</p>
 </section>
 
 @code {

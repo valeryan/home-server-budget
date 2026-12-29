@@ -21,7 +21,7 @@
                 }
                 else if (Data.LooksLike(bank) is { } same)
                 {
-                    <p class="hint">You may have recorded this already: <b>@(same.RecurringItem?.Name ?? same.Payee?.Name ?? "a transfer")</b>, @Show.Money(same.Amount) on @Show.Day(same.Date).@(same.Amount != Math.Abs(bank.Amount) ? " The bank's amount would replace yours." : "")</p>
+                    <p class="hint">You may have recorded this already: <b>@(same.RecurringItem?.Name ?? same.Payee?.Name ?? Show.MoveTo(same.ToAccount))</b>, @Show.Money(same.Amount) on @Show.Day(same.Date).@(same.Amount != Math.Abs(bank.Amount) ? " The bank's amount would replace yours." : "")</p>
                     <div class="act">
                         <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSame.InvokeAsync((bank, same))">It's the same one</button>
                         <button type="button" class="sec" @onclick="() => OnOpen.InvokeAsync(line)">No, fill it in</button>

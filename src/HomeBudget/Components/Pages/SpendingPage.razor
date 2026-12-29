@@ -21,6 +21,8 @@ else if (view is not null)
 {
     var budget = view.Budget;
     var isDebt = view.Account.IsDebt;
+    // Paying a debt isn't spending, so it has its own total.
+    var (spent, toSpend) = (view.Expenses - view.DebtPayments, view.PlannedExpenses - view.PlannedDebtPayments);
     <PeriodHead View="view" OnGo="day => Go(day)" OnAdd="() => panel!.Add()" />
 
     <div class="row between">
@@ -51,14 +53,16 @@ else if (view is not null)
         @if (isDebt)
         {
             <section class="card tile"><span class="lb2">@(view.IsPast ? "Owed at the end" : view.IsNow ? "Owed now" : "Owed at the start")</span><span class="num">@Show.Money(-(view.IsPast ? budget.ExpectedLeft : view.IsNow ? view.Account.Balance : budget.StartingBalance))</span><span class="sm mut">@(view.Account.InterestRate is { } rate ? $"{rate:0.###}% interest" : "")</span></section>
-            <section class="card tile"><span class="lb2">Charges</span><span class="num neg">@Show.Money(view.Expenses)</span><span class="sm mut">of @Show.Money(view.PlannedExpenses) budgeted</span><Bar Value="view.Expenses" Of="view.PlannedExpenses" Color="over" /></section>
+            <section class="card tile"><span class="lb2">Charges</span><span class="num neg">@Show.Money(spent)</span><span class="sm mut">of @Show.Money(toSpend) budgeted</span><Bar Value="spent" Of="toSpend" Color="over" /></section>
+            @Payments
             <section class="card tile"><span class="lb2">Paid</span><span class="num pos">@Show.Money(view.Income)</span><span class="sm mut">@(view.PlannedIncome > 0 ? $"of {Show.Money(view.PlannedIncome)} planned" : "nothing due in this budget")</span><Bar Value="view.Income" Of="view.PlannedIncome" Color="full" /></section>
         }
         else
         {
             <section class="card tile"><span class="lb2">@(budget.IsOver ? "Left at the end" : $"Left on {Show.Day(view.Period.End)}")</span><span class="num @(budget.ExpectedLeft < 0 ? "neg" : "pos")">@Show.Money(budget.ExpectedLeft)</span><span class="sm mut">@(budget.IsOver ? "" : data.ToReview(view.Account) > 0 ? "if the rest goes to plan. Reviewing what's new may change it." : "if the rest goes to plan")</span></section>
             <section class="card tile"><span class="lb2">Income</span><span class="num pos">@Show.Money(view.Income)</span><span class="sm mut">of @Show.Money(view.PlannedIncome) planned</span><Bar Value="view.Income" Of="view.PlannedIncome" Color="full" /></section>
-            <section class="card tile"><span class="lb2">Expenses</span><span class="num neg">@Show.Money(view.Expenses)</span><span class="sm mut">of @Show.Money(view.PlannedExpenses) budgeted</span><Bar Value="view.Expenses" Of="view.PlannedExpenses" Color="over" /></section>
+            <section class="card tile"><span class="lb2">Expenses</span><span class="num neg">@Show.Money(spent)</span><span class="sm mut">of @Show.Money(toSpend) budgeted</span><Bar Value="spent" Of="toSpend" Color="over" /></section>
+            @Payments
         }
         <section class="card tile"><span class="lb2">Still to record</span><span class="num">@view.LeftToRecord</span><span class="sm mut">@(isDebt ? view.LeftToRecord == 0 ? "all done" : "bills and payments" : $"{(view.Income >= view.Expenses ? "+" : "-")}{Show.Money(Math.Abs(view.Income - view.Expenses))} net so far")</span></section>
     </div>
@@ -166,6 +170,11 @@ else if (view is not null)
         at = Clock.AtHome(at);
         return DateOnly.FromDateTime(at.DateTime) == Clock.Today ? $"at {at:h:mm tt}" : $"{at:MMM d} at {at:h:mm tt}";
     }
+
+    private RenderFragment Payments => __builder =>
+    {
+        if (view!.HasDebtPayments) { <section class="card tile"><span class="lb2">@(view.Account.IsDebt ? "Paid to other debts" : "Debt payments")</span><span class="num">@Show.Money(view.DebtPayments)</span><span class="sm mut">@(view.PlannedDebtPayments > 0 ? $"of {Show.Money(view.PlannedDebtPayments)} planned" : "none planned")</span><Bar Value="view.DebtPayments" Of="view.PlannedDebtPayments" Color="full" /></section> }
+    };
 
     private Task SameAsync((BankTransaction Bank, Transaction Transaction) pair) => panel!.RunAsync(async () => await Store.LinkAsync(pair.Bank.Id, pair.Transaction.Id), "Matched.");
 

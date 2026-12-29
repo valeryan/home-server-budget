@@ -184,7 +184,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         };
         if (form.Kind != ItemKind.Income && from is null) throw new SetupProblem("Choose the account it comes from.");
         if (form.Kind is ItemKind.Income or ItemKind.Transfer && to is null) throw new SetupProblem("Choose the account it goes to.");
-        if (from is not null && from == to) throw new SetupProblem("A transfer needs two different accounts.");
+        if (from is not null && from == to) throw new SetupProblem("A payment or transfer needs two different accounts.");
         if (form.Kind != ItemKind.Transfer && form.CategoryId is null) throw new SetupProblem("Choose a category.");
 
         if (form.Schedule.Repeats == Repeats.NoSchedule && form.Kind != ItemKind.Income) throw new SetupProblem("Choose how often it comes.");

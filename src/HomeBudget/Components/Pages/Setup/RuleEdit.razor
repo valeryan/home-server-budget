@@ -27,7 +27,7 @@ else if (loaded)
                 <select id="type" class="in" @bind="type" @bind:after="ChangeTypeAsync">
                     <option value="@MoneyType.Expense">Expense: money going out</option>
                     <option value="@MoneyType.Income">Income: money coming in</option>
-                    <option value="@MoneyType.Transfer">Transfer: money between your accounts</option>
+                    <option value="@MoneyType.Transfer">Payment or transfer: money between your accounts</option>
                 </select>
             </div>
             @if (preview is not null) { <RuleMatches Preview="preview" /> }

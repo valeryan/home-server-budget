@@ -24,7 +24,7 @@
     {
         <div class="open">
             <p class="sm mut">The bank says <b>@pattern.Last.Description</b>, @Show.Money(Math.Abs(pattern.Last.Amount)) on @Show.Day(pattern.Last.Date). @pattern.Reason</p>
-            @if (Draft.IsTransfer) { <p class="sm">This moves money from <b>@From</b> to <b>@To</b>. It's planned once and changes both balances, so there's nothing to set up on the other account.</p> }
+            @if (Draft.IsTransfer) { <p class="sm">@(Draft.IsPayment ? "This is a payment" : "This moves money") from <b>@From</b> to <b>@To</b>. It's planned once and changes both balances, so there's nothing to set up on the other account.</p> }
             @if (same.Count > 0)
             {
                 <div class="fd"><label for="@Id("item")">Is it one you already have?</label>

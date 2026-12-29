@@ -41,6 +41,8 @@ public class Draft
 
     public bool IsTransfer => Finding.Suggestion.Type == MoneyType.Transfer;
 
+    public bool IsPayment => Finding.Suggestion.IsPayment;
+
     /// <summary>Nothing left to choose.</summary>
     public bool IsComplete => ItemId is not null || IsTransfer || CategoryId is not null;
 
@@ -51,7 +53,7 @@ public class Draft
         Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Payee : null);
         Name = suggestion.Type switch
         {
-            MoneyType.Transfer => pattern.IsMoneyIn ? $"From {suggestion.Other!.Name}" : $"Transfer to {suggestion.Other!.Name}",
+            MoneyType.Transfer => pattern.IsMoneyIn && !suggestion.IsPayment ? $"From {suggestion.Other!.Name}" : Show.MoveTo(suggestion.To),
             MoneyType.Income when suggestion.Category is { } category => category.Name,
             _ => Payee,
         };

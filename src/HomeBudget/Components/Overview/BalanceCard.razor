@@ -14,7 +14,8 @@
         <div><span class="sm mut">@(View.IsNow ? "In the account now" : View.IsPast ? "Started with" : "Starts with")</span><span class="num">@Show.Money(View.IsNow ? View.BalanceNow : View.Budget.StartingBalance)</span><span class="sm mut">@Bank</span></div>
         <div><span class="sm mut">Money in</span><span class="num">@Show.Money(View.Income)</span><span class="sm mut">of @Show.Money(View.PlannedIncome)</span></div>
         <div><span class="sm mut">Spent</span><span class="num">@Show.Money(View.Spent)</span><span class="sm mut">of @Show.Money(View.PlannedSpending)</span></div>
-        <div><span class="sm mut">Still to pay</span><span class="num">@Show.Money(View.StillToPay)</span><span class="sm mut">bills and transfers</span></div>
+        @if (View.HasDebtPayments) { <div><span class="sm mut">Debt payments</span><span class="num">@Show.Money(View.DebtPayments)</span><span class="sm mut">@(View.PlannedDebtPayments > 0 ? $"of {Show.Money(View.PlannedDebtPayments)}" : "none planned")</span></div> }
+        <div><span class="sm mut">Still to pay</span><span class="num">@Show.Money(View.StillToPay)</span><span class="sm mut">bills, payments, transfers</span></div>
         <div><span class="sm mut">Left to spend</span><span class="num">@Show.Money(View.LeftToSpend)</span><span class="sm mut">in your funds</span></div>
     </div>
 </section>
