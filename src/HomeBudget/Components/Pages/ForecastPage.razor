@@ -72,6 +72,11 @@
             }
         </section>
     </div>
+    @if (investments.Count > 0)
+    {
+        <GrowthAhead Data="data" Accounts="investments" Start="StartGrow" />
+        @if (planner.Debts.Count > 0) { <DebtOrInvest Data="data" Planner="planner" Accounts="investments" Order="order" LeftOver="leftOver" /> }
+    }
 }
 
 @code {
@@ -79,8 +84,10 @@
 
     [SupplyParameterFromQuery(Name = "extra")] private string? StartExtra { get; set; }
 
+    [SupplyParameterFromQuery(Name = "grow")] private int? StartGrow { get; set; }
+
     private SpendingData? data;
-    private List<Account> cash = [];
+    private List<Account> cash = [], investments = [];
     private Account? account;
     private IReadOnlyList<ComingBudget> budgets = [];
     private IReadOnlyList<Occurrence> rare = [];
@@ -108,6 +115,7 @@
     {
         var read = await Store.LoadAsync();
         cash = [.. read.Budgeted.Where(one => !one.IsDebt)];
+        investments = [.. read.Accounts.Where(one => one is { IsInvestment: true, IsRetired: false }).OrderByDescending(one => one.Balance)];
         rare = ComingBudgets.Rare(read, Clock.Today);
         planner = new DebtPlanner(read, Clock.Today);
         data = read;

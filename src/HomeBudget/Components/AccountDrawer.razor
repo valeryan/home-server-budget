@@ -14,7 +14,10 @@
                 <div class="fd"><label for="asof">At the end of</label><input id="asof" class="in" type="date" @bind="day" /></div>
             </div>
         }
-        <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
+        @if (!Account.IsInvestmentType(type))
+        {
+            <div class="fd"><label for="rate">Yearly interest, % (optional)</label><input id="rate" class="in num" type="number" min="0" max="100" step="0.001" @bind="rate" /></div>
+        }
         @if (type is AccountType.CreditCard or AccountType.LineOfCredit || limit is not null || type == AccountType.Loan && Account.Use == AccountUse.Budgeted)
         {
             <div class="fd"><label for="limit">Credit limit (optional)</label><MoneyInput Id="limit" Empty="Not known" @bind-Value="limit" /></div>

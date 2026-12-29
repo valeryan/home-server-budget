@@ -84,7 +84,7 @@ public static class Patterns
 
     public static List<Pattern> Find(SpendingData data)
     {
-        var bank = data.Bank.Where(b => b is { IsPending: false, BankAccount.Account.IsRetired: false } && b.Amount != 0).ToList();
+        var bank = data.Bank.Where(b => b is { IsPending: false, BankAccount.Account: { IsRetired: false, IsInvestment: false } } && b.Amount != 0).ToList();
         if (bank.Count == 0) return [];
         var since = bank.Max(b => b.Date).AddDays(-DaysToLookAt);
         bank.RemoveAll(b => b.Date < since);

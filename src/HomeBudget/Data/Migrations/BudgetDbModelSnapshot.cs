@@ -343,6 +343,89 @@ namespace HomeBudget.Data.Migrations
                     b.ToTable("GoogleClients");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.InvestmentLoan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("Borrowed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly?>("BorrowedOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("InterestRate")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Owed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("OwedOn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Payment")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("InvestmentLoan");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.InvestmentPlan", b =>
+                {
+                    b.Property<int>("AccountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Amount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Employer")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Growth")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Invested")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("MatchRate")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("MatchUpTo")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Often")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("Pay")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("Percent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Spends")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Until")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("AccountId");
+
+                    b.ToTable("InvestmentPlans");
+                });
+
             modelBuilder.Entity("HomeBudget.Data.Invite", b =>
                 {
                     b.Property<int>("Id")
@@ -1086,6 +1169,24 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("Category");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.InvestmentLoan", b =>
+                {
+                    b.HasOne("HomeBudget.Data.InvestmentPlan", null)
+                        .WithMany("Loans")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.InvestmentPlan", b =>
+                {
+                    b.HasOne("HomeBudget.Data.Account", null)
+                        .WithOne("Investment")
+                        .HasForeignKey("HomeBudget.Data.InvestmentPlan", "AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("HomeBudget.Data.KnownBalance", b =>
                 {
                     b.HasOne("HomeBudget.Data.Account", "Account")
@@ -1347,11 +1448,18 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("BankAccount");
 
                     b.Navigation("BudgetDates");
+
+                    b.Navigation("Investment");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
                 {
                     b.Navigation("Receipts");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.InvestmentPlan", b =>
+                {
+                    b.Navigation("Loans");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.Receipt", b =>

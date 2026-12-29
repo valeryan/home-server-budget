@@ -2,6 +2,7 @@ using HomeBudget.Backups;
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Setup;
+using HomeBudget.Spending;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -47,6 +48,52 @@ public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Equal((1234.56m, 8.125m), (saved.Balance, saved.InterestRate));
         var budget = (await store.BookAsync()).On(account, D("2027-01-05"))!;
         Assert.Equal(1234.56m - 80.07m, budget.ExpectedLeft);
+    }
+
+    [Fact]
+    public async Task An_investment_plan_is_replaced_whole_and_goes_with_its_account()
+    {
+        var id = await store.SaveAccountAsync(null, new("Work 401k", AccountType.Retirement, AccountUse.BalanceOnly, 1000, D("2026-12-31"), null, null, BudgetLength.TwoWeeks));
+        InvestmentPlan Plan(params string[] loans) => new() { AccountId = id, Pay = 2000, Percent = 6.5m, Until = 2046,
+            Loans = [.. loans.Select(name => new InvestmentLoan { Name = name, Owed = 500, OwedOn = D("2026-12-31"), Payment = 50 })] };
+        await store.SaveInvestmentAsync(Plan("Roof", "Car"), D("2027-01-01"));
+        await store.SaveInvestmentAsync(Plan("Car"), D("2027-01-01"));
+        await using (var db = CreateDbContext())
+        {
+            var saved = (await SpendingData.LoadAsync(db)).Accounts.Single().Investment!;
+            Assert.Equal((6.5m, "Car"), (saved.Percent, saved.Loans.Single().Name));
+        }
+
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SetUseAsync(id, AccountUse.Budgeted));
+        var tooLittle = Plan("Car");
+        (tooLittle.Loans[0].Payment, tooLittle.Loans[0].InterestRate) = (0.01m, 20);
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SaveInvestmentAsync(tooLittle, D("2027-01-01")));
+
+        // Nothing owed only makes sense when it's known what was borrowed.
+        var paidOff = Plan("Car");
+        (paidOff.Loans[0].Owed, paidOff.Loans[0].Payment) = (0, 0);
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SaveInvestmentAsync(paidOff, D("2027-01-01")));
+        (paidOff.Loans[0].Borrowed, paidOff.Loans[0].BorrowedOn) = (2000, D("2026-12-10"));
+        await store.SaveInvestmentAsync(paidOff, D("2027-01-01"));
+
+        // The form goes to the field a problem is about.
+        async Task RefusesAsync(string field, int? at, Action<InvestmentPlan> change)
+        {
+            var plan = Plan("Roof", "Car");
+            change(plan);
+            var problem = await Assert.ThrowsAsync<SetupProblem>(() => store.SaveInvestmentAsync(plan, D("2027-01-01")));
+            Assert.Equal((field, at), (problem.Field, problem.At));
+        }
+        await RefusesAsync("Pay", null, plan => plan.Pay = 0);
+        await RefusesAsync("MatchUpTo", null, plan => plan.MatchRate = 50);
+        await RefusesAsync("Until", null, plan => plan.Until = 2026);
+        await RefusesAsync("Name", 1, plan => plan.Loans[1].Name = " ");
+        await RefusesAsync("Payment", 0, plan => plan.Loans[0].Payment = 0);
+        await RefusesAsync("Owed", 1, plan => plan.Loans[1].Owed = 0);
+
+        await store.DeleteAccountAsync(id);
+        await using var after = CreateDbContext();
+        Assert.Empty(after.InvestmentPlans);
     }
 
     [Fact]
