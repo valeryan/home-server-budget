@@ -12,7 +12,7 @@
             @if (isShare)
             {
                 <div class="two">
-                    <div class="fd"><label for="pay">One paycheck, before anything is taken out</label><MoneyInput Id="pay" @bind-Value="pay" /></div>
+                    <div class="fd"><label for="pay">Pay before deductions</label><MoneyInput Id="pay" @bind-Value="pay" /></div>
                     <div class="fd"><label for="share">You put in, %</label><input id="share" class="in num" type="number" min="0" max="100" step="0.01" @bind="percent" /></div>
                 </div>
             }
@@ -26,15 +26,14 @@
             @if (isShare)
             {
                 <div class="two">
-                    <div class="fd"><label for="match">Adds this much of yours, %</label><input id="match" class="in num" type="number" min="0" max="1000" step="0.01" placeholder="No match" @bind="matchRate" /></div>
-                    <div class="fd"><label for="upto">Up to this much of your pay, %</label><input id="upto" class="in num" type="number" min="0" max="100" step="0.01" @bind="matchUpTo" /></div>
+                    <div class="fd"><label for="match">Matches, % of yours</label><input id="match" class="in num" type="number" min="0" max="1000" step="0.01" placeholder="No match" @bind="matchRate" /></div>
+                    <div class="fd"><label for="upto">Up to, % of pay</label><input id="upto" class="in num" type="number" min="0" max="100" step="0.01" @bind="matchUpTo" /></div>
                 </div>
                 <p class="sm mut">For "half of what you put in, up to 6% of your pay", enter 50 and 6.</p>
             }
-            <div class="fd"><label for="employer">@(isShare ? "Also puts in each time, whatever you do (optional)" : "Puts in each time (optional)")</label><MoneyInput Id="employer" @bind-Value="employer" /></div>
+            <div class="fd"><label for="employer">@(isShare ? "Also adds each time (optional)" : "Puts in each time (optional)")</label><MoneyInput Id="employer" @bind-Value="employer" /></div>
         </fieldset>
-        @if (Lately > 0 && !IsHsa) { <p class="sm mut">The bank sends one amount for both of you. The app splits it using what you enter here.</p> }
-        @if (Lately > 0) { <p class="sm mut">Lately about @Lately.ToString("C0") a month went in, yours and your employer's together.</p> }
+        @if (Lately > 0) { <p class="sm mut">Lately about @Lately.ToString("C0") a month went in, yours and your employer's together.@(IsHsa ? "" : " The app splits it using what you enter here.")</p> }
         <div class="fd"><label for="spends">@(IsHsa ? "Usually spent on medical costs each month" : "Usually taken out each month") (optional)</label><MoneyInput Id="spends" @bind-Value="spends" /></div>
         @if (Account.Type == AccountType.Retirement)
         {
@@ -49,7 +48,7 @@
                             <div class="fd"><label for="@($"on{loan.Key}")">At the end of</label><input id="@($"on{loan.Key}")" class="in" type="date" @bind="loan.OwedOn" /></div>
                             <div class="fd"><label for="@($"pays{loan.Key}")">Paid back each time</label><MoneyInput Id="@($"pays{loan.Key}")" @bind-Value="loan.Payment" /></div>
                             <div class="fd"><label for="@($"rate{loan.Key}")">Yearly interest, %</label><input id="@($"rate{loan.Key}")" class="in num" type="number" min="0" max="100" step="0.01" @bind="loan.Rate" /></div>
-                            <div class="fd"><label for="@($"got{loan.Key}")">You borrowed (optional)</label><MoneyInput Id="@($"got{loan.Key}")" @bind-Value="loan.Borrowed" /></div>
+                            <div class="fd"><label for="@($"got{loan.Key}")">Borrowed (optional)</label><MoneyInput Id="@($"got{loan.Key}")" @bind-Value="loan.Borrowed" /></div>
                             <div class="fd"><label for="@($"gotOn{loan.Key}")">On (optional)</label><input id="@($"gotOn{loan.Key}")" class="in" type="date" @bind="loan.BorrowedOn" /></div>
                         </div>
                         @if (loan.IsLeaving)

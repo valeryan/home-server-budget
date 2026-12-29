@@ -144,6 +144,11 @@ div.open { display: grid; gap: 14px; }
 .form .warn .in { color: var(--ink); }
 .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .fd, .add > label { display: grid; gap: 7px; }
+/* Fields next to each other line up, even when only one label needs two lines or only one has a message under it. */
+.two > .fd { grid-row: span 2; grid-template-rows: subgrid; }
+.two:has(> .fd > :nth-child(3 of :not(datalist))) > .fd { grid-row: span 3; }
+.two:has(> .fd > :nth-child(4 of :not(datalist))) > .fd { grid-row: auto; grid-template-rows: none; }
+.two > .fd > label { align-self: end; }
 .fd label, .lb { font-size: 14px; font-weight: 600; color: var(--ink2); }
 .warn .fd label { color: inherit; }
 .in { width: 100%; min-height: 48px; padding: 0 13px; border: 1px solid var(--l2); border-radius: 14px; background: var(--in); }
@@ -279,6 +284,9 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .hintbox.amb { background: var(--ambg); }
 .gap { margin-top: 14px; }
 .card > .gap:last-child:not(:has(*)) { display: none; }
+/* Small notes after each other, or right after something with an edge, need room to be told apart. */
+.card > :is(p.sm, .g11, .hint, .pri, .sec) + p.sm { margin-top: 8px; }
+.card > h2 + .rows { margin-top: 6px; }
 .sug { display: grid; gap: 8px; padding: 10px 14px; border: 1px solid var(--ail); border-radius: 12px; background: var(--aibg); overflow-wrap: anywhere; }
 .sgh { display: flex; align-items: center; gap: 9px; color: var(--ai); font-size: 14px; font-weight: 600; }
 .sgh .lnk { min-height: 32px; color: var(--ai); font-size: 14px; }
@@ -431,6 +439,9 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 
 /* The side panel */
 .dr { width: min(480px, 100%); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 24px 26px 26px; border: 0; border-left: 1px solid var(--l2); background: var(--sf); color: var(--ink); overflow: auto; }
+/* Only the panel scrolls while it's open, and the page keeps its place where its scrollbar was. */
+html:has(.dr[open]) { overflow: hidden; }
+html:has(.dr[open]) body { padding-right: var(--bar, 0); }
 .dr[open] { display: flex; flex-direction: column; gap: 17px; }
 .dr > * { flex-shrink: 0; }
 .dr::backdrop { background: light-dark(rgb(18 32 24 / .42), rgb(4 8 6 / .62)); }
@@ -438,6 +449,7 @@ button.cat:hover b { text-decoration: underline; text-underline-offset: 4px; }
 .dr h3 { margin: 0; font-size: 17px; }
 .drh { display: flex; align-items: flex-start; gap: 12px; }
 .dr .two { align-items: start; }
+.dr input[type=date] { padding-inline: 11px 8px; }
 textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height: 1.4; resize: vertical; }
 .vs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; padding: 16px; border: 1px solid var(--l1); border-radius: 18px; background: var(--in); }
 .vs .num { font: 700 25px/54px var(--title); }
@@ -632,12 +644,14 @@ h3 { margin: 0; font-size: 17px; }
   .ev span { display: none; }
   .dr { padding: 18px 18px 22px; border: 0; }
   .dr .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dr fieldset, .dr .fund { padding: 12px; }
   .toast { width: calc(100% - 24px); max-width: none; }
   .toast > span { flex: 1; }
 }
 
 /* The narrowest phones */
 @media (max-width: 360px) {
+  .dr .fund .two { grid-template-columns: minmax(0, 1fr); }
   .top { gap: 8px 4px; }
   .ba .am { font-size: 11.5px; }
   .nav a { gap: 3px; padding: 0 4px; font-size: 13px; }
