@@ -1100,6 +1100,25 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task A_new_price_can_be_for_this_time_too_and_can_be_taken_back()
+    {
+        await ConnectAsync();
+        var power = await BillAsync("Power", 140, "2026-12-22");
+        TransactionForm form = new(null, null, MoneyType.Expense, D("2026-12-22"), 150, checking, null, null, utilities, ItemId: power, Scheduled: D("2026-12-22"), NextAmount: 150, NextFrom: D("2027-01-22"));
+        await spending.SaveAsync(form, "Kat");
+        form = form with { Id = (await spending.LoadAsync()).Transactions.Single().Id };
+
+        await spending.SaveAsync(form with { NextAmount = null }, "Kat");
+        Assert.Equal((140m, 150m), await Planned());
+        await spending.SaveAsync(form with { NextAmount = 140 }, "Kat");
+        Assert.Equal((140m, 140m), await Planned());
+        await spending.SaveAsync(form with { IsForThisToo = true }, "Kat");
+        Assert.Equal((150m, 150m), await Planned());
+
+        async Task<(decimal, decimal)> Planned() => ((await ViewAsync()).Budget.Lines.Single().Planned, (await ViewAsync("2027-01-20")).Budget.Lines.Single().Planned);
+    }
+
+    [Fact]
     public async Task One_time_a_bill_is_due_can_be_changed_or_skipped()
     {
         await ConnectAsync();

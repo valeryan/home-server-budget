@@ -49,9 +49,13 @@
                 }
                 @if (Transaction?.RecordedAmount is { } entered) { <p class="sm mut">You entered @Show.Money(entered). The bank's amount replaced it.</p> }
             </div>
-            @if (amount is > 0 && amount != budgeted)
+            @if (amount is > 0 and var now && now != budgeted && next is { } later)
             {
-                <div class="fd"><span class="lb">Next time, budget</span><Choice Label="Next time, budget" T="bool" @bind-Value="useNext" Options="@([(false, $"{Show.Money(budgeted)} again"), (true, Show.Money(amount.Value))])" /></div>
+                <div class="fd"><span class="lb">What to budget for it</span>
+                    <Choice Label="What to budget for it" T="NewPrice" Value="Price" ValueChanged="picked => price = picked" Options="@([(NewPrice.Keep, $"Keep {Show.Money(KeptAmount)}"), (NewPrice.NextTime, $"New price from {Show.Day(later.Date)}"), (NewPrice.ThisToo, "This one too")])" />
+                    @if (Price == NewPrice.NextTime) { <span class="sm mut">@(SavedPrice == NewPrice.NextTime ? "This is saved. " : "")It's @Show.Money(now) from @Day(later.Date) on. This one stays at @Show.Money(budgeted), so it still shows as @Show.Money(Math.Abs(now - budgeted)) @(now > budgeted ? "more" : "less").</span> }
+                    else if (Price == NewPrice.ThisToo) { <span class="sm mut">This one is budgeted at @Show.Money(now) too, so it's right on budget.</span> }
+                </div>
             }
         }
         else if (!isInBank)
@@ -276,7 +280,12 @@
     private int? fromId, toId, categoryId, sameId, inBankId;
     private string? payee, note;
     private string link = "";
-    private bool useNext;
+
+    /// <summary>What to do when the price isn't what was budgeted.</summary>
+    private enum NewPrice { Keep, NextTime, ThisToo }
+
+    /// <summary>What someone picked here. Null shows what is saved.</summary>
+    private NewPrice? price;
     private List<DraftLine>? lines;
 
     private List<RecurringItem> funds = [];
@@ -318,6 +327,15 @@
     private string Done => type switch { MoneyType.Income => "received", MoneyType.Transfer when !IsPayment => "moved", _ => "paid" };
     private Occurrence? chosen => Due ?? due.Find(one => Key(one) == link);
     private decimal? planned => chosen?.Amount;
+
+    /// <summary>The time after this one.</summary>
+    private Occurrence? next => chosen is not { } one ? null
+        : Occurrences.Of(one.Item, Data.Book.CalendarFor(one.Item), one.Scheduled.AddDays(1), one.Scheduled.AddMonths(14)).FirstOrDefault();
+    private decimal? NextAmount => next is { } later ? later.Item.TermsOn(later.Scheduled).Amount : null;
+    private NewPrice SavedPrice => amount == NextAmount && amount != planned ? NewPrice.NextTime : NewPrice.Keep;
+    private NewPrice Price => price ?? SavedPrice;
+    private decimal KeptAmount => (NextAmount == amount ? planned : NextAmount) ?? 0;
+    private string Day(DateOnly date) => date.Year == View.Today.Year ? Show.Day(date) : Show.FullDay(date);
     private decimal Missing => (amount ?? 0) - (lines?.Sum(line => line.Price ?? 0) ?? 0) - (tax ?? 0);
 
     // The page gives each entry its own key, so this only runs for a new one and never over what someone is typing.
@@ -439,7 +457,7 @@
 
     private Task ChangeLink(string next)
     {
-        link = next;
+        (link, price) = (next, null);
         var item = chosen?.Item ?? funds.Concat(intoFunds).FirstOrDefault(fund => $"l{fund.Id}" == link);
         if (item is not null)
         {
@@ -497,6 +515,11 @@
     private Task SaveAsync()
     {
         var isRule = asRule && CanBeRule && !RuleAgrees;
+        // Only a new choice changes the plan. Opening and saving again leaves it alone.
+        var newPrice = planned is not null && amount is > 0 && amount != planned && Price != SavedPrice ? Price : (NewPrice?)null;
+        var later = next;
+        var said = newPrice is null || later is null ? "" : newPrice == NewPrice.Keep ? $" {later.Item.Name} is budgeted at {Show.Money(KeptAmount)} again."
+            : $" {later.Item.Name} is budgeted at {Show.Money(amount!.Value)} from {Day(newPrice == NewPrice.ThisToo ? chosen!.Date : later.Date)} on.";
         return RunAsync(async () =>
         {
             var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
@@ -505,8 +528,9 @@
                 categoryId, lines is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
                 lines?.Select(line => new LineForm(line.Name, line.Price, line.IsTaxed,
                     line.Toward.StartsWith('c') ? Id(line.Toward[1..]) : null, line.Toward.StartsWith('l') ? Id(line.Toward[1..]) : null)).ToList(),
-                tax, useNext && planned is not null && amount != planned ? amount : null, isRule ? Rule : null, lines is null ? Toward : null), user);
-        }, isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.");
+                tax, newPrice switch { null => null, NewPrice.Keep => KeptAmount, _ => amount }, isRule ? Rule : null, lines is null ? Toward : null,
+                later?.Scheduled, newPrice == NewPrice.ThisToo), user);
+        }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
     }
 
     private Task KeepAsync() => RunAsync(() => Spending.KeepWithoutBankAsync(Transaction!.Id), $"{title} is kept.");

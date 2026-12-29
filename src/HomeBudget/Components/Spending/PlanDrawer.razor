@@ -57,7 +57,7 @@
     private Task SaveAsync() => RunAsync(() => IsFund
         ? Spending.SetFundAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Planned)
         : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), date, note, fromNowOn && amount != Planned),
-        $"{Line.Item.Name} is changed.");
+        fromNowOn && amount is { } now && amount != Planned ? $"{Line.Item.Name} is budgeted at {Show.Money(now)} from {Show.Day(IsFund ? View.Period.Start : Line.Date)} on." : $"{Line.Item.Name} is changed.");
 
     private Task SkipAsync() => RunAsync(() => Spending.PlanAsync(Line.Item.Id, Line.Scheduled, 0, date, note), $"{Line.Item.Name} is skipped this time.");
 
