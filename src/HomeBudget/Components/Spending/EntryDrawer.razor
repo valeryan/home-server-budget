@@ -378,8 +378,6 @@
 
         if (linked is not null)
         {
-            // Something new from the bank is usually something that comes again.
-            asRule = Bank is not null;
             contains = linked.Rule?.Contains ?? RuleText.Suggest(linked.Description, linked.Payee);
             (ruleName, smallest, largest) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount) : (null, Suggestion?.Pattern.Smallest, Suggestion?.Pattern.Largest);
         }

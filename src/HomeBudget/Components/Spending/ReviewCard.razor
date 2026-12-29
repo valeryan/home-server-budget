@@ -9,7 +9,7 @@
     </div>
     @if (IsOpen)
     {
-        <p class="sm mut">Save one as a rule and the next one is sorted for you.</p>
+        <p class="sm mut">Say what each one was and save it. Choose "Future ones too" when the next ones should be sorted the same way.</p>
         @foreach (var line in lines)
         {
             <article class="nb" @key="line">
@@ -46,8 +46,8 @@
                     {
                         var others = RuleStore.Preview(Data, suggestion.Rule).Waiting.Count(other => other.Id != bank.Id);
                         <div class="act">
-                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Save, and future ones too</button>
-                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Just this one</button>
+                            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Save just this one</button>
+                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Future ones too</button>
                             <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
                         </div>
                         <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? "Nothing else that's waiting fits." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
