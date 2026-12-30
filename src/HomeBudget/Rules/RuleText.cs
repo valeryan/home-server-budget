@@ -96,8 +96,8 @@ public static partial class RuleText
     /// <summary>A hidden number as long as a card's is often only the payment's own, unless the words before it say where the money went.</summary>
     private static bool IsReference(string text, Match number) => number.Value.TakeWhile(letter => letter == 'X').Count() >= 12 && !ToPattern().IsMatch(text[..number.Index]);
 
-    /// <summary>Money coming in that was theirs already, or the bank's, so it can't be income: a transfer, a note on one, or cover for a shortfall.</summary>
-    public static bool IsOwnMoney(string description) => Clean(description) is var all
+    /// <summary>Money coming in that may have been theirs already, or the bank's: a transfer, a note on one, or cover for a shortfall.</summary>
+    public static bool MayBeOwnMoney(string description) => Clean(description) is var all
         && (TransferPattern().IsMatch(all) || NotePattern().IsMatch(all) && all.Split(' ').Any(word => !BankWordPattern().IsMatch(word) && !word.Any(char.IsDigit)) && !all.Any(char.IsDigit) && !description.Trim().Contains("  "));
 
     /// <summary>Money that went to a debt or to someone's account at another bank, going by the bank's words.</summary>
@@ -142,7 +142,8 @@ public static partial class RuleText
     [GeneratedRegex(@"^(CHECK|SHARE|DRAFT|DEPOSIT|WITHDRAWAL|WITHDRAW|PAYMENT|PMT|AUTOPAY|INTEREST|DIVIDEND|CHARGE|CHARGES|CHARGED|FEE|FEES|LATE|ANNUAL|MONTHLY|SERVICE|MAINTENANCE|FOREIGN|TRANSACTION|RETURNED|FINANCE|PURCHASES|ADVANCES|BALANCE|MEMBERSHIP|CASH|ATM|REMOTE|DESCRIPTIVE|REF|MOBILE|ONLINE|BANKING|ELECTRONIC|ACH|POS|DEBIT|CREDIT|CARD|PRINCIPAL|LOAN|HELOC|LOC|ADVANCE|PURCHASE|REVERSAL|ADJUSTMENT|PAID|EARNED|RECEIVED|THANK|YOU|NO|DESCRIPTION|FROM|TO|BY|OF|THE|AND|FOR|ON|-)[.,:#*-]*$")]
     private static partial Regex BankWordPattern();
 
-    [GeneratedRegex(@"X{2,}\d{3,}")]
+    /// <summary>Some banks also hide part of a payment's own number, such as "ID:XXXXX1234", and it can be another one each time.</summary>
+    [GeneratedRegex(@"(?<!X|\b(ID|REF|REFERENCE|CONF|CONFIRMATION|TRACE)\W*)X{2,}\d{3,}")]
     private static partial Regex AccountPattern();
 
     [GeneratedRegex(@"^(.*\w{4,})[+]?\*\w{0,3}$")]

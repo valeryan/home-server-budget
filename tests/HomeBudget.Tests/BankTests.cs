@@ -614,12 +614,13 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
-    public async Task Money_from_an_account_number_is_not_offered_as_income()
+    public async Task Money_that_may_be_their_own_is_never_checked_as_income()
     {
         await ConnectAsync([.. new[] { "2026-11-06", "2026-11-20", "2026-12-04", "2026-12-18" }.Select((day, i) => Sent($"{i}", day, 200, "Internet Transfer From : XXXX1234")),
             .. new[] { "2026-11-07", "2026-12-09" }.Select((day, i) => Sent($"cover{i}", day, 40, "Uncollected Protection Deposit")), .. new[] { "2026-11-08", "2026-12-01" }.Select((day, i) => Sent($"note{i}", day, 60, "Deposit Boat")), Sent("odd", "2026-12-20", 5, "ELECTRONIC DEPOSIT GREENLEAF 8812")]);
         var found = await FoundAsync();
-        Assert.Empty(found.Income.Concat(found.MoreIncome));
+        // A transfer from a numbered account is surely theirs. The words alone can't tell for the others.
+        Assert.Equal([("DEPOSIT BOAT", null), ("UNCOLLECTED PROTECTION DEPOSIT", null)], found.Income.Concat(found.MoreIncome).Select(one => (one.Pattern.Text, one.Suggestion.Category)).Order());
     }
 
     [Fact]

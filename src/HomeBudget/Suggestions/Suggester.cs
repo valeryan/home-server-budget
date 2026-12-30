@@ -251,6 +251,8 @@ public class Suggester
     /// <summary>Deposits are few and easy to tell apart, so they need no AI.</summary>
     private Category? IncomeCategory(Pattern pattern)
     {
+        // A tenant's rent and money from someone's own savings can both say "transfer", so only a person can tell.
+        if (pattern.MayBeOwnMoney) return null;
         var name = pattern.Rhythm is { Repeats: <= Repeats.Monthly } && pattern.Seen.Count > 2 ? "Paycheck"
             : pattern.Last.Description.Contains("refund", StringComparison.OrdinalIgnoreCase) || All.Any(other => !other.IsMoneyIn && other.Text == pattern.Text) ? "Refunds"
             : null;

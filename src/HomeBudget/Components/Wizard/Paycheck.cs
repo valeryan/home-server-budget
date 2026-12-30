@@ -20,7 +20,7 @@ public record Paycheck(string Name, Schedule Schedule, bool IsSaved)
             // One added by hand begins with its next date, but it must have come before that too.
             return new(item.Name, schedule.First <= today ? schedule : new Rhythm(schedule.Repeats, schedule.First, schedule.SecondDay).From(today.AddMonths(-2)), true);
         return found.SelectMany(account => account.Income).Where(finding => !finding.IsPast && finding.Suggestion.Type == MoneyType.Income && finding.Pattern.Rhythm is { } rhythm && Fits(rhythm.Repeats))
-            .MaxBy(finding => finding.Pattern.Usual) is { } likely ? new(likely.Pattern.Text, likely.Pattern.Rhythm!.From(today.AddMonths(-2)), false) : null;
+            .MaxBy(finding => (finding.Suggestion.Category is not null, finding.Pattern.Usual)) is { } likely ? new(likely.Pattern.Text, likely.Pattern.Rhythm!.From(today.AddMonths(-2)), false) : null;
     }
 
     /// <summary>The budget that fits between two paychecks.</summary>

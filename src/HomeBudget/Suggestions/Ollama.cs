@@ -56,7 +56,6 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
         ($"{Pull}DISCOVER / E-PAYMENT 7742", "Seen 3 times, about a month apart, $150.00 to $200.00.", new("Discover", "Debt Payments", true)),
         // The company sends bills too, but one payment to it is no schedule.
         ($"{Pull}ROCKET MTG / ESCROW 99213", "Seen once.", new("Rocket Mortgage", "Housing", false)),
-        ($"{Pull}FAITH CHAPEL / GIVING 5512", "Seen 9 times, always about the same amount.", new("Faith Chapel", "Giving", true)),
         ($"{Shop}XQ TRADING / 0091 MAPLETON USUS{Card}", "Seen once.", new("XQ Trading", "Other", false)),
     ];
 
