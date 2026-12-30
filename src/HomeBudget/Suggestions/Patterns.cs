@@ -50,6 +50,9 @@ public record Pattern(
     public string Key => AlsoTexts is null ? $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|{Text}|{Smallest}" : $"{Account.Id}|{(IsMoneyIn ? "in" : "out")}|account {Other!.Id}|";
 
     public BankTransaction Last => Seen[^1];
+    /// <summary>The bank only calls it a transfer or a deposit and names nobody, so it may not be income.</summary>
+    public bool MayBeOwnMoney => this is { IsMoneyIn: true, Other: null } && string.IsNullOrWhiteSpace(Last.Payee) && RuleText.MayBeOwnMoney(Last.Description);
+
     public decimal Total => Seen.Sum(bank => Math.Abs(bank.Amount));
 
     /// <summary>The ones that keep to the schedule, or all of them without one.</summary>
@@ -136,17 +139,12 @@ public static class Patterns
         var steady = ByAmount(all.Seen).Select(group => TimedAlike(all with { Seen = group })).Where(part => part.Rhythm is not null).ToList();
         var groups = steady.Where(part => part.Seen.Count > 2).Select(part => part.Seen.ToList()).ToList();
         // Two monthly bills to one company can look like one that comes twice a month. One after the other, it's one bill with a new price.
-        var switched = Switched(all.Seen);
-        if (switched > 0 && Halves(all, switched) is { } halves) return halves;
-        var isAnother = switched > 0;
-        var isSeveral = isAnother || groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count
+        var isSeveral = groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count
             && groups.Exists(one => groups.Exists(two => one != two && one[0].Date <= two[^1].Date && two[0].Date <= one[^1].Date));
-        if (!isSeveral && Timed(all) is { Rhythm: not null } timed) return [timed];
+        // Rent paid by check is the one amount that repeats, and the other checks are something else. An amount it no longer has is just an old price.
+        if (!isSeveral && Timed(all) is { Rhythm: not null } timed && !(groups is [var steadiest] && steadiest.Count > timed.Run && steadiest.Contains(all.Last))) return [timed];
         // Two at a new price are enough when they go on where the old price stopped.
-        groups.AddRange(steady.Where(part => part.Seen.Count == 2 && (isAnother || steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null))).Select(part => part.Seen.ToList()));
-
-        // A regular visit without set days, such as lawn care, among extras that cost something else.
-        if (all.Other is null) groups.AddRange(ByAmount(all.Seen).Where(group => group.Count < all.Seen.Count && IsNowAndThen(group) && !groups.Exists(taken => taken.Exists(group.Contains))));
+        groups.AddRange(steady.Where(part => part.Seen.Count == 2 && steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null)).Select(part => part.Seen.ToList()));
 
         var found = new List<Pattern>();
         var rest = all.Seen.ToList();
@@ -221,37 +219,6 @@ public static class Patterns
         return isSame && old.Account == now.Account || isOnTime ? now.Rhythm ?? both : null;
     }
 
-    /// <summary>The same amount at least 4 times, with 12 to 50 days in between. Shopping seldom comes to the same amount.</summary>
-    public static bool IsNowAndThen(IReadOnlyList<BankTransaction> seen) => seen.Count > 3 && AreAlike(seen.Select(bank => Math.Abs(bank.Amount)))
-        && seen.Zip(seen.Skip(1), (one, next) => next.Date.DayNumber - one.Date.DayNumber).All(gap => gap is >= 12 and <= 50);
-
-    /// <summary>One steady amount took the place of a very different one, such as another policy with the same insurer. That's more than a new price. Says where, or 0.</summary>
-    private static int Switched(IReadOnlyList<BankTransaction> seen)
-    {
-        var amounts = seen.Select(bank => Math.Abs(bank.Amount)).ToList();
-        return Enumerable.Range(2, Math.Max(0, amounts.Count - 3)).FirstOrDefault(i => AreAlike([amounts[i - 2], amounts[i - 1]]) && AreAlike([amounts[i], amounts[i + 1]])
-            && Math.Abs(amounts[i] - amounts[i - 1]) > Math.Max(amounts[i], amounts[i - 1]) * MostChange);
-    }
-
-    /// <summary>
-    /// What came before and after another bill took over. The new one has to keep to a schedule. The old one ended, and its last payments can come at odd
-    /// times, so its amounts only have to be close to each other.
-    /// </summary>
-    private static List<Pattern>? Halves(Pattern all, int at)
-    {
-        var (before, after) = (Timed(all with { Seen = [.. all.Seen.Take(at)] }), Timed(all with { Seen = [.. all.Seen.Skip(at)] }));
-        if (after.Rhythm is null || after.Run < after.Seen.Count) return null;
-        var old = before.Seen.Select(bank => Math.Abs(bank.Amount)).ToList();
-        if (old.Max() - old.Min() > old.Max() * MostChange) return null;
-        static (decimal Low, decimal High) Range(Pattern half, decimal part) => (decimal.Round(half.Seen.Min(b => Math.Abs(b.Amount)) * (1 - part), 2), decimal.Round(half.Seen.Max(b => Math.Abs(b.Amount)) * (1 + part), 2));
-        foreach (var part in new[] { 0.1m, 0 })
-        {
-            var (one, two) = (Range(before, part), Range(after, part));
-            if (one.High < two.Low || two.High < one.Low) return [before with { Smallest = one.Low, Largest = one.High }, after with { Smallest = two.Low, Largest = two.High }];
-        }
-        return null;
-    }
-
     /// <summary>With its schedule. If one purchase only happens to cost almost the same, the ones with exactly one amount are tried without it.</summary>
     private static Pattern TimedAlike(Pattern pattern)
     {
@@ -262,7 +229,7 @@ public static class Patterns
     }
 
     /// <summary>With its schedule, going by the last payments if the earlier ones didn't keep to it.</summary>
-    private static Pattern Timed(Pattern pattern)
+    public static Pattern Timed(Pattern pattern)
     {
         if (FindRhythm(pattern) is { } all) return pattern with { Rhythm = all, Run = pattern.Seen.Count };
         for (var left = pattern.Seen.Count - 1; left > 2; left--)

@@ -157,27 +157,13 @@ public class PatternTests
     }
 
     [Fact]
-    public void Another_policy_that_took_over_is_not_a_new_price()
+    public void A_very_different_price_is_still_one_bill()
     {
-        Sent("ACME INSURANCE", -340, Months(1, 3, 7));
-        Sent("ACME INSURANCE", -350, Months(4, 7, 7));
-        Sent("ACME INSURANCE", -110, Months(9, 12, 7));
-        Assert.Empty(new Findings(History(), checking).Everyday);
-        var found = Listed();
-        Assert.Equal([(110m, false, true), (350m, true, false)], found.Select(one => (one.Pattern.Usual, one.IsPast, one.IsLikely)).Order());
-        Assert.Equal(121m, found.Single(one => !one.IsPast).Suggestion.Rule.LargestAmount);
-    }
-
-    [Fact]
-    public void A_policy_that_ended_with_a_late_payment_stays_in_one_piece()
-    {
-        Sent("ACME INSURANCE", -340, Months(1, 3, 7));
-        Sent("ACME INSURANCE", -350, Months(4, 6, 7));
-        Sent("ACME INSURANCE", -350, "2026-07-20");
+        Sent("ACME INSURANCE", -350, Months(3, 7, 7));
         Sent("ACME INSURANCE", -110, Months(9, 12, 7));
         Knows("ACME INSURANCE", "Acme Insurance");
         Assert.Empty(new Findings(History(), checking).Everyday);
-        Assert.Equal([(4, false), (7, true)], Listed().Select(one => (one.Pattern.Seen.Count, one.IsPast)).Order());
+        Assert.Equal((110m, false, true), (Only().Pattern.Usual, Only().IsPast, Only().IsLikely));
     }
 
     [Fact]
@@ -252,16 +238,6 @@ public class PatternTests
     }
 
     [Fact]
-    public void A_donation_that_is_sometimes_skipped_is_still_recurring()
-    {
-        Sent("TOWN CHARITY", -30, "2026-05-01", "2026-05-16", "2026-06-25", "2026-07-10", "2026-07-26", "2026-08-09", "2026-09-05", "2026-09-29", "2026-10-13");
-        Knows("TOWN CHARITY", "Town Charity");
-        Newest();
-        Assert.Equal((true, false), (Only().IsLikely, Only().IsPast));
-        Assert.Equal((Repeats.Monthly, D("2027-01-13")), (new Draft(Only()).Repeats, new Draft(Only()).Next));
-    }
-
-    [Fact]
     public void The_same_amount_on_schedule_is_a_bill_even_if_the_AI_says_no()
     {
         Sent("PLAIN BOX", -25, Months(9, 12, 18));
@@ -277,28 +253,6 @@ public class PatternTests
         savings.Type = AccountType.Loan;
         Sent("PAYMENT TO XXXX2222", -300, Months(11, 12, 17));
         Assert.True(Only().IsLikely);
-    }
-
-    [Fact]
-    public void A_transfer_with_every_paycheck_comes_every_budget()
-    {
-        checking.BudgetDates = [new() { Start = D("2026-01-02"), Length = BudgetLength.TwoWeeks }];
-        var day = D("2026-07-03");
-        foreach (var gap in new[] { 0, 12, 15, 14, 11, 17, 14, 13, 16, 14 }) Sent("INTERNET TRANSFER TO XXXX2222", -100 - gap, (day = day.AddDays(gap)).ToString("yyyy-MM-dd"));
-        Assert.Equal((true, true, false), (Only().IsLikely, Only().IsHabit, Only().IsPast));
-        var draft = new Draft(Only());
-        Assert.Equal((Repeats.EveryBudget, 114m), (draft.Repeats, draft.Amount!.Value));
-    }
-
-    [Fact]
-    public void The_regular_visit_is_offered_apart_from_the_extras()
-    {
-        Sent("GREEN LAWNS", -45, "2026-08-03", "2026-08-20", "2026-09-28", "2026-10-15", "2026-11-28");
-        Sent("GREEN LAWNS", -90, "2026-09-10", "2026-12-20");
-        Knows("GREEN LAWNS", "Green Lawns", isBill: false);
-        var found = new Findings(History(), checking);
-        Assert.Equal((45m, 5, true), (found.Recurring.Single().Pattern.Usual, found.Recurring.Single().Pattern.Seen.Count, found.Recurring.Single().IsHabit));
-        Assert.Equal((2, false), (found.Everyday.Single().Pattern.Seen.Count, found.Everyday.Single().IsHabit));
     }
 
     [Fact]

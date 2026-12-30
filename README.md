@@ -147,6 +147,8 @@ in review. Nothing is saved until a person agrees, and what was set up by hand i
 
 - **Code finds the patterns.** `src/HomeBudget/Suggestions/Patterns.cs` groups what the bank wrote and works out
   schedules, usual amounts and transfers. It gives the same answer every time.
+- **It has to fit every household.** `HouseholdTests.cs` has five made-up ones that have little in common. A rule that only
+  helps one of them doesn't belong here. What the history can't show is left to the AI or to a choice in the guide.
 - **AI names them.** It is asked once for each payee, for a name, a category from your list, and whether it's a bill.
 - **Spending funds are made of places.** Buying somewhere counts toward the fund it was put in. A store that sells
   everything is never put in one without a person choosing it, and a place in no fund waits for review.
