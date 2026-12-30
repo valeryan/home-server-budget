@@ -79,6 +79,7 @@ builder.Services.AddIdentityCore<IdentityUser>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
 builder.Services.Configure<IdentityOptions>(config.GetSection("Identity"));
+builder.Services.ConfigureExternalCookie(options => options.ExpireTimeSpan = GoogleSignIn.TimeToFinish);
 builder.Services.ConfigureApplicationCookie(options =>
 {
     options.LoginPath = "/login";

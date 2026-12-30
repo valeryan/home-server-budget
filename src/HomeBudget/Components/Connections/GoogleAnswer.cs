@@ -9,7 +9,7 @@ public static class GoogleAnswer
         "unknown" => "That Google account isn't added to a login here. Log in with your password, then add it on your Profile page.",
         "locked" => "That login is locked after five wrong passwords. Wait 15 minutes, then try again.",
         "taken" => "That Google account is already added to another login here.",
-        "name" => "That name can't be used. Pick another one, with only letters and numbers.",
+        "again" => "That took too long, so Google has to check again. Press Continue with Google.",
         "password" => "Set a password first, so you can still log in.",
         _ => null,
     };

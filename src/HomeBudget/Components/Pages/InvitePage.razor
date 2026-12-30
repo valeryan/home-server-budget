@@ -1,41 +1,56 @@
 @page "/invite/{Token}"
 @attribute [AllowAnonymous]
+@using System.Security.Claims
+@using Microsoft.AspNetCore.Authentication
 @attribute [ExcludeFromInteractiveRouting]
 @inject Invites Invites
 @inject GoogleClients Clients
+@inject Pictures Pictures
 @inject SignInManager<IdentityUser> SignIn
 @inject UserManager<IdentityUser> Users
 @inject NavigationManager Navigation
 
-<PageTitle>Your invite</PageTitle>
+@* First how to log in, then one form. Google comes before the form, so it's the same short form either way. *@
+<PageTitle>Create your account</PageTitle>
 
 <section class="card login">
     @if (invite is null)
     {
         <h1>This invite doesn't work</h1>
-        <p class="gap">It was already used, or it's too old. Ask for a new one.</p>
+        <p class="gap">It was already used, or it's too old. If you already created your account, log in. Otherwise, ask for a new invite.</p>
         <p class="gap"><a href="login">Go to the login page</a></p>
     }
     else
     {
-        <h1>Make your login</h1>
-        <p class="gap">@invite.InvitedBy invited you to the home budget.</p>
-        <form method="post" action="invite/@Token" @formname="invite" @onsubmit="AcceptAsync">
-            <AntiforgeryToken />
-            @if ((error ?? GoogleAnswer.Problem(Google)) is { } problem) { <p class="notice bad" role="alert">@problem</p> }
-            <div class="fd"><label for="name">Name</label><input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" maxlength="50" /></div>
-            <div class="fd"><label for="password">Password, at least 10 characters</label><input id="password" class="in" name="Form.Password" type="password" autocomplete="new-password" /></div>
-            <div class="fd"><label for="again">The same password again</label><input id="again" class="in" name="Form.Again" type="password" autocomplete="new-password" /></div>
-            <button type="submit" class="pri">Make my login</button>
-        </form>
-        @if (hasGoogle)
+        <h1>Create your account</h1>
+        @if (!isForm)
         {
-            <form method="post" action="invite/@Token/google" class="or">
+            <p class="gap">@invite.InvitedBy invited you to the home budget. How do you want to log in?</p>
+            @if (GoogleAnswer.Problem(Google) is { } problem) { <p class="notice bad gap" role="alert">@problem</p> }
+            <form method="post" action="invite/@Token/google"><AntiforgeryToken /><GoogleButton /></form>
+            <p class="or">or</p>
+            <a class="sec" href="invite/@Token?with=password">Use a username and password</a>
+            <p class="alt sm">Already have an account? <a href="login">Log in</a></p>
+        }
+        else
+        {
+            <p class="gap">@if (google is null) { @($"{invite.InvitedBy} invited you to the home budget.") } else { <text>You'll log in with Google as <b class="who">@(google.Principal.FindFirstValue(ClaimTypes.Email) ?? "yourself")</b>.</text> }</p>
+            <form method="post" action="invite/@Token?with=@(google is null ? "password" : "google")" @formname="invite" @onsubmit="AcceptAsync">
                 <AntiforgeryToken />
-                <p class="mut sm">Or skip the password and use your Google account.</p>
-                <div class="fd"><label for="gname">Name</label><input id="gname" class="in" name="name" autocomplete="username" maxlength="50" required /></div>
-                <button type="submit" class="sec">Continue with Google</button>
+                @if (error is not null) { <p class="notice bad" role="alert">@error</p> }
+                <div class="fd">
+                    <label for="name">Username</label>
+                    <input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" spellcheck="false" maxlength="50" pattern="[A-Za-z0-9.@@_+\-]+" title="Letters and numbers, without spaces" aria-describedby="name-hint" required />
+                    <p id="name-hint" class="mut sm">Letters and numbers, without spaces.</p>
+                </div>
+                <div class="fd">
+                    <label for="password">@(google is null ? "Password" : "Backup password")</label>
+                    <PasswordBox><input id="password" class="in" name="Form.Password" type="password" autocomplete="new-password" minlength="10" aria-describedby="password-hint" required /></PasswordBox>
+                    <p id="password-hint" class="mut sm">At least 10 characters.@(google is null ? "" : " It lets you in if Google ever doesn't work.")</p>
+                </div>
+                <button type="submit" class="pri">Create account</button>
             </form>
+            <p class="alt sm">@if (hasGoogle) { <a href="invite/@Token">Log in a different way</a> } else { <text>Already have an account? <a href="login">Log in</a></text> }</p>
         }
     }
 </section>
@@ -45,9 +60,11 @@
     [CascadingParameter] private HttpContext Http { get; set; } = null!;
     [SupplyParameterFromForm(FormName = "invite")] private InviteForm Form { get; set; } = null!;
     [SupplyParameterFromQuery] private string? Google { get; set; }
+    [SupplyParameterFromQuery] private string? With { get; set; }
 
     private Invite? invite;
-    private bool hasGoogle;
+    private ExternalLoginInfo? google;
+    private bool hasGoogle, isForm;
     private string? error;
 
     protected override async Task OnInitializedAsync()
@@ -55,27 +72,47 @@
         Form ??= new();
         invite = await Invites.FindAsync(Token);
         hasGoogle = await Clients.WorksAsync();
-        if (invite is null) Http.Response.StatusCode = StatusCodes.Status410Gone;
+        if (invite is null)
+        {
+            Http.Response.StatusCode = StatusCodes.Status410Gone;
+            return;
+        }
+        if (With == "google")
+        {
+            google = await SignIn.FromInviteAsync(Token);
+            if (google is null) Navigation.NavigateTo($"/invite/{Uri.EscapeDataString(Token)}?google=again", forceLoad: true);
+            else if (HttpMethods.IsGet(Http.Request.Method)) Form.Name = await SuggestAsync(google);
+        }
+        // Without Google there's nothing to choose. What was sent always needs its form, even if Google's part ran out.
+        isForm = !hasGoogle || google is not null || With == "password" || HttpMethods.IsPost(Http.Request.Method);
+    }
+
+    /// <summary>Their first name, if it can be a username that's still free.</summary>
+    private async Task<string?> SuggestAsync(ExternalLoginInfo from)
+    {
+        var name = (from.Principal.FindFirstValue(ClaimTypes.GivenName) ?? from.Principal.FindFirstValue(ClaimTypes.Name))?.Split(' ')[0];
+        return name is { Length: > 0 and <= 50 } && name.All(Users.Options.User.AllowedUserNameCharacters.Contains) && await Users.FindByNameAsync(name) is null ? name : null;
     }
 
     private async Task AcceptAsync()
     {
-        if (invite is null) return;
-        if (Form.Password != Form.Again)
-        {
-            error = "Those passwords don't match. Type them again.";
-            return;
-        }
+        if (invite is null || (With == "google" && google is null)) return;
         try
         {
-            await Invites.AcceptAsync(Token, Form.Name ?? "", Form.Password ?? "");
+            await Invites.AcceptAsync(Token, Form.Name ?? "", Form.Password ?? "", google);
         }
         catch (SetupProblem problem)
         {
             error = problem.Message;
             return;
         }
-        await SignIn.SignInAsync((await Users.FindByNameAsync(Form.Name!.Trim()))!, isPersistent: true);
+        var user = (await Users.FindByNameAsync(Form.Name!.Trim()))!;
+        if (google is not null)
+        {
+            await Http.SignOutAsync(IdentityConstants.ExternalScheme);
+            await Pictures.KeepAsync(user.Id, google);
+        }
+        await SignIn.SignInAsync(user, isPersistent: true);
         Navigation.NavigateTo("/", forceLoad: true);
     }
 
@@ -83,6 +120,5 @@
     {
         public string? Name { get; set; }
         public string? Password { get; set; }
-        public string? Again { get; set; }
     }
 }

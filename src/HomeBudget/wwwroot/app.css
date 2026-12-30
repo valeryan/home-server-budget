@@ -162,11 +162,17 @@ select.in { appearance: none; padding-right: 34px; background-image: url("data:i
 @media (forced-colors: active) { select.in { appearance: auto; } }
 .in[aria-invalid] { border-color: var(--neg); }
 .in::placeholder { color: var(--mut); }
+.pw { position: relative; display: block; }
+.pw .in { padding-right: 50px; }
+.pw .in::-ms-reveal { display: none; }
+.eye { position: absolute; top: 2px; right: 2px; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: none; color: var(--mut); }
+.eye:hover { color: var(--ink); }
+.pw > input[type=password] ~ .eye > :last-child, .pw > input[type=text] ~ .eye > :first-child { display: none; }
 .ck { display: flex; align-items: center; gap: 11px; min-height: 44px; }
 .ck input { flex: none; width: 20px; height: 20px; accent-color: var(--act); }
 .act { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .add { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
-.add > label { flex: 1 1 200px; }
+.add > :is(label, .fd) { flex: 1 1 200px; }
 .add > .ck { display: flex; }
 .add > p { flex: 1 1 100%; }
 .add .pri, .add .sec { min-height: 48px; }
@@ -601,7 +607,15 @@ h3 { margin: 0; font-size: 17px; }
 /* Log in, reconnecting */
 .login { width: min(22rem, 100%); margin: 8vh auto 0; }
 .login form { display: grid; gap: 16px; margin-top: 20px; }
-.login .or { padding-top: 20px; border-top: 1px solid var(--l1); }
+.ggl { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid light-dark(#747775, #8e918f); border-radius: 14px; background: light-dark(#fff, #131314); color: light-dark(#1f1f1f, #e3e3e3); font-weight: 600; }
+.ggl:hover { background: light-dark(#f2f2f2, #242526); }
+.login .sec { width: 100%; min-height: 48px; }
+.login .or { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--mut); font-size: 14px; }
+.login .or::before, .login .or::after { content: ""; flex: 1; border-top: 1px solid var(--l1); }
+.login .or + form { margin-top: 0; }
+.card.login > p.alt.sm { margin-top: 20px; }
+.login h1 { font-size: 30px; }
+.login .who { overflow-wrap: anywhere; }
 .reconnect { padding: 20px 32px; border: 1px solid var(--l2); border-radius: 16px; background: var(--sf); color: var(--ink); text-align: center; }
 .reconnect::backdrop { background: rgb(0 0 0 / .5); }
 

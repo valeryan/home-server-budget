@@ -130,10 +130,13 @@ public static class GoogleSignIn
 {
     public const string Scheme = "Google", TryScheme = "GoogleTry", DriveScheme = "GoogleDrive", PictureClaim = "picture";
 
+    /// <summary>How long someone with an invite has to pick a username and password after Google let them through.</summary>
+    public static readonly TimeSpan TimeToFinish = TimeSpan.FromMinutes(30);
+
     /// <summary>Where Google sends people back to. Both have to be on the client's list at Google, exactly.</summary>
     public const string Callback = "/signin-google", DriveCallback = "/signin-google-drive";
 
-    private const string OnFailure = "failed", Tried = "tried";
+    private const string OnFailure = "failed", Tried = "tried", ForInvite = "invite";
 
     public static AuthenticationBuilder AddGoogleSignIn(this AuthenticationBuilder builder)
     {
@@ -189,28 +192,18 @@ public static class GoogleSignIn
                 : result.IsLockedOut ? "/login?google=locked" : "/login?google=unknown");
         }).AllowAnonymous();
 
-        app.MapPost("/invite/{token}/google", async (string token, [FromForm] string? name, GoogleClients clients, SignInManager<IdentityUser> signIn) =>
+        app.MapPost("/invite/{token}/google", async (string token, GoogleClients clients, SignInManager<IdentityUser> signIn) =>
             !await clients.WorksAsync() ? Results.LocalRedirect($"/invite/{Uri.EscapeDataString(token)}")
-                : Ask(signIn, $"/invite/{Uri.EscapeDataString(token)}/google/done", $"/invite/{Uri.EscapeDataString(token)}?google=failed", ("name", name)))
-            .AllowAnonymous();
-        app.MapGet("/invite/{token}/google/done", async (string token, HttpContext http, Invites invites, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Pictures pictures) =>
+                : Ask(signIn, $"/invite/{Uri.EscapeDataString(token)}/google/done", $"/invite/{Uri.EscapeDataString(token)}?google=failed", (ForInvite, token)))
+            .AllowAnonymous().NeedsFormToken();
+        app.MapGet("/invite/{token}/google/done", async (string token, HttpContext http, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users) =>
         {
-            var info = await signIn.GetExternalLoginInfoAsync();
+            var page = $"/invite/{Uri.EscapeDataString(token)}";
+            var info = await signIn.FromInviteAsync(token);
+            // Nothing is made yet. The page asks for a username and password first, and until then a cookie remembers who Google let through.
+            if (info is not null && await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is null) return Results.LocalRedirect($"{page}?with=google");
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
-            var back = $"/invite/{Uri.EscapeDataString(token)}?google=";
-            if (info is null) return Results.LocalRedirect($"{back}failed");
-            if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is not null) return Results.LocalRedirect($"{back}taken");
-            try
-            {
-                await invites.AcceptAsync(token, info.AuthenticationProperties!.Items.TryGetValue("name", out var name) ? name ?? "" : "", null, info);
-            }
-            catch (SetupProblem)
-            {
-                return Results.LocalRedirect($"{back}name");
-            }
-            await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true, bypassTwoFactor: true);
-            await pictures.KeepAsync((await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey))!.Id, info);
-            return Results.LocalRedirect("/");
+            return Results.LocalRedirect($"{page}?google={(info is null ? "failed" : "taken")}");
         }).AllowAnonymous();
 
         // From here on it takes a login, like everything else.
@@ -282,6 +275,10 @@ public static class GoogleSignIn
             return Results.LocalRedirect("/setup/connections?drive=connected");
         });
     }
+
+    /// <summary>Who Google let through for this invite. Null if nobody, if it was for something else, or if it's too long ago.</summary>
+    public static async Task<ExternalLoginInfo?> FromInviteAsync(this SignInManager<IdentityUser> signIn, string token) =>
+        await signIn.GetExternalLoginInfoAsync() is { } info && info.AuthenticationProperties?.Items.TryGetValue(ForInvite, out var kept) == true && kept == token ? info : null;
 
     /// <summary>The token is only checked on its own for endpoints that read a form, and these don't.</summary>
     private static void NeedsFormToken(this RouteHandlerBuilder endpoint) => endpoint.AddEndpointFilter(async (context, next) =>
