@@ -4,7 +4,10 @@
     @if (BankId is not null) { <input type="hidden" name="bank" value="@BankId" /> }
     else if (TransactionId is not null) { <input type="hidden" name="transaction" value="@TransactionId" /> }
     <input type="hidden" name="read" value="@(Read ? "true" : "false")" />
-    <label class="@Look"><Icon Name="receipt" /><span>@Text</span><input type="file" class="vh" accept="image/*" /></label>
+    @* On Android 14 and later, Chrome and Brave leave the camera out of the picker for pictures, so it needs its own button. *@
+    <label class="@Look tch"><Icon Name="camera" /><span>Take a photo</span><input type="file" class="vh" accept="image/*" capture="environment" /></label>
+    <label class="@Look tch"><Icon Name="image" /><span>Choose a picture</span><input type="file" class="vh" accept="image/*" /></label>
+    <label class="@Look mse"><Icon Name="receipt" /><span>@Text</span><input type="file" class="vh" accept="image/*" /></label>
     <span class="busy sm" role="status"><i class="spin" aria-hidden="true"></i>Saving the photo</span>
     <input type="hidden" data-answer="@heard" @onchange="HearAsync" />
 </form>
@@ -17,6 +20,7 @@
     /// <summary>Whether the AI should read it.</summary>
     [Parameter] public bool Read { get; set; }
 
+    /// <summary>What the button says on a computer. A touch screen has one for the camera and one for pictures.</summary>
     [Parameter] public string Text { get; set; } = "Add receipt";
     [Parameter] public string Look { get; set; } = "sec";
 
@@ -34,7 +38,7 @@
         heard = answer;
         problem = answer switch
         {
-            "unreadable" => "That picture couldn't be opened. Try another one.",
+            "unreadable" => "That picture couldn't be opened. Try a JPEG or PNG, or take a new photo.",
             "refused" => "The photo couldn't be saved. Reload the page and try again.",
             "offline" => "The photo couldn't be sent. Check your connection and try again.",
             _ => null,
