@@ -20,6 +20,9 @@ public class Label
     /// <summary>Something that comes on a schedule, not everyday spending.</summary>
     public bool IsBill { get; set; }
 
+    /// <summary>Which instructions the AI had. An answer from older ones is used until there is a new one.</summary>
+    public int Version { get; set; }
+
     /// <summary>The answer made no sense. It isn't asked again until someone says so.</summary>
     public bool Failed { get; set; }
 }

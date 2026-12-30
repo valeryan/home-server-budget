@@ -1,5 +1,6 @@
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
+using HomeBudget.Rules;
 using HomeBudget.Setup;
 using HomeBudget.Suggestions;
 
@@ -50,18 +51,24 @@ public class Draft
     {
         Finding = finding;
         var (pattern, suggestion) = (finding.Pattern, finding.Suggestion);
-        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Payee : null);
+        Payee = suggestion.Payee ?? (suggestion.Type == MoneyType.Expense ? pattern.Last.Who : null);
         Name = suggestion.Type switch
         {
             MoneyType.Transfer => pattern.IsMoneyIn && !suggestion.IsPayment ? $"From {suggestion.Other!.Name}" : Show.MoveTo(suggestion.To),
             MoneyType.Income when suggestion.Category is { } category => category.Name,
-            _ => Payee,
+            // A fee names nobody, and still needs something to go by.
+            _ => Payee ?? RuleText.MoveName(pattern.Last.Description, pattern.IsMoneyIn) ?? RuleText.Readable(pattern.Text),
         };
         Suggested = Name;
         CategoryId = suggestion.Category?.Id;
         Amount = pattern.Usual;
         Repeats = pattern.Rhythm?.Repeats ?? (suggestion.Type switch { MoneyType.Income => Repeats.NoSchedule, MoneyType.Transfer when pattern.Seen.Count > 2 => Repeats.EveryBudget, _ => Repeats.Monthly });
         Next = pattern.Rhythm?.Next ?? pattern.Last.Date.AddMonths(1);
+        // Something that came once in the history can only be expected a year later.
+        if (finding.IsPast && pattern is { Seen.Count: 1, IsMoneyIn: false }) (Repeats, Next) = (Repeats.Yearly, pattern.Last.Date.AddYears(1));
+        // One that stopped or was skipped would still be due in the past.
+        else if (Next <= finding.Newest && (finding.IsPast || pattern.Rhythm is null) && Repeats is not (Repeats.NoSchedule or Repeats.EveryBudget))
+            Next = (pattern.Rhythm ?? new Rhythm(Repeats, Next.Value, OtherDay(Repeats, Next.Value))).From(finding.Newest.AddDays(1)).First;
         AccountId = pattern.Account.Id;
         ItemId = finding.Existing?.Id;
     }
@@ -73,7 +80,12 @@ public class Draft
         return [.. now.Select(finding =>
         {
             if (!before.TryGetValue(finding.Key, out var draft)) return make(finding);
-            if (!draft.IsTouched) return make(finding);
+            if (!draft.IsTouched)
+            {
+                var again = make(finding);
+                again.IsOpen = draft.IsOpen;
+                return again;
+            }
             draft.Finding = finding;
             return draft;
         })];

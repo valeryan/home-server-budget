@@ -204,7 +204,7 @@ public partial class InvestmentActivity
 
     /// <summary>
     /// Goes by the words, not the sign: Fidelity sends contributions as money going out, because cash buys the funds.
-    /// It also runs words together, such as "Loanrepayment", so most of these match inside a longer word.
+    /// It also runs words together, such as "Loanrepayment", or shortens them to "contr", so most of these match inside a longer word.
     /// </summary>
     /// <param name="isSpending">Money leaving an HSA, where a purchase only has the name of the store.</param>
     private static InvestmentMoveKind KindOf(string text, bool isSpending)
@@ -233,7 +233,7 @@ public partial class InvestmentActivity
     [GeneratedRegex(@"\bnew loan|issue|withdraw|distribution|disburse|proceeds", AnyCase)]
     private static partial Regex NewLoan();
 
-    [GeneratedRegex(@"contrib|\bmatch|deferral|payroll|profit sharing|safe harbor", AnyCase)]
+    [GeneratedRegex(@"contrib|\bcontr\b|\bmatch|deferral|payroll|profit sharing|safe harbor", AnyCase)]
     private static partial Regex Contribution();
 
     [GeneratedRegex(@"withdraw|return|excess|refund|remov", AnyCase)]
@@ -243,7 +243,7 @@ public partial class InvestmentActivity
     private static partial Regex Withdrawal();
 
     /// <summary>Funds pay these out into the account itself.</summary>
-    [GeneratedRegex(@"dividend|\bgains?\b|reinvest|\binterest\b|market value", AnyCase)]
+    [GeneratedRegex(@"dividend|(\b|realized)gains?(\b|loss)|reinvest|\binterest\b|market value", AnyCase)]
     private static partial Regex Payout();
 
     [GeneratedRegex(@"\b(you bought|bought|you sold|sold|exchanges?|purchase into|redemption from|core account|fund transfer|rebalanc\w*)\b", AnyCase)]

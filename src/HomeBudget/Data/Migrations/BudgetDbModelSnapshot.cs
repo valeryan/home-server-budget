@@ -73,10 +73,16 @@ namespace HomeBudget.Data.Migrations
                     b.Property<long>("Balance")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ConnectionId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ExternalId")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("HasAll")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsMissing")
                         .HasColumnType("INTEGER");
@@ -89,10 +95,15 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SaidType")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AccountId")
                         .IsUnique();
+
+                    b.HasIndex("ConnectionId");
 
                     b.HasIndex("ExternalId")
                         .IsUnique();
@@ -109,12 +120,33 @@ namespace HomeBudget.Data.Migrations
                     b.Property<bool>("AccountsChosen")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTimeOffset?>("Added")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("BankNames")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Cursor")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsCollecting")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ItemId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("LastChecked")
                         .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastTried")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("NeedsSignIn")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Problem")
                         .HasMaxLength(500)
@@ -125,13 +157,10 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(4000)
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("RequestCount")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<DateOnly>("RequestDay")
-                        .HasColumnType("TEXT");
-
                     b.HasKey("Id");
+
+                    b.HasIndex("ItemId")
+                        .IsUnique();
 
                     b.ToTable("BankConnections");
                 });
@@ -497,6 +526,9 @@ namespace HomeBudget.Data.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
@@ -581,6 +613,61 @@ namespace HomeBudget.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("Payees");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.PlaidClient", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ClientId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsPractice")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProtectedSecret")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PlaidClients");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.PlaidSignIn", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ConnectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsLeft")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Problem")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedLinkToken")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("Started")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConnectionId");
+
+                    b.ToTable("PlaidSignIns");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.ProfilePicture", b =>
@@ -1115,7 +1202,14 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("HomeBudget.Data.BankAccount", "AccountId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("HomeBudget.Data.BankConnection", "Connection")
+                        .WithMany("Accounts")
+                        .HasForeignKey("ConnectionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Account");
+
+                    b.Navigation("Connection");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>
@@ -1215,6 +1309,15 @@ namespace HomeBudget.Data.Migrations
                         .HasForeignKey("RecurringItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.PlaidSignIn", b =>
+                {
+                    b.HasOne("HomeBudget.Data.BankConnection", "Connection")
+                        .WithMany()
+                        .HasForeignKey("ConnectionId");
+
+                    b.Navigation("Connection");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.ProfilePicture", b =>
@@ -1450,6 +1553,11 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("BudgetDates");
 
                     b.Navigation("Investment");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.BankConnection", b =>
+                {
+                    b.Navigation("Accounts");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.BankTransaction", b =>

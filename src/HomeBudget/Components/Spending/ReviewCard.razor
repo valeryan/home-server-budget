@@ -59,12 +59,17 @@
                     else if (suggestion.IsComplete && !Labeling.IsBusyWith(suggestion.Pattern.Text))
                     {
                         var others = Others(bank, suggestion);
+                        // A rule for all of PayPal would sort very different things the same way.
+                        var isAnything = suggestion is { Service: not null, Pattern.Smallest: null };
                         <div class="act">
                             <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, false))">Save just this one</button>
-                            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Future ones too</button>
+                            @if (!isAnything) { <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnSave.InvokeAsync((bank, suggestion, true))">Future ones too</button> }
                             <button type="button" class="lnk" @onclick="() => OnOpen.InvokeAsync(line)"><Icon Name="pencil" />Edit</button>
                         </div>
+                        if (!isAnything)
+                        {
                         <p class="sm mut">Future ones are the ones where the bank says <b>@suggestion.Rule.Contains</b>@(suggestion.Pattern.Smallest is { } low ? $", {Show.Money(low)} to {Show.Money(suggestion.Pattern.Largest!.Value)}" : ""). @(others == 0 ? "Nothing else that's waiting fits." : others == 1 ? "It also sorts 1 other that's waiting." : $"It also sorts {others} others that are waiting.")</p>
+                        }
                     }
                     else
                     {

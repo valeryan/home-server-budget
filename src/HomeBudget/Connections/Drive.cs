@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using HomeBudget.Backups;
+using HomeBudget.Bank;
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Setup;
@@ -25,6 +26,7 @@ public sealed class Drive(
     private readonly HttpClient http = new(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(5) };
     private readonly int keep = config.GetValue("Backup:Keep", 30);
     private readonly string keyFolder = config.GetRequiredSection("DataProtection:KeyPath").Value!;
+    private readonly string home = Path.GetDirectoryName(Path.GetFullPath(new SqliteConnectionStringBuilder(config.GetConnectionString("Budget")).DataSource))!;
     private readonly SemaphoreSlim oneAtATime = new(1);
 
     public void Dispose() => http.Dispose();
@@ -93,7 +95,7 @@ public sealed class Drive(
                 var key = secrets.Open(saved.ProtectedKey, "The recovery key");
                 var access = await AccessAsync(secrets.Open(kept.ProtectedToken, "The Google Drive connection"));
                 await FolderAsync(kept, access);
-                var locked = LockedBackup.Make(databaseFile, keyFolder, key);
+                var locked = LockedBackup.Make(databaseFile, keyFolder, key, PlaidVault.FilesIn(home));
                 var id = await UploadAsync(access, kept.FolderId!, Path.GetFileNameWithoutExtension(databaseFile) + LockedBackup.Extension, locked);
                 try
                 {

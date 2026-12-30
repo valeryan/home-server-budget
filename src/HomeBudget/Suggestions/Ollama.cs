@@ -54,6 +54,9 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
         ($"{Pull}ROCKET MTG / LOAN PMT 99213", "Seen 3 times, about a month apart, always about the same amount.", new("Rocket Mortgage", "Housing", true)),
         ($"{Shop}WALGREENS / #5521 MAPLETON USUS{Card}", "Seen 2 times, $9.12 to $18.75.", new("Walgreens", "Health", false)),
         ($"{Pull}DISCOVER / E-PAYMENT 7742", "Seen 3 times, about a month apart, $150.00 to $200.00.", new("Discover", "Debt Payments", true)),
+        // The company sends bills too, but one payment to it is no schedule.
+        ($"{Pull}ROCKET MTG / ESCROW 99213", "Seen once.", new("Rocket Mortgage", "Housing", false)),
+        ($"{Pull}FAITH CHAPEL / GIVING 5512", "Seen 9 times, always about the same amount.", new("Faith Chapel", "Giving", true)),
         ($"{Shop}XQ TRADING / 0091 MAPLETON USUS{Card}", "Seen once.", new("XQ Trading", "Other", false)),
     ];
 
@@ -281,7 +284,7 @@ public class Ollama(IConfiguration config, HttpMessageHandler? handler = null) :
             payee: the short everyday name of the merchant or company, the way a person would write it (for example "STARBUCKS #1182" is "Starbucks", "SQ *RED BARN BAKERY" is "Red Barn Bakery", "NFLX DIGITAL" is "Netflix"). Drop bank wording, store numbers, reference numbers, cities, states and phone numbers. Undo abbreviations when you recognise the company.
             category: the one best category from the list:
             {string.Join('\n', categories.Select(Explain))}
-            kind: "bill" when it is a payment that comes on a schedule (utilities, loans, insurance, subscriptions, dues, tuition), "everyday" when it is ordinary spending such as shopping, food or fuel.
+            kind: "bill" when it is a payment that comes on a schedule (utilities, loans, insurance, subscriptions, dues, tuition), "everyday" when it is ordinary spending such as shopping, food or fuel, or when it was seen only once and the text doesn't say that it repeats.
             """;
         var messages = new JsonArray(Say("system", system));
         foreach (var (text, seen, answer) in Examples.Where(example => categories.Contains(example.Answer.Category)))

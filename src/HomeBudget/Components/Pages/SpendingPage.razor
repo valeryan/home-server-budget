@@ -36,15 +36,15 @@ else if (view is not null)
                 </button>
             }
         </div>
-        @if (data!.Connection is { } connection)
+        @if (data!.Connections.Count > 0)
         {
             <div class="bk">
-                <span class="@(connection.Problem is null ? "" : "amb")">@(isChecking ? "Checking the bank" : connection.LastChecked is { } at ? $"Bank checked {When(at)}" : "The bank hasn't been checked")</span>
+                <span class="@(data.BankProblem is null ? "" : "amb")">@(isChecking ? "Checking the bank" : data.BankChecked is { } at ? $"Bank checked {When(at)}" : "The bank hasn't been checked")</span>
                 <button type="button" class="lnk" disabled="@isChecking" @onclick="CheckAsync"><Icon Name="refresh" />Check now</button>
             </div>
         }
     </div>
-    @if ((bankProblem ?? data.Connection?.Problem) is { } trouble)
+    @if ((bankProblem ?? data.BankProblem) is { } trouble)
     {
         <p class="notice warn" role="status">@trouble <a href="setup/bank">Bank settings</a></p>
     }

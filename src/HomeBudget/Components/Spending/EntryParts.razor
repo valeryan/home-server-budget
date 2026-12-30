@@ -9,7 +9,7 @@
             var t = part.Transaction;
             var isBack = !part.IsSetAside && part.Amount < 0;
             <button type="button" class="lr" @onclick="() => OnOpen.InvokeAsync(t)">
-                <span class="grow"><b>@(t.RecurringItem?.Name ?? t.Payee?.Name ?? (t.IsTransfer ? t.ToAccountId == AccountId ? $"From {t.FromAccount?.Name}" : Show.MoveTo(t.ToAccount) : "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(isBack ? ", refund" : "")@(Math.Abs(part.Amount) != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
+                <span class="grow"><b>@(t.RecurringItem?.Name ?? t.Payee?.Name ?? (t.IsTransfer ? t.ToAccountId == AccountId ? $"From {t.FromAccount?.Name}" : Show.MoveTo(t.ToAccount) : t.BankTransactions.FirstOrDefault()?.Description ?? "No payee"))</b><span class="sm mut">@Show.Day(t.Date)@(isBack ? ", refund" : "")@(Math.Abs(part.Amount) != t.Amount ? $", part of {Show.Money(t.Amount)}" : "")@(t.Notes is null ? "" : $", {t.Notes}")</span></span>
                 <span class="am @(part.IsSetAside || isBack ? "pos" : "")">@(part.IsSetAside || isBack ? "+" : "")@Show.Money(Math.Abs(part.Amount))</span>
             </button>
         }

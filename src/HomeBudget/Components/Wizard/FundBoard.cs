@@ -46,6 +46,15 @@ public class Place(string name, List<Draft> drafts)
     public int AccountId => drafts[0].Finding.Pattern.Account.Id;
     public int Times => drafts.Sum(draft => draft.Finding.Pattern.Seen.Count);
     public decimal Total => drafts.Sum(draft => draft.Finding.Pattern.Total);
+
+    /// <summary>A debt or an account that isn't connected here, so it isn't shopping. It only goes in a fund if someone says so. The bank can write it several ways, and most of them decide.</summary>
+    public bool IsMove => !IsTransfer && drafts.Where(draft => draft.Finding.IsMove).Sum(Count) is > 0 and var moved
+        && moved >= drafts.Where(draft => !draft.Finding.IsMove && draft.CategoryId is not null).Sum(Count);
+
+    private static int Count(Draft draft) => draft.Finding.Pattern.Seen.Count;
+
+    /// <summary>The service it was paid through, when nobody can tell what for.</summary>
+    public string? Service => IsTransfer ? null : drafts[0].Finding.Suggestion.Service;
     public bool SellsManyThings => !IsTransfer && drafts.Exists(draft => draft.Finding.Suggestion.SellsManyThings);
 
     /// <summary>The category of most of what was bought there.</summary>
@@ -55,7 +64,7 @@ public class Place(string name, List<Draft> drafts)
     /// <summary>The fund its purchases count toward.</summary>
     public FundPlan? Fund { get; set; }
 
-    /// <summary>For a transfer that counts toward nothing, but doesn't need a look either.</summary>
+    /// <summary>For a transfer or a payment on a debt that counts toward no fund, but doesn't need a look either.</summary>
     public bool IsJustMoved { get; set; }
 
     public bool IsSorted => Fund is { IsKept: true } || IsJustMoved;
@@ -84,7 +93,10 @@ public class FundBoard
     public IEnumerable<FundPlan> Possible => Funds.Where(fund => !fund.IsKept && fund.Places.Count > 0);
 
     /// <summary>What someone looks at each time it comes up.</summary>
-    public IEnumerable<Place> Asked => Places.Where(place => place is { IsTransfer: false, Fund: null });
+    public IEnumerable<Place> Asked => Places.Where(place => place is { IsTransfer: false, IsMove: false, Fund: null });
+
+    /// <summary>What went to a debt or an account the app doesn't know.</summary>
+    public IEnumerable<Place> MovedOut => Places.Where(place => place is { IsMove: true, Fund: null });
     public IEnumerable<Place> Transfers => Places.Where(place => place.IsTransfer);
 
     /// <summary>Works everything out again from what is there now.</summary>
@@ -98,7 +110,7 @@ public class FundBoard
         categories = all;
         Places = [.. everyday.GroupBy(draft => draft.IsTransfer ? draft.Key : draft.Finding.Pattern.Account.Id + "|" + (draft.Payee ?? draft.Finding.Pattern.Text).Trim().ToUpperInvariant())
             .Select(group => group.OrderByDescending(draft => draft.Finding.Pattern.Seen.Count).ToList())
-            .Select(drafts => new Place(drafts[0].IsTransfer ? drafts[0].Finding.Suggestion.Other!.Name : drafts[0].Payee ?? drafts[0].Finding.Pattern.Text, drafts))
+            .Select(drafts => new Place(drafts[0].IsTransfer ? drafts[0].Finding.Suggestion.Other!.Name : drafts[0].Payee ?? RuleText.MoveName(drafts[0].Finding.Pattern.Last.Description, false) ?? drafts[0].Finding.Pattern.Text, drafts))
             .OrderBy(place => place.Drafts.Min(draft => shown.GetValueOrDefault(draft.Key, int.MaxValue))).ThenByDescending(place => place.Total)];
         foreach (var draft in Places.SelectMany(place => place.Drafts)) shown.TryAdd(draft.Key, shown.Count);
 
@@ -138,8 +150,9 @@ public class FundBoard
             if (!fund.IsAmountSet && fund.Places.Count > 0) fund.Amount = Rounded(fund.Average);
             if (fund.IsTouched) continue;
             // Once there are funds, someone has already decided what gets one.
+            // A dollar or two in each budget isn't worth an envelope.
             // "Other" is what nobody could place, so it says nothing about what the money is for.
-            fund.IsKept = isFirst == true && fund.Places.Sum(place => place.Times) > 2 && fund.Name != "Other";
+            fund.IsKept = isFirst == true && fund.Places.Sum(place => place.Times) > 2 && fund.Average >= 3 && fund.Name != "Other";
         }
         Funds.RemoveAll(fund => fund is { Item: null, IsTouched: false, Places.Count: 0 });
         // Nothing moves away from under someone who is changing it.
@@ -150,7 +163,7 @@ public class FundBoard
     public static decimal? Rounded(decimal average) => average > 0 ? Math.Ceiling(average / 5) * 5 : null;
 
     /// <summary>Clear enough from the history that its category says where it goes.</summary>
-    private static bool IsPlain(Place place) => !place.IsTransfer && !place.SellsManyThings && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime);
+    private static bool IsPlain(Place place) => !place.IsTransfer && !place.IsMove && !place.SellsManyThings && place.Service is null && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime);
 
     /// <summary>Puts each place where someone chose, or where its category says.</summary>
     private void Settle()
@@ -164,6 +177,10 @@ public class FundBoard
                 (Choice.Fund, { } fund) when Funds.Contains(fund) => (fund, false),
                 (Choice.JustMoved, _) => (null, true),
                 null when place.IsTransfer => (null, place.Times > 1 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
+                // Recorded under its category, unless there is none or it's "Other", which only says that nobody could place it.
+                // Less than a dollar is a bank checking that the account is there, not a payment.
+                null when place.IsMove => (null, place.CategoryId is { } known && NameOf(known) != "Other"
+                    && place.Drafts.Sum(draft => draft.Finding.Pattern.Seen.Count(bank => Math.Abs(bank.Amount) >= 1)) > 2 && !place.Drafts.Exists(draft => draft.Finding.AsksEachTime)),
                 null when IsPlain(place) => (Funds.Find(fund => fund.AccountId == place.AccountId && place.CategoryId is { } id && fund.Categories.Contains(id)), false),
                 _ => (null, false),
             };
@@ -184,7 +201,7 @@ public class FundBoard
         Move(place, fund);
     }
 
-    /// <summary>For a transfer that is only money moving between accounts.</summary>
+    /// <summary>For a transfer that is only money moving between accounts, or a payment on a debt that isn't here.</summary>
     public void JustMove(Place place) => Choose(place, Choice.JustMoved, null);
 
     private void Choose(Place place, Choice choice, FundPlan? fund)
@@ -261,7 +278,7 @@ public class FundBoard
         var suggestion = draft.Finding.Suggestion;
         var fund = place.Fund;
         // Something moved into a fund by hand is what the fund is for, unless the fund covers its own category too.
-        var category = place.IsTransfer ? null : fund!.Categories.Contains(draft.CategoryId ?? 0) ? draft.CategoryId : fund.Categories[0];
+        var category = place.IsTransfer ? null : fund is null ? place.CategoryId : fund.Categories.Contains(draft.CategoryId ?? 0) ? draft.CategoryId : fund.Categories[0];
         return new Agreed(suggestion.Rule with
         {
             Name = place.IsTransfer ? Show.MoveTo(suggestion.To) : draft.Payee, Payee = place.IsTransfer ? null : draft.Payee, CategoryId = category,

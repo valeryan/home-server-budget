@@ -485,6 +485,7 @@ public sealed class ConnectionTests : IDisposable
     {
         await Get<Mail>().ConnectAsync("smtp.example.com", 587, "robin@example.com", "the mail password");
         var key = await SetUpDriveAsync();
+        await File.WriteAllTextAsync(Path.Combine(folder, "plaid-connections.key"), "kept banks");
         await Get<Backup>().RunAsync();
 
         var server = Directory.CreateDirectory(Path.Combine(folder, "another")).FullName;
@@ -508,6 +509,7 @@ public sealed class ConnectionTests : IDisposable
         Assert.Empty(Directory.GetDirectories(server));
         File.Delete(Path.Combine(server, "keys"));
         Assert.Equal(0, await Restore(key));
+        Assert.Equal("kept banks", await File.ReadAllTextAsync(Path.Combine(server, "plaid-connections.key")));
         Assert.Single(Directory.GetDirectories(server, "before-restore-*"));
         Assert.False(Directory.Exists(Path.Combine(server, "restoring")));
 

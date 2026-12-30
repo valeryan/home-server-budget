@@ -6,7 +6,7 @@ using HomeBudget.Setup;
 namespace HomeBudget.Backups;
 
 /// <summary>
-/// A backup that can leave the server: the database and the keys that open its saved connections, in one encrypted
+/// A backup that can leave the server: the database, the kept bank connections and the keys that open both, in one encrypted
 /// file. That file and the recovery key are all it takes to restore everything on another machine.
 /// </summary>
 /// <remarks>
@@ -16,7 +16,7 @@ namespace HomeBudget.Backups;
 public static class LockedBackup
 {
     public const string Extension = ".hbb";
-    private const string Database = "budget.db", Keys = "keys/";
+    private const string Database = "budget.db", Keys = "keys/", Banks = "banks/";
     private const int SaltAt = 4, NonceAt = 20, TagAt = 32, BodyAt = 48;
 
     /// <summary>No I, L, O or U, so it can be read out or typed without mix-ups.</summary>
@@ -34,13 +34,14 @@ public static class LockedBackup
         return key.Length == 32 && key.All(Letters.Contains) ? key : null;
     }
 
-    public static byte[] Make(string databaseFile, string keyFolder, string key)
+    public static byte[] Make(string databaseFile, string keyFolder, string key, IEnumerable<string> bankFiles)
     {
         using var zipped = new MemoryStream();
         using (var zip = new ZipArchive(zipped, ZipArchiveMode.Create, leaveOpen: true))
         {
             zip.CreateEntryFromFile(databaseFile, Database);
             foreach (var file in Directory.GetFiles(keyFolder, "*.xml")) zip.CreateEntryFromFile(file, Keys + Path.GetFileName(file));
+            foreach (var file in bankFiles) zip.CreateEntryFromFile(file, Banks + Path.GetFileName(file));
         }
 
         var plain = zipped.ToArray();
@@ -54,7 +55,7 @@ public static class LockedBackup
     }
 
     /// <summary>Unlocks a backup into an empty folder, and makes sure the database in it can be read.</summary>
-    public static async Task<(string Database, string[] Keys)> OpenAsync(byte[] locked, string key, string folder)
+    public static async Task<(string Database, string[] Keys, string[] Banks)> OpenAsync(byte[] locked, string key, string folder)
     {
         if (locked.Length <= BodyAt || !locked.AsSpan(0, Kind.Length).SequenceEqual(Kind)) throw new SetupProblem("That file isn't a backup from this app.");
         var clean = Clean(key) ?? throw new SetupProblem("That isn't a whole recovery key. It has 8 groups of 4 letters and numbers.");
@@ -70,18 +71,21 @@ public static class LockedBackup
         }
 
         var database = Path.Combine(folder, Database);
-        var keys = new List<string>();
+        string[] keys, banks;
         using (var zip = new ZipArchive(new MemoryStream(plain)))
         {
             zip.GetEntry(Database)!.ExtractToFile(database);
-            foreach (var entry in zip.Entries.Where(entry => entry.FullName.StartsWith(Keys, StringComparison.Ordinal)))
-            {
-                keys.Add(Path.Combine(folder, entry.Name));
-                entry.ExtractToFile(keys[^1]);
-            }
+            (keys, banks) = (Extract(zip, Keys), Extract(zip, Banks));
         }
         if (!await BackupStore.IsWholeAsync(database)) throw new SetupProblem("The backup opened, but the database in it is damaged. Try an older one.");
-        return (database, [.. keys]);
+        return (database, keys, banks);
+
+        string[] Extract(ZipArchive zip, string kind) => [.. zip.Entries.Where(entry => entry.FullName.StartsWith(kind, StringComparison.Ordinal)).Select(entry =>
+        {
+            var file = Path.Combine(folder, entry.Name);
+            entry.ExtractToFile(file);
+            return file;
+        })];
     }
 
     private static byte[] FileKey(string key, byte[] locked) =>

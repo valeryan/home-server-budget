@@ -31,7 +31,7 @@
             <CategoryLists />
             break;
         case 2:
-            <p>The app reads up to 90 days of history to find your income, your bills and what you usually spend.</p>
+            <p>The app reads the history your bank sends to find your income, your bills and what you usually spend.</p>
             <BankPanel @ref="panel" IsGuide="true" />
             @if (history.Count > 0)
             {
@@ -105,10 +105,10 @@
         await LoadAsync();
         // Without a step in the address, it opens where there is still something to do.
         step = Step is >= 1 and <= 6 ? Step.Value : Enumerable.Range(1, 5).Where(i => !IsDone(i)).FirstOrDefault(6);
-        if (step > 2 && data!.Connection is { AccountsChosen: false } connection && budgetable.Count > 0 && !data.Accounts.Exists(IsWaiting))
+        if (step > 2 && data!.Connections.Exists(c => !c.AccountsChosen) && budgetable.Count > 0 && !data.Accounts.Exists(IsWaiting))
         {
             await Bank.SetAccountsChosenAsync();
-            connection.AccountsChosen = true;
+            data.Connections.ForEach(connection => connection.AccountsChosen = true);
         }
     }
 
@@ -141,7 +141,7 @@
     private bool IsDone(int i) => i switch
     {
         1 => data!.Categories.Count > 0,
-        2 => data!.Connection is { } connection ? connection.AccountsChosen : data.Accounts.Exists(a => !a.IsRetired),
+        2 => data!.Connections.Count > 0 ? data.Connections.TrueForAll(connection => connection.AccountsChosen) : data.Accounts.Exists(a => !a.IsRetired),
         3 => budgetable.Count > 0 && Undated is null,
         4 => data!.Items.Exists(item => item.Kind == ItemKind.Income),
         5 => data!.Items.Exists(item => item.Kind != ItemKind.Income),

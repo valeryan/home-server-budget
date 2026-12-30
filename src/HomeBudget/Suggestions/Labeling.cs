@@ -14,9 +14,12 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
 {
     private static readonly TimeSpan BetweenUpdates = TimeSpan.FromSeconds(4), BeforeTryingAgain = TimeSpan.FromMinutes(5);
 
+    /// <summary>Goes up when the instructions change enough that everything is worth asking again.</summary>
+    public const int Version = 1;
+
     private readonly SemaphoreSlim wake = new(1, 1);
     private readonly HashSet<string> again = [];
-    private HashSet<string> left = [];
+    private HashSet<string> left = [], improving = [];
 
     public bool IsOn => labeler.IsOn;
 
@@ -26,12 +29,14 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
     /// <summary>What it's waiting for, in words. Null when it's fine.</summary>
     public string? Problem { get; private set; }
 
-    public bool IsBusyWith(string text) => left.Contains(text);
+    /// <summary>Whether there is nothing to show for it yet. One that only gets a better answer keeps the old one until then.</summary>
+    public bool IsBusyWith(string text) => left.Contains(text) && !improving.Contains(text);
 
     /// <summary>Forgets an answer and asks for another.</summary>
     public async Task AskAgainAsync(string text)
     {
         lock (again) again.Add(text);
+        improving = [.. improving.Where(other => other != text)];
         left = [.. left, text];
         await using (var db = await databases.CreateDbContextAsync()) await db.Labels.Where(label => label.Text == text).ExecuteDeleteAsync();
         changes.Announce();
@@ -116,18 +121,20 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
         changes.Announce();
     }
 
-    /// <summary>Goes through everything that has no label yet.</summary>
+    /// <summary>Goes through everything that has no label yet, and then what was labeled with older instructions. Nothing a person saved is changed.</summary>
     public async Task RunAsync(CancellationToken stop)
     {
         List<Category> categories;
         List<Pattern> open;
+        HashSet<string> had;
         await using (var db = await databases.CreateDbContextAsync(stop))
         {
             var data = await SpendingData.LoadAsync(db);
             categories = [.. data.Categories.Where(c => c is { IsIncome: false, IsRetired: false })];
+            had = Answered(data).Select(label => label.Text).ToHashSet();
             open = categories.Count == 0 ? [] : Open(data);
         }
-        left = [.. open.Select(pattern => pattern.Text)];
+        (improving, left) = ([.. open.Select(pattern => pattern.Text).Where(had.Contains)], [.. open.Select(pattern => pattern.Text)]);
         if (open.Count == 0) return;
 
         await labeler.PrepareAsync(Tell, stop);
@@ -144,7 +151,9 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
                 var category = categories.Find(c => c.Name == answer?.Category)?.Id;
                 // It may have been deleted or merged while the AI was thinking.
                 var isThere = category is not null && await db.Categories.AnyAsync(c => c.Id == category, stop);
-                (label.Payee, label.CategoryId, label.IsBill, label.Failed) = (answer?.Payee, isThere ? category : null, answer?.IsBill ?? false, answer is null);
+                label.Version = Version;
+                // No answer this time is no reason to lose the one there is.
+                if (isThere || label.CategoryId is null) (label.Payee, label.CategoryId, label.IsBill, label.Failed) = (answer?.Payee, isThere ? category : null, answer?.IsBill ?? false, answer is null);
                 await db.SaveChangesAsync(stop);
             }
             left = [.. left.Where(text => text != pattern.Text)];
@@ -154,16 +163,18 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
         }
     }
 
+    /// <summary>A label without a category lost it when the category was deleted.</summary>
+    private static IEnumerable<Label> Answered(SpendingData data) => data.Labels.Where(label => label.Failed || label.CategoryId is not null);
+
     /// <summary>What needs a label, with what waits for review first.</summary>
     private static List<Pattern> Open(SpendingData data)
     {
-        // A label without a category lost it when the category was deleted.
-        var done = data.Labels.Where(label => label.Failed || label.CategoryId is not null).Select(label => label.Text).ToHashSet();
+        var had = Answered(data).ToDictionary(label => label.Text, label => label.Version);
         var rules = data.Rules.Where(rule => !rule.IsOff).ToList();
         return [.. Patterns.Find(data)
-            .Where(pattern => pattern is { IsMoneyIn: false, Other: null } && !done.Contains(pattern.Text)
+            .Where(pattern => pattern is { IsMoneyIn: false, Other: null } && !RuleText.IsOwnMove(pattern.Last.Description) && !(had.TryGetValue(pattern.Text, out var version) && version >= Version)
                 && pattern.Seen.Any(bank => bank.Transaction is null && !rules.Exists(rule => Matcher.Fits(rule, bank))))
             .GroupBy(pattern => pattern.Text).Select(group => group.MaxBy(pattern => pattern.Seen.Count)!)
-            .OrderByDescending(pattern => pattern.Seen.Any(SpendingData.IsForReview)).ThenByDescending(pattern => pattern.Last.Date)];
+            .OrderBy(pattern => had.ContainsKey(pattern.Text)).ThenByDescending(pattern => pattern.Seen.Any(SpendingData.IsForReview)).ThenByDescending(pattern => pattern.Last.Date)];
     }
 }

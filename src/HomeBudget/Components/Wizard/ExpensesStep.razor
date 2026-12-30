@@ -4,8 +4,8 @@
 @* Everything that goes out: what comes on a schedule, and what money is set aside for. *@
 <section class="card col">
     <div class="cr"><h2>Recurring</h2><button type="button" class="sec" @onclick="() => adding = ItemKind.Bill"><Icon Name="plus" />Add one</button></div>
-    <p>Anything on a schedule, from every week to once a year. The app checks what came at least 3 times on a steady schedule and looks like a bill, a payment on a debt or a transfer. Check the rest yourself if they belong here, or open one to change it.</p>
-    <p class="sm mut">The bank's history is only about 90 days, so add what comes less often yourself, such as car registration or a yearly membership.</p>
+    <p>Anything on a schedule, from every week to once a year. The app checks what comes on a steady schedule and looks like a bill, a payment on a debt or a transfer. Check the rest yourself if they belong here, or open one to change it.</p>
+    <p class="sm mut">The bank's history can miss what comes less often, so add that yourself, such as car registration or a yearly membership.</p>
     <div>
         @foreach (var (item, draft, _) in rows)
         {
@@ -13,15 +13,24 @@
             {
                 if (service[0] != draft) continue;
                 <section class="svc" @key="@($"s{draft.Key}")" aria-label="@draft.Payee">
-                    <div class="cr"><b>@draft.Payee, @service.Count payments</b><button type="button" class="lnk" @onclick="() => PoolAsync(service)">Use one fund instead</button></div>
-                    <p class="sm mut">The bank writes the same thing for each of these, so only the amount tells them apart. Give each one a name.</p>
+                    <div class="cr"><b>@draft.Payee, @(service.Count == 1 ? "1 payment that repeats" : $"{service.Count} payments that repeat")</b><button type="button" class="lnk" @onclick="() => PoolAsync(service)">Use one fund instead</button></div>
+                    <p class="sm mut">@(service.Count == 1 ? "The bank doesn't say what this one is for. Give it a name." : "The bank writes the same thing for each of these, so only the amount tells them apart. Give each one a name.")</p>
                     @foreach (var one in service) { <FindingRow @key="one.Key" Draft="one" Data="Data" AsksName="true" Accounts="Accounts" Account="@On(one.AccountId)" Not="Not on a schedule" OnNot="() => MoveAsync([one], false)" OnChange="Change" /> }
+                    @if (Rest(service) is { } rest) { <p class="sm mut rst">@(rest.Times == 1 ? "1 more came" : $"{rest.Times} more came") on no schedule. @(rest.Fund is { IsKept: true } fund ? $"They count toward {fund.Name}." : "They wait on the Spending page, so you can choose a category for each one.")</p> }
                 </section>
             }
             else if (item is not null) { <SavedItem @key="@($"i{item.Id}")" Item="item" Next="Data.NextDue(item, Clock.Today)" Today="Clock.Today" Account="@(On(item.FromAccountId) is { } payer ? $"{(item.Kind == ItemKind.Transfer ? "From" : "Paid from")} {payer}" : null)" OnEdit="() => editing = item" /> }
             else if (draft is not null) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Accounts="Accounts" Account="@On(draft.AccountId)" Not="Not on a schedule" OnNot="() => MoveAsync([draft], false)" OnChange="Change" /> }
         }
     </div>
+    @if (past.Count > 0)
+    {
+        <details>
+            <summary>Stopped, or only came once (@past.Count)</summary>
+            <p class="sm mut">Nothing is planned for these. Check one if you still expect it, such as something you pay once a year.</p>
+            @foreach (var draft in past) { <FindingRow @key="draft.Key" Draft="draft" Data="Data" Accounts="Accounts" Account="@On(draft.AccountId)" Not="Not on a schedule" OnNot="() => MoveAsync([draft], false)" OnChange="Change" /> }
+        </details>
+    }
     @if (Totals is { Count: > 0 } totals)
     {
         <details>
@@ -32,7 +41,7 @@
             <p class="sm mut">This money is planned already, so these don't need a fund too. Payments on your debts and transfers aren't counted.</p>
         </details>
     }
-    @if (rows.Count == 0) { <p class="hint">Nothing regular showed up in the history yet.</p> }
+    @if (rows.Count + past.Count == 0) { <p class="hint">Nothing regular showed up in the history yet.</p> }
 </section>
 
 <section class="card col">
@@ -94,6 +103,25 @@
     @if (!board.Kept.Any()) { <p class="hint">No funds yet. Add one, or make one from your spending below.</p> }
 </section>
 
+@if (board.MovedOut.Any())
+{
+    <section class="card col">
+        <h2>Paid to debts and accounts that aren't here</h2>
+        <p>The bank's words say these went to a loan, a card or an account at another bank. Add it under Accounts, and payments to it can be matched. Until then, choose whether to record them under a category or look at each one.</p>
+        <ul class="rows">
+            @foreach (var place in board.MovedOut)
+            {
+                <li class="cr ask" @key="place.Drafts[0].Key"><span><b>@place.Name</b><br /><span class="sm mut">@place.Drafts[0].Finding.Pattern.Reason</span></span>
+                    <select class="in addto" aria-label="@($"What to do with {place.Name}")" value="@(place.IsJustMoved ? "moved" : "")" @onchange="change => Put(place, change.Value)">
+                        @if (place.CategoryId is { } category) { <option value="moved">Record under @board.NameOf(category)</option> }
+                        <option value="">Ask me each time</option>
+                        @foreach (var (fund, i) in board.Funds.Select((fund, i) => (fund, i)).Where(one => one.fund.IsKept && one.fund.AccountId == place.AccountId)) { <option value="@i">Count it toward @fund.Name</option> }
+                        <option value="recurring">It's on a schedule</option>
+                    </select></li>
+            }
+        </ul>
+    </section>
+}
 @if (board.Possible.Any() || board.Asked.Any())
 {
     <section class="card col">
@@ -107,7 +135,7 @@
             }
             @foreach (var place in board.Asked)
             {
-                <li class="cr ask" @key="place.Drafts[0].Key"><span><b>@place.Name</b><br /><span class="sm mut">@(place.SellsManyThings ? "Sells many kinds of things, so you can split each receipt. " : "")@Bought(place)</span></span>
+                <li class="cr ask" @key="place.Drafts[0].Key"><span><b>@place.Name</b><br /><span class="sm mut">@(place.Service is not null ? "Pays for many different things, so you choose a category for each one. " : place.SellsManyThings ? "Sells many kinds of things, so you can split each receipt. " : "")@Bought(place)</span></span>
                     <select class="in addto" aria-label="What to do with purchases from @place.Name" @onchange="change => Put(place, change.Value)">
                         <option value="">Ask me each time</option>
                         @foreach (var (fund, i) in board.Funds.Select((fund, i) => (fund, i)).Where(one => one.fund.IsKept && one.fund.AccountId == place.AccountId)) { <option value="@i">All of it is @fund.Name</option> }
@@ -168,6 +196,9 @@
     private readonly FundBoard board = new();
     private List<Draft> drafts = [];
     private List<(RecurringItem? Item, Draft? Draft, DateOnly? Next)> rows = [];
+
+    /// <summary>What stopped or came once, the latest first.</summary>
+    private List<Draft> past = [];
     private List<Category> spending = [];
     private RecurringItem? editing;
     private ItemKind? adding;
@@ -203,9 +234,10 @@
         // Two policies with one company need names that tell them apart.
         var taken = there.Select(item => item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var draft in found.Where(draft => draft is { IsTouched: false, ItemId: null, Name: not null })
-            .Where(draft => taken.Contains(draft.Name!) || found.Exists(other => other != draft && other.ItemId is null && other.Finding.Suggestion.Payee == draft.Name)).ToList())
+            .Where(draft => taken.Contains(draft.Name!) || found.Exists(other => other != draft && other.ItemId is null && (draft.Finding.IsPast || !other.Finding.IsPast) && other.Finding.Suggestion.Payee == draft.Name)).ToList())
             draft.Name = draft.Suggested = $"{draft.Name} {Show.Money(draft.Amount ?? 0)}";
-        rows = [.. there.Select(item => ((RecurringItem?)item, (Draft?)null, Data.NextDue(item, Clock.Today))).Concat(found.Select(draft => ((RecurringItem?)null, (Draft?)draft, draft.Next)))
+        past = [.. found.Where(draft => draft.Finding.IsPast).OrderByDescending(draft => draft.Finding.Pattern.Last.Date)];
+        rows = [.. there.Select(item => ((RecurringItem?)item, (Draft?)null, Data.NextDue(item, Clock.Today))).Concat(found.Where(draft => !draft.Finding.IsPast).Select(draft => ((RecurringItem?)null, (Draft?)draft, draft.Next)))
             .OrderBy(row => shown.GetValueOrDefault(KeyOf(row.Item1, row.Item2), int.MaxValue)).ThenBy(row => row.Item3 is null).ThenBy(row => row.Item3)];
         foreach (var (item, draft, _) in rows) shown.TryAdd(KeyOf(item, draft), shown.Count);
         Refresh();
@@ -224,7 +256,12 @@
 
     /// <summary>Several payments one service takes, which the bank writes the same way. Null if it's the only one.</summary>
     private List<Draft>? Service(Draft draft) => rows.Where(row => row.Draft is { IsTransfer: false } other && other.Finding.Pattern is var pattern
-        && pattern.Account == draft.Finding.Pattern.Account && pattern.Text == draft.Finding.Pattern.Text).Select(row => row.Draft!).ToList() is { Count: > 1 } several && !draft.IsTransfer ? several : null;
+        && pattern.Account == draft.Finding.Pattern.Account && (pattern.Text == draft.Finding.Pattern.Text || other.Finding.Suggestion.Service is { } service && service == draft.Finding.Suggestion.Service))
+        .Select(row => row.Draft!).ToList() is { Count: > 0 } several && !draft.IsTransfer && (several.Count > 1 || draft.Finding.Suggestion.Service is not null) ? several : null;
+
+    /// <summary>What else was paid through the same service or company.</summary>
+    private Place? Rest(List<Draft> service) => board.Places.Find(place => place.AccountId == service[0].Finding.Pattern.Account.Id
+        && (place.Service is { } name && name == service[0].Finding.Suggestion.Service || place.Drafts.Exists(draft => draft.Finding.Pattern.Text == service[0].Finding.Pattern.Text)));
 
     /// <summary>Sets one amount aside for everything a service takes, instead of planning each payment.</summary>
     private async Task PoolAsync(List<Draft> service)
