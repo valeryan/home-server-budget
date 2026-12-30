@@ -26,8 +26,8 @@
                     @if (open == name)
                     {
                         <form class="open add" @onsubmit="() => SetPasswordAsync(name)">
-                            <div class="fd grow"><label for="reset">New password for @name</label><PasswordBox><input id="reset" class="in" type="password" autocomplete="new-password" @bind="password" /></PasswordBox></div>
-                            <div class="fd grow"><label for="reset-again">The same password again</label><PasswordBox><input id="reset-again" class="in" type="password" autocomplete="new-password" @bind="passwordAgain" /></PasswordBox></div>
+                            <div class="fd grow"><label for="reset">New password for @name</label><PasswordBox><input id="reset" class="in" type="password" autocomplete="new-password" @bind="password" @bind:event="oninput" /></PasswordBox></div>
+                            <div class="fd grow"><label for="reset-again">The same password again</label><PasswordBox><input id="reset-again" class="in" type="password" autocomplete="new-password" @bind="passwordAgain" @bind:event="oninput" /></PasswordBox></div>
                             <button type="submit" class="pri" disabled="@IsSaving">Set password</button>
                             <p class="mut sm">At least 10 characters. Within 5 minutes, @name is signed out everywhere and has to log in with it.</p>
                         </form>
@@ -72,8 +72,8 @@
         <div class="ch"><h2>Add a login yourself</h2></div>
         <form class="add" @onsubmit="AddAsync">
             <label class="grow"><span class="lb">Username</span><input class="in" autocomplete="off" @bind="newName" /></label>
-            <div class="fd grow"><label for="new-password">Password</label><PasswordBox><input id="new-password" class="in" type="password" autocomplete="new-password" @bind="newPassword" /></PasswordBox></div>
-            <div class="fd grow"><label for="new-password-again">The same password again</label><PasswordBox><input id="new-password-again" class="in" type="password" autocomplete="new-password" @bind="newPasswordAgain" /></PasswordBox></div>
+            <div class="fd grow"><label for="new-password">Password</label><PasswordBox><input id="new-password" class="in" type="password" autocomplete="new-password" @bind="newPassword" @bind:event="oninput" /></PasswordBox></div>
+            <div class="fd grow"><label for="new-password-again">The same password again</label><PasswordBox><input id="new-password-again" class="in" type="password" autocomplete="new-password" @bind="newPasswordAgain" @bind:event="oninput" /></PasswordBox></div>
             <button type="submit" class="pri" disabled="@IsSaving">Add</button>
             <p class="mut sm">At least 10 characters.</p>
         </form>
