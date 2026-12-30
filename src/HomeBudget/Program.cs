@@ -157,10 +157,13 @@ app.MapPost("/logout", async (SignInManager<IdentityUser> signIn) =>
     return Results.LocalRedirect("/login");
 });
 
-app.MapGet("/profile/email/confirm", async (string? code, ClaimsPrincipal who, UserManager<IdentityUser> users) =>
+app.MapGet("/profile/email/confirm", async (string? user, string? email, string? code, ClaimsPrincipal who, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn) =>
+{
     // Takes a login, so someone who got the link by mistake can't confirm that the address is right.
-    Results.LocalRedirect(await users.GetUserAsync(who) is { } user && (user.EmailConfirmed || (await users.ConfirmEmailAsync(user, Recovery.Unpack(code))).Succeeded)
-        ? "/profile?saved=confirmed" : "/profile?saved=unconfirmed"));
+    if (await users.GetUserAsync(who) is not { } me || !await Recovery.ConfirmAsync(users, me, user, email, code)) return Results.LocalRedirect("/profile?saved=unconfirmed");
+    await signIn.RefreshSignInAsync(me);
+    return Results.LocalRedirect("/profile?saved=confirmed");
+});
 app.MapGoogle();
 app.MapReceipts();
 app.MapPlaid();

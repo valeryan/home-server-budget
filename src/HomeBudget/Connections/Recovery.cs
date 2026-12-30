@@ -16,22 +16,58 @@ namespace HomeBudget.Connections;
 /// </summary>
 public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time, ILogger<Recovery> log)
 {
-    private const string Us = "HomeBudget", Site = "Site";
+    private const string Us = "HomeBudget", Site = "Site", New = "NewEmail";
     private static readonly TimeSpan BetweenLinks = TimeSpan.FromMinutes(2);
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> lastSent = new();
 
-    /// <summary>Puts another address on a login. Links that went to the old one stop working.</summary>
+    /// <summary>
+    /// Puts another address on a login. One that was confirmed stays in use until the new one is too, so a typo can't
+    /// take away the only way back in.
+    /// </summary>
     /// <param name="site">This app's address, as the person sees it.</param>
     public static async Task ChangeAsync(UserManager<IdentityUser> users, IdentityUser user, string? email, string site)
     {
         email = Mail.Check(email);
-        if (!string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase))
+        var isSame = string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase);
+        if (user.EmailConfirmed && !isSame) await users.SetAuthenticationTokenAsync(user, Us, New, email);
+        else await users.RemoveAuthenticationTokenAsync(user, Us, New);
+        if (!user.EmailConfirmed && !isSame)
         {
             var result = await users.SetEmailAsync(user, email);
             if (!result.Succeeded) throw new SetupProblem(string.Join(" ", result.Errors.Select(error => error.Description)));
         }
         await RememberSiteAsync(users, user, site);
+    }
+
+    /// <summary>The address on a login that its owner still has to confirm, if there is one.</summary>
+    public static async Task<string?> UnconfirmedAsync(UserManager<IdentityUser> users, IdentityUser user) =>
+        user.EmailConfirmed ? await users.GetAuthenticationTokenAsync(user, Us, New) : user.Email;
+
+    /// <summary>What someone opening a link to confirm an address ends up with. Only their own link counts.</summary>
+    public static async Task<bool> ConfirmAsync(UserManager<IdentityUser> users, IdentityUser user, string? userId, string? email, string? code)
+    {
+        if (user.Id != userId || email is null) return false;
+        // Already done, by pressing the link twice.
+        if (user.EmailConfirmed && string.Equals(user.Email, email, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.Equals(await UnconfirmedAsync(users, user), email, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!user.EmailConfirmed) return (await users.ConfirmEmailAsync(user, Unpack(code))).Succeeded;
+        // This also ends links that went to the old address.
+        if (!(await users.ChangeEmailAsync(user, email, Unpack(code))).Succeeded) return false;
+        await users.RemoveAuthenticationTokenAsync(user, Us, New);
+        return true;
+    }
+
+    /// <summary>
+    /// What to tell someone who couldn't reset their password now: the address to confirm, or an empty one if there is
+    /// none. Null if they're fine, or while the app can't send email anyway.
+    /// </summary>
+    public async Task<string?> MissingAsync(string? name)
+    {
+        if (name is null || await mail.FindAsync() is null) return null;
+        await using var scope = scopes.CreateAsyncScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByNameAsync(name);
+        return user is null or { EmailConfirmed: true } ? null : user.Email ?? "";
     }
 
     /// <summary>
@@ -55,12 +91,12 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
     {
         await using var scope = scopes.CreateAsyncScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-        if (await users.FindByIdAsync(userId) is not { Email: { } email, EmailConfirmed: false } user) return;
+        if (await users.FindByIdAsync(userId) is not { } user || await UnconfirmedAsync(users, user) is not { } email) return;
         if (await users.GetAuthenticationTokenAsync(user, Us, Site) is not { } site) return;
-        var code = Pack(await users.GenerateEmailConfirmationTokenAsync(user));
+        var code = Pack(user.EmailConfirmed ? await users.GenerateChangeEmailTokenAsync(user, email) : await users.GenerateEmailConfirmationTokenAsync(user));
         await mail.SendAsync(email, "Confirm your email for the home budget", $"""
             Open this link to confirm that this is your email address:
-            {site}/profile/email/confirm?code={code}
+            {site}/profile/email/confirm?user={Uri.EscapeDataString(user.Id)}&email={Uri.EscapeDataString(email)}&code={code}
 
             You may have to log in first, as {user.UserName}. The link works for a day.
             After that, you can use this address to reset your password if you forget it.
@@ -86,14 +122,14 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
         {
             if (await users.GetAuthenticationTokenAsync(user, Us, Site) is not { } site || !MaySend(user.Id)) continue;
             var code = Pack(await users.GeneratePasswordResetTokenAsync(user));
-            await mail.SendAsync(user.Email!, "Reset your home budget password", $"""
+            await TryAsync(() => mail.SendAsync(user.Email!, "Reset your home budget password", $"""
                 Someone asked to reset the password for {user.UserName} in the home budget.
 
                 Open this link to set a new one:
                 {site}/reset-password?user={Uri.EscapeDataString(user.Id)}&code={code}
 
                 It works once, for an hour. If this wasn't you, you can ignore it. Your password stays the same.
-                """);
+                """), () => lastSent.TryRemove(user.Id, out _));
         }
     });
 
@@ -106,7 +142,9 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
         return true;
     }
 
-    private void InBackground(Func<Task> send) => _ = Task.Run(async () =>
+    private void InBackground(Func<Task> send) => _ = Task.Run(() => TryAsync(send));
+
+    private async Task TryAsync(Func<Task> send, Action? ifNot = null)
     {
         try
         {
@@ -116,8 +154,9 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
         {
             // The email card under Connections shows it too, if it was the mail server.
             log.LogWarning(problem, "A link didn't go out");
+            ifNot?.Invoke();
         }
-    });
+    }
 
     private static string Pack(string code) => Base64Url.EncodeToString(Encoding.UTF8.GetBytes(code));
 

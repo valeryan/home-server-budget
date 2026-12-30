@@ -1,0 +1,16 @@
+@inject Recovery Recovery
+
+@* Shown until it's done, because nobody finds out in time that a link to reset their password can't reach them. *@
+@if (missing is not null)
+{
+    <p class="notice warn">@(missing == "" ? "You have no recovery email yet, so a forgotten password would lock you out." : $"Open the link in the email to {missing}, so you can get back in if you forget your password.")
+        <a href="profile">@(missing == "" ? "Add one" : "Didn't get it?")</a></p>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? Who { get; set; }
+
+    private string? missing;
+
+    protected override async Task OnInitializedAsync() => missing = await Recovery.MissingAsync(Who is null ? null : (await Who).User.Identity?.Name);
+}
