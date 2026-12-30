@@ -73,7 +73,11 @@ It asks for the key, checks the backup before changing anything, and keeps the d
 Setup, Connections holds everything that talks to another service. Each part is optional, and what it's saved with is
 encrypted in the database and never shown.
 
-- **Email** sends invites through any mail server with a password and TLS. It's saved only if a test gets through.
+- **Email** sends invites and links to reset a password through any mail server with a password and TLS. It's saved only if a test gets through.
+- **A forgotten password** can be reset with a link by email (`Recovery`), once that person has confirmed their address.
+  Google's own address counts as confirmed. Without email or an address, anyone else with a login can set a new password
+  under Setup, Users, and so can `create-user` on the server. Links use the address the person had the app open at when they saved
+  their email, never the one in the request. If the app moves, everyone saves theirs again on their Profile page.
 - **Google sign-in** needs an OAuth client of your own, and the page has the steps. People add their Google account to a
   login they already have, or use one to accept an invite, along with a username and a backup password. Any other Google account is turned away.
 - **Google Drive** uses the same client, with the `drive.file` permission, which only reaches files the app made. Each

@@ -15,8 +15,13 @@
         {
             <p class="notice bad" role="alert">@problem</p>
         }
+        else if (Reset == "done")
+        {
+            <p class="notice ok" role="status">Your new password is saved. Log in with it.</p>
+        }
         <div class="fd"><label for="name">Username</label><input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" required /></div>
         <div class="fd"><label for="password">Password</label><PasswordBox><input id="password" class="in" name="Form.Password" type="password" autocomplete="current-password" required /></PasswordBox></div>
+        <p class="sm"><a href="forgot-password">Forgot your password?</a></p>
         <button type="submit" class="pri">Log in</button>
     </form>
     @if (hasGoogle)
@@ -43,6 +48,9 @@
 
     [SupplyParameterFromQuery]
     private string? Google { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? Reset { get; set; }
 
     protected override async Task OnInitializedAsync()
     {

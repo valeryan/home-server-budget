@@ -128,7 +128,7 @@ public class GoogleHandlerForOwn(IOptionsMonitor<GoogleOptions> options, ILogger
 /// </summary>
 public static class GoogleSignIn
 {
-    public const string Scheme = "Google", TryScheme = "GoogleTry", DriveScheme = "GoogleDrive", PictureClaim = "picture";
+    public const string Scheme = "Google", TryScheme = "GoogleTry", DriveScheme = "GoogleDrive", PictureClaim = "picture", IsCheckedClaim = "email_verified";
 
     /// <summary>How long someone with an invite has to pick a username and password after Google let them through.</summary>
     public static readonly TimeSpan TimeToFinish = TimeSpan.FromMinutes(30);
@@ -163,6 +163,7 @@ public static class GoogleSignIn
     {
         (options.SignInScheme, options.CallbackPath) = (IdentityConstants.ExternalScheme, Callback);
         options.ClaimActions.MapJsonKey(PictureClaim, "picture");
+        options.ClaimActions.MapJsonKey(IsCheckedClaim, "email_verified");
         GoBackOnFailure(options);
     }
 
@@ -187,7 +188,12 @@ public static class GoogleSignIn
             var info = await signIn.GetExternalLoginInfoAsync();
             var result = info is null ? null : await signIn.ExternalLoginSignInAsync(info.LoginProvider, info.ProviderKey, isPersistent: true, bypassTwoFactor: true);
             await http.SignOutAsync(IdentityConstants.ExternalScheme);
-            if (result?.Succeeded == true) await pictures.KeepAsync((await users.FindByLoginAsync(info!.LoginProvider, info.ProviderKey))!.Id, info);
+            if (result?.Succeeded == true)
+            {
+                var user = (await users.FindByLoginAsync(info!.LoginProvider, info.ProviderKey))!;
+                await Recovery.TakeFromGoogleAsync(users, user, info, http.Site());
+                await pictures.KeepAsync(user.Id, info);
+            }
             return Results.LocalRedirect(result is null ? "/login?google=failed" : result.Succeeded ? LocalAddress.Or(returnUrl, "/")
                 : result.IsLockedOut ? "/login?google=locked" : "/login?google=unknown");
         }).AllowAnonymous();
@@ -230,6 +236,7 @@ public static class GoogleSignIn
             // One each, so a new one takes the place of the old.
             foreach (var old in await users.GetLoginsAsync(user!)) await users.RemoveLoginAsync(user!, old.LoginProvider, old.ProviderKey);
             if (!(await users.AddLoginAsync(user!, info)).Succeeded) return Results.LocalRedirect($"{page}failed");
+            await Recovery.TakeFromGoogleAsync(users, user!, info, http.Site());
             await pictures.KeepAsync(user!.Id, info);
             await signIn.RefreshSignInAsync(user);
             return Results.LocalRedirect($"{page}added");
@@ -275,6 +282,13 @@ public static class GoogleSignIn
             return Results.LocalRedirect("/setup/connections?drive=connected");
         });
     }
+
+    /// <summary>The address on the Google account, if Google knows it's theirs.</summary>
+    public static string? CheckedEmail(this ExternalLoginInfo google) =>
+        string.Equals(google.Principal.FindFirstValue(IsCheckedClaim), "true", StringComparison.OrdinalIgnoreCase) ? google.Principal.FindFirstValue(ClaimTypes.Email) : null;
+
+    /// <summary>This app's address, as the person sees it.</summary>
+    private static string Site(this HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
 
     /// <summary>Who Google let through for this invite. Null if nobody, if it was for something else, or if it's too long ago.</summary>
     public static async Task<ExternalLoginInfo?> FromInviteAsync(this SignInManager<IdentityUser> signIn, string token) =>

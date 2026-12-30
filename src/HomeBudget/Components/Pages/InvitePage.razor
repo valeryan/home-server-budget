@@ -6,6 +6,7 @@
 @inject Invites Invites
 @inject GoogleClients Clients
 @inject Pictures Pictures
+@inject Recovery Recovery
 @inject SignInManager<IdentityUser> SignIn
 @inject UserManager<IdentityUser> Users
 @inject NavigationManager Navigation
@@ -47,6 +48,15 @@
                     <input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" spellcheck="false" maxlength="50" pattern="[A-Za-z0-9.@@_+\-]+" title="Letters and numbers, without spaces" aria-describedby="name-hint" required />
                     <p id="name-hint" class="mut sm">Letters and numbers, without spaces.</p>
                 </div>
+                @if (googleEmail is not null)
+                {
+                    <label class="ck"><input type="checkbox" name="Form.UseGoogle" value="true" checked="@Form.UseGoogle" data-instead-of="email" /><span>Use @googleEmail as my recovery email</span></label>
+                }
+                <div class="fd">
+                    <label for="email">Recovery email</label>
+                    <input id="email" class="in" name="Form.Email" type="email" value="@Form.Email" autocomplete="email" maxlength="200" aria-describedby="email-hint" required="@(googleEmail is null || !Form.UseGoogle)" />
+                    <p id="email-hint" class="mut sm">Gets you back in if you forget your password.</p>
+                </div>
                 <div class="fd">
                     <label for="password">@(google is null ? "Password" : "Backup password")</label>
                     <PasswordBox><input id="password" class="in" name="Form.Password" type="password" autocomplete="new-password" minlength="10" aria-describedby="password-hint" required /></PasswordBox>
@@ -73,7 +83,7 @@
     private Invite? invite;
     private ExternalLoginInfo? google;
     private bool hasGoogle, isForm;
-    private string? error;
+    private string? error, googleEmail;
 
     protected override async Task OnInitializedAsync()
     {
@@ -91,6 +101,8 @@
             if (google is null) Navigation.NavigateTo($"/invite/{Uri.EscapeDataString(Token)}?google=again", forceLoad: true);
             else if (HttpMethods.IsGet(Http.Request.Method)) Form.Name = await SuggestAsync(google);
         }
+        googleEmail = google?.Principal.FindFirstValue(ClaimTypes.Email);
+        if (HttpMethods.IsGet(Http.Request.Method)) (Form.UseGoogle, Form.Email) = (googleEmail is not null, googleEmail is null ? invite.Email : null);
         // Without Google there's nothing to choose. What was sent always needs its form, even if Google's part ran out.
         isForm = !hasGoogle || google is not null || With == "password" || HttpMethods.IsPost(Http.Request.Method);
     }
@@ -112,7 +124,7 @@
         }
         try
         {
-            await Invites.AcceptAsync(Token, Form.Name ?? "", Form.Password ?? "", google);
+            await Invites.AcceptAsync(Token, Form.Name ?? "", Form.Password ?? "", google, Mail.Check(googleEmail is not null && Form.UseGoogle ? googleEmail : Form.Email));
         }
         catch (SetupProblem problem)
         {
@@ -124,7 +136,13 @@
         if (google is not null)
         {
             await Http.SignOutAsync(IdentityConstants.ExternalScheme);
+            await Recovery.TakeFromGoogleAsync(Users, user, google, Navigation.BaseUri);
             await Pictures.KeepAsync(user.Id, google);
+        }
+        if (!user.EmailConfirmed)
+        {
+            await Recovery.RememberSiteAsync(Users, user, Navigation.BaseUri);
+            Recovery.StartConfirmation(user.Id);
         }
         Navigation.NavigateTo("/", forceLoad: true);
     }
@@ -132,6 +150,8 @@
     private sealed class InviteForm
     {
         public string? Name { get; set; }
+        public string? Email { get; set; }
+        public bool UseGoogle { get; set; }
         public string? Password { get; set; }
         public string? Again { get; set; }
     }

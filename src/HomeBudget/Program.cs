@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Threading.RateLimiting;
 using HomeBudget.Backups;
 using HomeBudget.Bank;
@@ -58,6 +59,7 @@ builder.Services.AddSingleton<Secrets>();
 builder.Services.AddSingleton<IPostman, SmtpPostman>();
 builder.Services.AddSingleton<Mail>();
 builder.Services.AddSingleton<Invites>();
+builder.Services.AddSingleton<Recovery>();
 builder.Services.AddSingleton<Drive>();
 builder.Services.AddSingleton<Pictures>();
 builder.Services.AddSingleton<BackupStore>();
@@ -77,8 +79,10 @@ builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddGoogl
 builder.Services.AddIdentityCore<IdentityUser>()
     .AddEntityFrameworkStores<BudgetDb>()
     .AddSignInManager()
-    .AddDefaultTokenProviders();
+    .AddDefaultTokenProviders()
+    .AddTokenProvider<ResetCodes>(ResetCodes.Name);
 builder.Services.Configure<IdentityOptions>(config.GetSection("Identity"));
+builder.Services.Configure<IdentityOptions>(options => options.Tokens.PasswordResetTokenProvider = ResetCodes.Name);
 builder.Services.ConfigureExternalCookie(options => options.ExpireTimeSpan = GoogleSignIn.TimeToFinish);
 builder.Services.ConfigureApplicationCookie(options =>
 {
@@ -92,13 +96,14 @@ builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 
 // Lockout stops guessing at one name. This stops one address from trying many names.
+string[] beforeLogin = ["/login", "/invite", "/forgot-password", "/reset-password"];
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (rejected, stop) =>
         await rejected.HttpContext.Response.WriteAsync("Too many tries. Wait 15 minutes, then go back and log in.", stop);
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-        HttpMethods.IsPost(context.Request.Method) && (context.Request.Path.StartsWithSegments("/login") || context.Request.Path.StartsWithSegments("/invite"))
+        HttpMethods.IsPost(context.Request.Method) && beforeLogin.Any(page => context.Request.Path.StartsWithSegments(page))
             ? RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new()
             {
                 PermitLimit = config.GetValue("Login:TriesPerAddress", 20),
@@ -152,6 +157,13 @@ app.MapPost("/logout", async (SignInManager<IdentityUser> signIn) =>
     return Results.LocalRedirect("/login");
 });
 
+app.MapGet("/profile/email/confirm", async (string? user, string? email, string? code, ClaimsPrincipal who, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn) =>
+{
+    // Takes a login, so someone who got the link by mistake can't confirm that the address is right.
+    if (await users.GetUserAsync(who) is not { } me || !await Recovery.ConfirmAsync(users, me, user, email, code)) return Results.LocalRedirect("/profile?saved=unconfirmed");
+    await signIn.RefreshSignInAsync(me);
+    return Results.LocalRedirect("/profile?saved=confirmed");
+});
 app.MapGoogle();
 app.MapReceipts();
 app.MapPlaid();

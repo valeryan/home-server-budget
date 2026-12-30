@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeBudget.Setup;
 
 /// <summary>A login, and the ways into it.</summary>
-public record Login(string Name, bool HasPassword, bool HasGoogle);
+/// <param name="CanReset">Whether a link to reset the password can be sent, because they confirmed their email address.</param>
+public record Login(string Name, bool HasPassword, bool HasGoogle, bool CanReset = false);
 
 /// <summary>Adds logins and sets passwords, for both the command line and the setup page.</summary>
 public class Logins(IServiceScopeFactory scopes)
@@ -15,7 +16,7 @@ public class Logins(IServiceScopeFactory scopes)
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<BudgetDb>();
         return await db.Users.OrderBy(user => user.UserName)
-            .Select(user => new Login(user.UserName!, user.PasswordHash != null, db.UserLogins.Any(way => way.UserId == user.Id))).ToListAsync();
+            .Select(user => new Login(user.UserName!, user.PasswordHash != null, db.UserLogins.Any(way => way.UserId == user.Id), user.EmailConfirmed)).ToListAsync();
     }
 
     public async Task<bool> ExistsAsync(string name)
@@ -33,9 +34,9 @@ public class Logins(IServiceScopeFactory scopes)
     }
 
     /// <summary>With a password, a Google account, or both.</summary>
-    internal static async Task AddAsync(UserManager<IdentityUser> users, string name, string? password, UserLoginInfo? google)
+    internal static async Task AddAsync(UserManager<IdentityUser> users, string name, string? password, UserLoginInfo? google, string? email = null)
     {
-        var user = new IdentityUser(name);
+        var user = new IdentityUser(name) { Email = email };
         Check(password is null && google is not null ? await users.CreateAsync(user) : await users.CreateAsync(user, password ?? ""));
         if (google is not null) Check(await users.AddLoginAsync(user, google));
     }

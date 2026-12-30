@@ -47,7 +47,7 @@ public class SmtpPostman : IPostman
 public class Mail(IDbContextFactory<BudgetDb> databases, Secrets secrets, IPostman postman, ILogger<Mail> log)
 {
     private const string TestSubject = "Home budget can send email";
-    private const string TestBody = "This is a test. Email works, so the budget app can send invites now.";
+    private const string TestBody = "This is a test. Email works, so the budget app can send invites and links to reset a password now.";
 
     public async Task<EmailConnection?> FindAsync()
     {
@@ -61,7 +61,7 @@ public class Mail(IDbContextFactory<BudgetDb> databases, Secrets secrets, IPostm
         (host, address, password) = (host.Trim(), address.Trim(), password.Trim());
         if (host == "") throw new SetupProblem("Enter the mail server.");
         if (port is < 1 or > 65535) throw new SetupProblem("Enter the port, usually 587.");
-        CheckAddress(address);
+        Check(address);
         // Google shows app passwords in groups of four, and the spaces aren't part of them.
         if (host.EndsWith("gmail.com", StringComparison.OrdinalIgnoreCase)) password = string.Concat(password.Where(letter => !char.IsWhiteSpace(letter)));
         if (password == "") throw new SetupProblem("Enter the password.");
@@ -85,8 +85,7 @@ public class Mail(IDbContextFactory<BudgetDb> databases, Secrets secrets, IPostm
 
     public async Task SendAsync(string to, string subject, string body)
     {
-        to = to.Trim();
-        CheckAddress(to);
+        to = Check(to);
         await using var db = await databases.CreateDbContextAsync();
         var kept = await db.EmailConnections.SingleOrDefaultAsync() ?? throw new SetupProblem("Email isn't set up yet.");
         try
@@ -105,10 +104,15 @@ public class Mail(IDbContextFactory<BudgetDb> databases, Secrets secrets, IPostm
         }
     }
 
-    private static void CheckAddress(string address)
+    public const int LongestAddress = 200;
+
+    /// <summary>The address without spaces around it, if it can be one.</summary>
+    public static string Check(string? address)
     {
-        if (!MailboxAddress.TryParse(address, out var found) || found.Address != address || !address.Contains('@') || address.Length > 200)
+        address = address?.Trim() ?? "";
+        if (!MailboxAddress.TryParse(address, out var found) || found.Address != address || !address.Contains('@') || address.Length > LongestAddress)
             throw new SetupProblem("Enter an email address, such as name@example.com.");
+        return address;
     }
 
     private async Task SendAsync(Mailbox from, string to, string subject, string body)

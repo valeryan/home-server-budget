@@ -1,5 +1,6 @@
 @inherits SetupPage
 @inject Mail Mail
+@inject Recovery Recovery
 
 @if (loaded)
 {
@@ -20,7 +21,7 @@
                 <div class="act gap"><button type="button" class="sec bad" disabled="@IsSaving" @onclick="DisconnectAsync">Yes, disconnect</button><button type="button" class="sec" @onclick="() => isLeaving = false">Keep it</button></div>
             }
         }
-        else { <p>Lets the app send invites for you. Without it, you copy the link and send it yourself.</p> }
+        else { <p>Lets the app send invites, and links to reset a forgotten password. Without it, you send invites yourself, and someone else has to set a new password for whoever forgot theirs.</p> }
         @if (kept is null || isChanging)
         {
             <form class="form gap" @onsubmit="ConnectAsync">
@@ -61,7 +62,9 @@
 
     private async Task ConnectAsync()
     {
+        var isFirst = kept is null;
         if (!await TryAsync(() => Mail.ConnectAsync(host, port, address ?? "", password ?? ""), $"Email works. There's a test message in {address?.Trim()}.")) return;
+        if (isFirst) Recovery.StartWaiting();
         (password, isChanging) = (null, false);
         await LoadAsync();
     }

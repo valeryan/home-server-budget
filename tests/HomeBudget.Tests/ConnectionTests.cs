@@ -47,6 +47,8 @@ public sealed class ConnectionTests : IDisposable
     {
         public string Person { get; set; } = "google-person-1";
         public string Picture { get; set; } = "https://lh3.googleusercontent.com/a/robin";
+        public string Email { get; set; } = "alex@example.com";
+        public bool IsEmailChecked { get; set; } = true;
         public bool IsRevoked { get; set; }
         public bool Damages { get; set; }
         public bool HidesFolder { get; set; }
@@ -69,7 +71,7 @@ public sealed class ConnectionTests : IDisposable
                 if (asked["client_secret"] == RefusedSecret) return Json(new { error = "invalid_client" }, HttpStatusCode.Unauthorized);
                 return Json(new { access_token = "short", refresh_token = "lasting", token_type = "Bearer", expires_in = 3600 });
             }
-            if (path.Contains("userinfo")) return Json(new { sub = Person, id = Person, name = "Alex", email = "alex@example.com", picture = Picture });
+            if (path.Contains("userinfo")) return Json(new { sub = Person, id = Person, name = "Alex", email = Email, email_verified = IsEmailChecked, picture = Picture });
             if (host.EndsWith("googleusercontent.com")) return new(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3]) { Headers = { ContentType = new("image/png") } } };
 
             Assert.EndsWith("googleapis.com", host);
@@ -212,7 +214,7 @@ public sealed class ConnectionTests : IDisposable
         Assert.Contains("Robin invited you", await alex.GetStringAsync($"/invite/{token}"));
 
         Task<HttpResponseMessage> Accept(string name, string password, string? again = null) =>
-            PostAsync(alex, $"/invite/{token}", $"/invite/{token}", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", again ?? password));
+            PostAsync(alex, $"/invite/{token}", $"/invite/{token}", ("_handler", "invite"), ("Form.Name", name), ("Form.Email", "alex@example.com"), ("Form.Password", password), ("Form.Again", again ?? password));
         Assert.Contains("don&#x27;t match", await (await Accept("Alex", Password, "other")).Content.ReadAsStringAsync());
         // Refused, and the invite is still good.
         Assert.Contains("at least 10", await (await Accept("Alex", "short")).Content.ReadAsStringAsync());
@@ -341,7 +343,7 @@ public sealed class ConnectionTests : IDisposable
         var page = $"/invite/{token}";
         Task<HttpResponseMessage> Ask() => PostAsync(alex, page, $"{page}/google");
         Task<HttpResponseMessage> Finish(HttpClient visitor, string from, string name, string password) =>
-            PostAsync(visitor, from, $"{page}?with=google", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", password));
+            PostAsync(visitor, from, $"{page}?with=google", ("_handler", "invite"), ("Form.Name", name), ("Form.UseGoogle", "true"), ("Form.Password", password), ("Form.Again", password));
 
         // Which way comes first, and neither way asks for anything yet.
         var choice = await alex.GetStringAsync(page);
@@ -364,7 +366,7 @@ public sealed class ConnectionTests : IDisposable
         Assert.Contains("at least 10", await (await Finish(alex, $"{page}?with=google", "Alex", "")).Content.ReadAsStringAsync());
         Assert.Equal("/", Where(await Finish(alex, $"{page}?with=google", "Alex", Password)));
         Assert.Equal(HttpStatusCode.OK, (await alex.GetAsync("/setup/users")).StatusCode);
-        Assert.Equal(new Login("Alex", true, true), (await Get<Logins>().AllAsync())[0]);
+        Assert.Equal(new Login("Alex", true, true, CanReset: true), (await Get<Logins>().AllAsync())[0]);
 
         // Either way in works on its own.
         Assert.Equal("/", Where(await LogInAsync(NewVisitor(), "Alex", Password)));
@@ -403,6 +405,172 @@ public sealed class ConnectionTests : IDisposable
 
         Assert.Equal("/profile?google=password", Where(await PostAsync(alex, "/profile", "/setup/google/remove")));
         Assert.Contains("Alex", (await Assert.ThrowsAsync<SetupProblem>(Get<GoogleClients>().RemoveAsync)).Message);
+    }
+
+    private async Task<(HttpClient Alex, string Link)> AlexWithEmailAsync(string site = "https://localhost")
+    {
+        await Get<Mail>().ConnectAsync("smtp.example.com", 587, "robin@example.com", "secret");
+        var page = $"/invite/{await Get<Invites>().MakeAsync("Robin")}";
+        var alex = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new(site) });
+        Task<HttpResponseMessage> Accept(string email) => PostAsync(alex, page, page,
+            ("_handler", "invite"), ("Form.Name", "Alex"), ("Form.Email", email), ("Form.Password", Password), ("Form.Again", Password));
+        Assert.Contains("Enter an email address", await (await Accept("")).Content.ReadAsStringAsync());
+        Assert.Equal("/", Where(await Accept("alex@example.com")));
+        return (alex, await LinkAsync("Confirm your email"));
+    }
+
+    /// <summary>Links go out in the background, so this waits for the next one.</summary>
+    private async Task<string> LinkAsync(string subject)
+    {
+        for (var tries = 0; tries < 100; tries++, await Task.Delay(50))
+        {
+            var (to, _, body) = postman.Sent.ToList().Find(one => one.Subject.StartsWith(subject));
+            if (body is null) continue;
+            Assert.Equal("alex@example.com", to);
+            postman.Sent.Clear();
+            return Regex.Match(body, "https://\\S+").Value;
+        }
+        throw new TimeoutException($"No message called {subject}.");
+    }
+
+    private static Task<HttpResponseMessage> ForgetAsync(HttpClient visitor, string who) =>
+        PostAsync(visitor, "/forgot-password", "/forgot-password", ("_handler", "forgot"), ("Form.Who", who));
+
+    [Fact]
+    public async Task A_forgotten_password_can_be_replaced_once_with_a_link_to_a_confirmed_address()
+    {
+        var (alex, confirm) = await AlexWithEmailAsync();
+        var visitor = NewVisitor();
+
+        // Not before it's confirmed, and only Alex can confirm it.
+        Assert.Equal("/forgot-password?sent=yes", Where(await ForgetAsync(visitor, "Alex")));
+        Assert.StartsWith("/login", Where(await visitor.GetAsync(confirm)));
+        Assert.Equal("/profile?saved=unconfirmed", Where(await (await RobinAsync()).GetAsync(confirm)));
+        Assert.Equal("/profile?saved=unconfirmed", Where(await alex.GetAsync($"{confirm[..^9]}")));
+        Assert.Contains("Open the link in the email to alex@example.com", await alex.GetStringAsync("/"));
+        Assert.Equal("/profile?saved=confirmed", Where(await alex.GetAsync(confirm)));
+        Assert.Equal("/profile?saved=confirmed", Where(await alex.GetAsync(confirm)));
+        Assert.DoesNotContain("Open the link in the email", await alex.GetStringAsync("/"));
+        // Someone else whose own address is confirmed still can't be told that this one is.
+        var robin = await RobinAsync();
+        google.Email = "robin@example.com";
+        await SetUpGoogleAsync(robin);
+        Assert.Equal("/profile?saved=unconfirmed", Where(await robin.GetAsync(confirm)));
+        Assert.Empty(postman.Sent);
+
+        // The same answer whether or not there is such a login.
+        Assert.Equal("/forgot-password?sent=yes", Where(await ForgetAsync(visitor, "nobody@example.com")));
+        Assert.Equal("/forgot-password?sent=yes", Where(await ForgetAsync(visitor, "ALEX@example.com")));
+        var link = await LinkAsync("Reset your");
+        // Another one right away isn't sent.
+        await ForgetAsync(visitor, "Alex");
+
+        Task<HttpResponseMessage> Reset(string password, string again) => PostAsync(visitor, link, link, ("_handler", "reset"), ("Form.Password", password), ("Form.Again", again));
+        Assert.Contains("For <b>Alex</b>", await visitor.GetStringAsync(link));
+        Assert.Contains("don&#x27;t match", await (await Reset("a whole new password", "another")).Content.ReadAsStringAsync());
+        Assert.Contains("at least 10", await (await Reset("short", "short")).Content.ReadAsStringAsync());
+        Assert.Equal("/login?reset=done", Where(await Reset("a whole new password", "a whole new password")));
+
+        Assert.Equal(HttpStatusCode.Gone, (await visitor.GetAsync(link)).StatusCode);
+        Assert.Equal("/reset-password", Where(await PostAsync(visitor, "/login", link, ("_handler", "reset"), ("Form.Password", Password), ("Form.Again", Password))));
+        Assert.Equal(HttpStatusCode.OK, (await LogInAsync(NewVisitor(), "Alex", Password)).StatusCode);
+        Assert.Equal("/", Where(await LogInAsync(NewVisitor(), "Alex", "a whole new password")));
+        await Task.Delay(300);
+        Assert.Empty(postman.Sent);
+    }
+
+    [Fact]
+    public async Task A_reset_link_never_goes_to_an_address_that_a_stranger_made_up()
+    {
+        var (alex, confirm) = await AlexWithEmailAsync();
+        await alex.GetAsync(confirm);
+        var stranger = app.CreateClient(new() { AllowAutoRedirect = false, BaseAddress = new("https://evil.example") });
+        await ForgetAsync(stranger, "Alex");
+        Assert.StartsWith("https://localhost/reset-password", await LinkAsync("Reset your"));
+    }
+
+    [Fact]
+    public async Task A_new_address_takes_the_password_and_replaces_the_old_one_once_it_is_confirmed()
+    {
+        var (alex, confirm) = await AlexWithEmailAsync();
+        await alex.GetAsync(confirm);
+        await ForgetAsync(NewVisitor(), "Alex");
+        var link = await LinkAsync("Reset your");
+
+        Task<HttpResponseMessage> Change(string email, string password = Password) =>
+            PostAsync(alex, "/profile", "/profile", ("_handler", "email"), ("EmailForm.Email", email), ("EmailForm.Password", password));
+        Assert.Contains("Enter an email address", await (await Change("nonsense")).Content.ReadAsStringAsync());
+        Assert.Contains("password now isn&#x27;t right", await (await Change("other@example.com", "a wrong password")).Content.ReadAsStringAsync());
+        Assert.Empty(postman.Sent);
+        Assert.Equal("/profile?saved=email", Where(await Change("other@example.com")));
+        var sent = postman.Sent.Single();
+        Assert.Equal("other@example.com", sent.To);
+
+        // A typo in the new one changes nothing yet.
+        Assert.Equal(HttpStatusCode.OK, (await NewVisitor().GetAsync(link)).StatusCode);
+        Assert.Contains("to other@example.com to finish", await alex.GetStringAsync("/profile"));
+        Assert.True((await Get<Logins>().AllAsync())[0].CanReset);
+
+        Assert.Equal("/profile?saved=confirmed", Where(await alex.GetAsync(Regex.Match(sent.Body, "https://\\S+").Value)));
+        Assert.Equal(HttpStatusCode.Gone, (await NewVisitor().GetAsync(link)).StatusCode);
+        Assert.Contains("goes to other@example.com", await alex.GetStringAsync("/profile"));
+    }
+
+    [Fact]
+    public async Task An_address_saved_before_the_app_had_email_gets_its_link_later()
+    {
+        var robin = await RobinAsync();
+        Task<HttpResponseMessage> Save(string email) => PostAsync(robin, "/profile", "/profile", ("_handler", "email"), ("EmailForm.Email", email), ("EmailForm.Password", Password));
+        Assert.Equal("/profile?saved=waiting", Where(await Save("alex@example.com")));
+        Assert.Contains("alex@example.com is saved", await robin.GetStringAsync("/profile?saved=waiting"));
+        await Get<Mail>().ConnectAsync("smtp.example.com", 587, "robin@example.com", "secret");
+        Get<Recovery>().StartWaiting();
+        Assert.Equal("/profile?saved=confirmed", Where(await robin.GetAsync(await LinkAsync("Confirm your email"))));
+    }
+
+    [Fact]
+    public async Task A_link_that_did_not_go_out_can_be_asked_for_again_right_away()
+    {
+        var (alex, confirm) = await AlexWithEmailAsync();
+        await alex.GetAsync(confirm);
+        postman.Refuses = true;
+        await ForgetAsync(NewVisitor(), "Alex");
+        for (var tries = 0; tries < 100 && (await Get<Mail>().FindAsync())!.Problem is null; tries++) await Task.Delay(50);
+        await Task.Delay(100);
+        postman.Refuses = false;
+        await ForgetAsync(NewVisitor(), "Alex");
+        await LinkAsync("Reset your");
+    }
+
+    [Theory]
+    [InlineData(true, true, "", "alex@example.com", true)]
+    [InlineData(true, false, "", "alex@example.com", false)]
+    [InlineData(false, true, "other@example.com", "other@example.com", false)]
+    public async Task With_Google_its_address_is_offered_and_another_one_can_be_given(bool usesGoogle, bool isChecked, string typed, string kept, bool isConfirmed)
+    {
+        await SetUpGoogleAsync(await RobinAsync());
+        (google.Person, google.IsEmailChecked) = ("google-person-2", isChecked);
+        var page = $"/invite/{await Get<Invites>().MakeAsync("Robin")}";
+        var alex = NewVisitor();
+        await ThroughGoogleAsync(alex, await PostAsync(alex, page, $"{page}/google"), GoogleSignIn.Callback);
+
+        Task<HttpResponseMessage> Finish(bool uses, string email) => PostAsync(alex, $"{page}?with=google", $"{page}?with=google", [("_handler", "invite"), ("Form.Name", "Alex"),
+            .. uses ? [("Form.UseGoogle", "true")] : Array.Empty<(string, string)>(), ("Form.Email", email), ("Form.Password", Password), ("Form.Again", Password)]);
+        Assert.Contains("Enter an email address", await (await Finish(false, "")).Content.ReadAsStringAsync());
+        Assert.Equal("/", Where(await Finish(usesGoogle, typed)));
+
+        await using var db = await Get<IDbContextFactory<BudgetDb>>().CreateDbContextAsync();
+        var user = await db.Users.SingleAsync(user => user.UserName == "Alex");
+        Assert.Equal((kept, isConfirmed), (user.Email, user.EmailConfirmed));
+    }
+
+    [Fact]
+    public async Task A_login_without_an_address_takes_the_one_from_Google()
+    {
+        var robin = await RobinAsync();
+        Assert.False((await Get<Logins>().AllAsync()).Single().CanReset);
+        await SetUpGoogleAsync(robin);
+        Assert.True((await Get<Logins>().AllAsync()).Single().CanReset);
     }
 
     [Fact]

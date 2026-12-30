@@ -617,6 +617,10 @@ h3 { margin: 0; font-size: 17px; }
 .login h1 { font-size: 30px; }
 .from { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--l1); border-radius: 14px; background: var(--ob); }
 .from svg { flex: none; }
+/* The field for another address, only while the one from Google isn't used. */
+.ck:has([data-instead-of]:checked) + .fd { display: none; }
+.login p { text-wrap: pretty; }
+.login .ck span { min-width: 0; overflow-wrap: anywhere; }
 .from p { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .reconnect { padding: 20px 32px; border: 1px solid var(--l2); border-radius: 16px; background: var(--sf); color: var(--ink); text-align: center; }
 .reconnect::backdrop { background: rgb(0 0 0 / .5); }
