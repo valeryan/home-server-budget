@@ -615,7 +615,9 @@ h3 { margin: 0; font-size: 17px; }
 .login .or + form { margin-top: 0; }
 .card.login > p.alt.sm { margin-top: 20px; }
 .login h1 { font-size: 30px; }
-.login .who { overflow-wrap: anywhere; }
+.from { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--l1); border-radius: 14px; background: var(--ob); }
+.from svg { flex: none; }
+.from p { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .reconnect { padding: 20px 32px; border: 1px solid var(--l2); border-radius: 16px; background: var(--sf); color: var(--ink); text-align: center; }
 .reconnect::backdrop { background: rgb(0 0 0 / .5); }
 

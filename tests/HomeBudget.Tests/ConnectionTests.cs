@@ -211,8 +211,9 @@ public sealed class ConnectionTests : IDisposable
         var alex = NewVisitor();
         Assert.Contains("Robin invited you", await alex.GetStringAsync($"/invite/{token}"));
 
-        Task<HttpResponseMessage> Accept(string name, string password) =>
-            PostAsync(alex, $"/invite/{token}", $"/invite/{token}", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password));
+        Task<HttpResponseMessage> Accept(string name, string password, string? again = null) =>
+            PostAsync(alex, $"/invite/{token}", $"/invite/{token}", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", again ?? password));
+        Assert.Contains("don&#x27;t match", await (await Accept("Alex", Password, "other")).Content.ReadAsStringAsync());
         // Refused, and the invite is still good.
         Assert.Contains("at least 10", await (await Accept("Alex", "short")).Content.ReadAsStringAsync());
         Assert.Contains("already taken", await (await Accept("Robin", Password)).Content.ReadAsStringAsync());
@@ -340,7 +341,7 @@ public sealed class ConnectionTests : IDisposable
         var page = $"/invite/{token}";
         Task<HttpResponseMessage> Ask() => PostAsync(alex, page, $"{page}/google");
         Task<HttpResponseMessage> Finish(HttpClient visitor, string from, string name, string password) =>
-            PostAsync(visitor, from, $"{page}?with=google", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password));
+            PostAsync(visitor, from, $"{page}?with=google", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", password));
 
         // Which way comes first, and neither way asks for anything yet.
         var choice = await alex.GetStringAsync(page);

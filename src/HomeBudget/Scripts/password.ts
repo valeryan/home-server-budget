@@ -1,4 +1,4 @@
-// The eye in a password field shows what was typed, and hides it again.
+// The eye in a password field shows what was typed, and hides it again. A field to confirm a password says when it differs.
 
 const REVEAL = '[data-reveal]'
 
@@ -29,3 +29,11 @@ document.addEventListener(
   },
   true,
 )
+
+// Said before it's sent, because the page that comes back after a refusal has both passwords empty. The server checks too.
+document.addEventListener('input', (event) => {
+  const form = event.target instanceof HTMLInputElement ? event.target.form : null
+  const again = form?.querySelector<HTMLInputElement>('[data-same-as]')
+  const first = again && document.getElementById(again.dataset.sameAs ?? '')
+  if (first instanceof HTMLInputElement) again?.setCustomValidity(again.value === first.value ? '' : "These passwords don't match.")
+})

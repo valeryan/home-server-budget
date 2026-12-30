@@ -34,7 +34,11 @@
         }
         else
         {
-            <p class="gap">@if (google is null) { @($"{invite.InvitedBy} invited you to the home budget.") } else { <text>You'll log in with Google as <b class="who">@(google.Principal.FindFirstValue(ClaimTypes.Email) ?? "yourself")</b>.</text> }</p>
+            <p class="gap">@invite.InvitedBy invited you to the home budget.</p>
+            @if (google is not null)
+            {
+                <div class="from gap"><GoogleLogo /><p><span class="mut sm">Your Google account</span><b>@(google.Principal.FindFirstValue(ClaimTypes.Email) ?? google.Principal.Identity?.Name)</b></p></div>
+            }
             <form method="post" action="invite/@Token?with=@(google is null ? "password" : "google")" @formname="invite" @onsubmit="AcceptAsync">
                 <AntiforgeryToken />
                 @if (error is not null) { <p class="notice bad" role="alert">@error</p> }
@@ -48,9 +52,13 @@
                     <PasswordBox><input id="password" class="in" name="Form.Password" type="password" autocomplete="new-password" minlength="10" aria-describedby="password-hint" required /></PasswordBox>
                     <p id="password-hint" class="mut sm">At least 10 characters.@(google is null ? "" : " It lets you in if Google ever doesn't work.")</p>
                 </div>
+                <div class="fd">
+                    <label for="again">Confirm password</label>
+                    <PasswordBox><input id="again" class="in" name="Form.Again" type="password" autocomplete="new-password" data-same-as="password" required /></PasswordBox>
+                </div>
                 <button type="submit" class="pri">Create account</button>
             </form>
-            <p class="alt sm">@if (hasGoogle) { <a href="invite/@Token">Log in a different way</a> } else { <text>Already have an account? <a href="login">Log in</a></text> }</p>
+            <p class="alt sm">@if (hasGoogle) { <a href="invite/@Token">@(google is null ? "Log in a different way" : "Use a different account or a password")</a> } else { <text>Already have an account? <a href="login">Log in</a></text> }</p>
         }
     }
 </section>
@@ -97,6 +105,11 @@
     private async Task AcceptAsync()
     {
         if (invite is null || (With == "google" && google is null)) return;
+        if (Form.Password != Form.Again)
+        {
+            error = "Those passwords don't match. Type them again.";
+            return;
+        }
         try
         {
             await Invites.AcceptAsync(Token, Form.Name ?? "", Form.Password ?? "", google);
@@ -120,5 +133,6 @@
     {
         public string? Name { get; set; }
         public string? Password { get; set; }
+        public string? Again { get; set; }
     }
 }
