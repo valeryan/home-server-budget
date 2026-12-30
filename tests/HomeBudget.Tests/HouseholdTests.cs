@@ -1,7 +1,6 @@
 using HomeBudget.Budgeting;
 using HomeBudget.Components.Wizard;
 using HomeBudget.Data;
-using HomeBudget.Rules;
 using HomeBudget.Spending;
 using HomeBudget.Suggestions;
 using static HomeBudget.Tests.Make;

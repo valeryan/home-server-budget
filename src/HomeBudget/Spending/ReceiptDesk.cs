@@ -1,7 +1,5 @@
-using HomeBudget.Budgeting;
 using HomeBudget.Data;
 using HomeBudget.Receipts;
-using HomeBudget.Suggestions;
 
 namespace HomeBudget.Spending;
 

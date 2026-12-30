@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using HomeBudget.Budgeting;
 using HomeBudget.Data;
 
@@ -8,6 +9,11 @@ namespace HomeBudget.Tests;
 internal static class Make
 {
     public const int Checking = 1, Heloc = 2, Savings = 3;
+
+    /// <summary>The same as the app sets when it starts. A container often has none, and then money has no dollar sign.</summary>
+    [ModuleInitializer]
+    internal static void UseDollars() => CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture =
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
 
     public static DateOnly D(string date) => DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
 

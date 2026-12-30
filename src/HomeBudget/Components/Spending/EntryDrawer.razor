@@ -722,7 +722,7 @@
 
     private async Task PreviewAsync()
     {
-        if (CanBeRule) preview = await RuleBook.PreviewAsync(null, Rule);
+        if (CanBeRule) preview = await RuleBook.PreviewAsync(Rule);
     }
 
     private Task SaveAsync()

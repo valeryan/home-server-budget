@@ -141,8 +141,8 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         if (bank.Accounts.All(a => a.Id != "S")) bank.Sends("S", 500);
         await SignInAsync();
         await using var db = CreateDbContext();
-        await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C")).Id, checking);
-        await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "S")).Id, savings);
+        await sync.ChooseAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C")).Id, AccountUse.Budgeted, checking);
+        await sync.ChooseAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "S")).Id, AccountUse.BalanceOnly, savings);
         await sync.CheckNowAsync();
     }
 
@@ -287,28 +287,15 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Theory]
-    [InlineData("Everyday Checking (XXXXXXX1234)", 5, "Everyday Checking", "1234", AccountType.Checking)]
-    [InlineData("Everyday Checking (XXXXXXX1234)", -5, "Everyday Checking", "1234", AccountType.Checking)]
-    [InlineData("Home Equity LOC ...4321", -5, "Home Equity LOC", "4321", AccountType.LineOfCredit)]
-    [InlineData("Rainy Day Savings", 5, "Rainy Day Savings", null, AccountType.Savings)]
-    [InlineData("2018 Truck", -5, "2018 Truck", null, AccountType.Loan)]
-    [InlineData("Travel Rewards Card (9999)", -5, "Travel Rewards Card", "9999", AccountType.CreditCard)]
-    [InlineData("ACME 401(K) PLAN", 5, "ACME 401(K) PLAN", null, AccountType.Retirement)]
-    [InlineData("Acme 401k Savings Plan (1234)", 5, "Acme 401k Savings Plan", "1234", AccountType.Retirement)]
-    [InlineData("Roth IRA", 5, "Roth IRA", null, AccountType.Retirement)]
-    [InlineData("Health Savings Account", 5, "Health Savings Account", null, AccountType.HealthSavings)]
-    [InlineData("ACME 401(K) LOAN", -5, "ACME 401(K) LOAN", null, AccountType.Loan)]
-    [InlineData("Ira Smith Checking", 5, "Ira Smith Checking", null, AccountType.Checking)]
-    [InlineData("Miracle Checking", 5, "Miracle Checking", null, AccountType.Checking)]
-    [InlineData("Ira Smith Visa", 0, "Ira Smith Visa", null, AccountType.CreditCard)]
-    [InlineData("Ira Smith HELOC", 0, "Ira Smith HELOC", null, AccountType.LineOfCredit)]
-    [InlineData("Ira Smith Mortgage", 0, "Ira Smith Mortgage", null, AccountType.Checking)]
-    [InlineData("HSA Visa Card", 5, "HSA Visa Card", null, AccountType.HealthSavings)]
-    [InlineData("Rewards Visa", 0, "Rewards Visa", null, AccountType.CreditCard)]
-    public void The_name_from_the_bank_says_what_an_account_is(string name, int balance, string brief, string? digits, AccountType type)
+    [InlineData("Everyday Checking (XXXXXXX1234)", "Everyday Checking", "1234")]
+    [InlineData("Home Equity LOC ...4321", "Home Equity LOC", "4321")]
+    [InlineData("Rainy Day Savings", "Rainy Day Savings", null)]
+    [InlineData("2018 Truck", "2018 Truck", null)]
+    [InlineData("ACME 401(K) PLAN", "ACME 401(K) PLAN", null)]
+    public void The_hidden_number_is_told_from_the_name(string name, string brief, string? digits)
     {
-        var account = new BankAccount { ExternalId = "1", Name = name, Balance = balance };
-        Assert.Equal((brief, digits, type), (account.ShortName, account.LastDigits, account.LikelyType));
+        var account = new BankAccount { ExternalId = "1", Name = name };
+        Assert.Equal((brief, digits), (account.ShortName, account.LastDigits));
     }
 
     [Fact]
@@ -328,7 +315,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
 
         await sync.ChooseAsync(await SeenAsync("N"), AccountUse.BalanceOnly, plan);
         await sync.CheckNowAsync();
-        var preview = await rules.PreviewAsync(null, new RuleForm("Any", "CONTRIBUTION", MoneyType.Expense));
+        var preview = await rules.PreviewAsync(new RuleForm("Any", "CONTRIBUTION", MoneyType.Expense));
         Assert.Empty(preview.Waiting.Concat(preview.Sorted).Concat(preview.Left));
     }
 
@@ -338,7 +325,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     {
         await sync.CheckNowAsync();
         await using var db = CreateDbContext();
-        await sync.UseAccountAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C2")).Id, checking);
+        await sync.ChooseAsync((await db.BankAccounts.SingleAsync(a => a.ExternalId == "C2")).Id, AccountUse.Budgeted, checking);
         await sync.CheckNowAsync();
     }
 
@@ -388,7 +375,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         await sync.CheckNowAsync();
         await using var db = CreateDbContext();
         var other = (await db.BankAccounts.SingleAsync(a => a.ExternalId == "C2")).Id;
-        await Assert.ThrowsAsync<SetupProblem>(() => sync.UseAccountAsync(other, checking));
+        await Assert.ThrowsAsync<SetupProblem>(() => sync.ChooseAsync(other, AccountUse.Budgeted, checking));
     }
 
 
@@ -1123,7 +1110,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task History_from_before_the_first_budget_is_shown_in_a_preview_but_never_needs_review()
     {
         await ConnectAsync(Sent("old", "2026-11-20", -20, "CORNER MARKET 1"), Sent("1", "2026-12-20", -20, "CORNER MARKET 1"));
-        var preview = await rules.PreviewAsync(null, Shop());
+        var preview = await rules.PreviewAsync(Shop());
         Assert.Equal((1, 1), (preview.Waiting.Count, preview.Sorted.Count));
         await rules.SaveAsync(null, Shop());
         Assert.Null((await BankAsync("old")).TransactionId);
@@ -1370,7 +1357,7 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         var games = await YearlyAsync("Games", 40, "2026-12-20");
         RuleForm form = new("Games", "payservice", MoneyType.Expense, 30, 50, RecurringItemId: games, DaysFromDue: 5);
 
-        var preview = await rules.PreviewAsync(null, form);
+        var preview = await rules.PreviewAsync(form);
         Assert.Equal(("near", "", "far, before"), (Ids(preview.Waiting), Ids(preview.Sorted), Ids(preview.Left)));
         await Assert.ThrowsAsync<SetupProblem>(() => rules.SaveAsync(null, form with { DaysFromDue = 40 }));
         await rules.SaveAsync(null, form);

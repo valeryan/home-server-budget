@@ -6,7 +6,7 @@
 
 @if (loaded)
 {
-    <section class="card links">
+    <section class="card">
         <SetupLink Href="setup/bank" Icon="landmark" Title="Bank">@(banks.Count == 0 ? "Not connected"
             : banks.Exists(bank => bank.Problem is not null) ? "Needs a look"
             : banks.Min(bank => bank.LastChecked) is { } at ? $"Connected. Last checked {Clock.AtHome(at):MMM d} at {Clock.AtHome(at):h:mm tt}." : "Connected")</SetupLink>
