@@ -1,5 +1,7 @@
 using HomeBudget.Budgeting;
+using HomeBudget.Components.Wizard;
 using HomeBudget.Data;
+using HomeBudget.Rules;
 using HomeBudget.Spending;
 using HomeBudget.Suggestions;
 using static HomeBudget.Tests.Make;
@@ -16,16 +18,21 @@ public class HouseholdTests
     private readonly BankAccount bank;
     private readonly List<BankTransaction> sent = [];
     private readonly List<Label> labels = [];
+    private readonly List<Rule> rules = [];
+    private readonly List<Account> accounts = [];
     private readonly List<Category> categories = [new() { Id = 1, Name = "Paycheck", IsIncome = true }, new() { Id = 2, Name = "Refunds", IsIncome = true }];
 
     public HouseholdTests()
     {
+        accounts.Add(checking);
         bank = checking.BankAccount = new() { Id = 1, ExternalId = "c", Name = "Checking", AccountId = checking.Id, Account = checking };
         Sent("CORNER SHOP 11", -3.33m, "2026-12-28");
     }
 
     /// <param name="text">{n} is a number that is another one each time.</param>
-    private void Sent(string text, decimal amount, params string[] days)
+    private void Sent(string text, decimal amount, params string[] days) => Sent(bank, text, amount, days);
+
+    private void Sent(BankAccount bank, string text, decimal amount, params string[] days)
     {
         foreach (var day in days)
         {
@@ -51,7 +58,7 @@ public class HouseholdTests
         labels.Add(new() { Text = text, Payee = text, CategoryId = known.Id, Category = known, IsBill = isBill });
     }
 
-    private Findings Found() => new(new SpendingData { Accounts = [checking], Bank = sent, Labels = labels, Categories = categories }, checking);
+    private Findings Found() => new(new SpendingData { Accounts = accounts, Bank = sent, Labels = labels, Rules = rules, Categories = categories }, checking);
 
     /// <summary>What is checked for them under Recurring.</summary>
     private static IEnumerable<(string, decimal)> Checked(Findings found) => found.Recurring.Where(one => one.IsLikely).Select(one => (one.Pattern.Text, one.Pattern.Usual)).Order();
@@ -122,8 +129,6 @@ public class HouseholdTests
         Changing("CITY POWER DES:BILLPAY ID:XXXXX{n} INDN:PAT DOE CO ID:XXXXX44210 WEB", -90, Months(3, 12, 8));
         Sent("Online Banking transfer to SAV 7788 Confirmation# XXXXX{n}", -150, Months(3, 12, 11));
         Knows("CITY POWER DES:BILLPAY", "Utilities", true);
-        // The AI has a say in this one, because no account number shows that it's a transfer.
-        Knows("ONLINE BANKING TRANSFER TO SAV", "Other", false);
 
         var found = Found();
         Assert.Equal(["CITY POWER DES:BILLPAY", "ONLINE BANKING TRANSFER TO SAV"], Checked(found).Select(one => one.Item1));
@@ -151,5 +156,83 @@ public class HouseholdTests
         // Bought whenever it runs out, so it's there to check if they want to plan it.
         Assert.Equal("PREPAID WIRELESS", found.Recurring.Single(one => !one.IsLikely).Pattern.Text);
         Assert.Equal(["COFFEE HUT"], Spending(found));
+    }
+
+    [Fact]
+    public void A_flat_price_that_became_a_changing_one_is_still_one_bill()
+    {
+        Sent("CITY WATER", -45, Months(1, 7, 9));
+        Sent("CITY WATER", -12, "2026-07-20");
+        Changing("CITY WATER", -58, Months(8, 12, 9));
+        Knows("CITY WATER", "Utilities", true);
+
+        var found = Found();
+        Assert.Equal("CITY WATER", Checked(found).Single().Item1);
+        Assert.Single(found.Recurring);
+        Assert.Empty(Spending(found));
+    }
+
+    [Fact]
+    public void Money_moved_now_and_then_to_an_account_that_is_not_here()
+    {
+        Sent("Online Banking transfer to SAV 7788 Confirmation# XXXXX{n}", -150, "2026-08-03", "2026-09-19", "2026-12-02");
+        Sent("Zelle transfer to Pat Doe Conf# XXXXX{n}", -35, "2026-08-04", "2026-09-29", "2026-12-07");
+        // The AI has no say in what the bank calls a transfer, and Zelle can pay anybody.
+        Knows("ONLINE BANKING TRANSFER TO SAV", "Groceries", true);
+
+        var found = Found();
+        Assert.Empty(found.Recurring);
+        Assert.Equal([("ONLINE BANKING TRANSFER TO SAV", true, null), ("ZELLE TRANSFER TO PAT DOE CONF", false, null)], found.Everyday.Where(one => one.Pattern.Text != "CORNER SHOP")
+            .Select(one => (one.Pattern.Text, one.IsMove, one.Suggestion.Category)).Order());
+    }
+
+    [Fact]
+    public void A_bill_that_is_set_up_already_is_not_planned_again()
+    {
+        Changing("ACME INSURANCE", -91, Months(8, 12, 5));
+        Sent("ACME INSURANCE", -31, "2026-10-17");
+        Sent("ACME INSURANCE", -34, "2026-12-20");
+        Knows("ACME INSURANCE", "Insurance", true);
+        var bill = new RecurringItem { Id = 1, Name = "Car insurance", Kind = ItemKind.Bill, FromAccountId = checking.Id };
+        rules.Add(new() { Id = 1, Name = "Car insurance", Contains = "ACME INSURANCE", Type = MoneyType.Expense, SmallestAmount = 75, LargestAmount = 110, RecurringItemId = 1, RecurringItem = bill });
+
+        var found = Found();
+        Assert.Equal([-31m, -34m], found.Recurring.Concat(found.Everyday).Where(one => one.Pattern.Text == "ACME INSURANCE").SelectMany(one => one.Pattern.Seen).Select(one => one.Amount));
+        Assert.Empty(Checked(found));
+    }
+
+    [Fact]
+    public void Their_own_savings_are_not_a_paycheck()
+    {
+        Sent("ONLINE TRANSFER FROM SAVINGS", 700, Months(7, 12, 4));
+        var found = Found();
+        Assert.Equal((false, "It could be your own money."), (found.Income.Single().IsLikely, found.Income.Single().Doubt));
+        Assert.Null(Paycheck.Of(new() { Bank = sent }, [found], D("2026-12-28")));
+    }
+
+    [Fact]
+    public void A_note_used_for_two_accounts_makes_no_rule()
+    {
+        BankAccount Add(int id, string name, AccountType type)
+        {
+            var account = new Account { Id = id, Name = name, Type = type };
+            accounts.Add(account);
+            return account.BankAccount = new() { Id = id, ExternalId = $"{id}", Name = $"{name} XXXX{id}{id}{id}{id}", AccountId = id, Account = account };
+        }
+
+        var (loan, savings, joint) = (Add(7, "Boat loan", AccountType.Loan), Add(8, "Savings", AccountType.Savings), Add(9, "Joint", AccountType.Checking));
+        void Move(BankAccount from, BankAccount to, string text, decimal amount, params string[] days) { Sent(from, text, -amount, days); Sent(to, "MONEY RECEIVED", amount, days); }
+        Move(bank, loan, "Withdrawal Summer", 210, "2026-07-02", "2026-09-20");
+        Move(bank, loan, "TRANSFER TO XXXX7777", 215, "2026-08-14", "2026-12-01");
+        Move(joint, savings, "Withdrawal Summer", 95, "2026-07-11", "2026-10-03");
+
+        var paid = Found().Everyday.Single(one => one.Pattern.Other == loan.Account);
+        Assert.Equal(4, paid.Pattern.Seen.Count);
+        Assert.Equal(("TRANSFER TO XXXX7777", false), (paid.Pattern.Text, paid.AsksEachTime));
+        Assert.Empty(paid.Pattern.AlsoTexts!);
+
+        // With only the note to go by, each one waits for a person.
+        var moved = new Findings(new SpendingData { Accounts = accounts, Bank = sent }, joint.Account!).Everyday.Single();
+        Assert.Equal((savings.Account, true), (moved.Pattern.Other, moved.AsksEachTime));
     }
 }

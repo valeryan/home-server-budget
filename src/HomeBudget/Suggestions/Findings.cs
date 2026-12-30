@@ -15,14 +15,14 @@ public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Exi
     public string Key => Pattern.Key;
 
     /// <summary>Sure enough to be checked before anyone looks. Someone still has to press the button.</summary>
-    public bool IsLikely => Existing is not null || !IsPast && Pattern.Rhythm is not null
+    public bool IsLikely => Existing is not null || !IsPast && !Pattern.MayBeOwnMoney && Pattern.Rhythm is not null
         && (Pattern.Times > 2 && (IsBill || Pattern.Other is not null)
             // The same amount on schedule this often isn't shopping, whatever the AI makes of the name.
             || Pattern is { Times: > 3, IsSteady: true }
             || Suggestion.IsPayment && RuleText.AccountEnding(Pattern.Last.Description) is not null);
 
     /// <summary>Why it isn't likely enough, for whoever decides.</summary>
-    public string? Doubt => IsLikely && !Pattern.MayBeOwnMoney ? null
+    public string? Doubt => IsLikely ? null
         : IsPast ? Pattern.Seen.Count == 1 ? $"It only came once, on {Show.FullDay(Pattern.Last.Date)}." : $"The last one was on {Show.FullDay(Pattern.Last.Date)}."
         : Pattern.Rhythm is null ? "It doesn't come on a steady schedule yet." : Pattern.Times < 3 ? "It only came twice so far." : Pattern.MayBeOwnMoney ? "It could be your own money." : Pattern.IsMoneyIn ? null : "It could be ordinary shopping.";
 }
@@ -43,8 +43,11 @@ public class Findings
         var rules = data.Rules.Where(rule => !rule.IsOff).ToList();
         newest = data.Bank.Where(b => b.BankAccount.AccountId == account.Id && !b.IsPending).Select(b => b.Date).DefaultIfEmpty().Max();
         var mine = suggester.Bills.Where(pattern => pattern.Account == account).ToList();
-        foreach (var pattern in Patterns.Together(mine.Where(pattern => !rules.Exists(rule => Matcher.Fits(rule, pattern.Last)))))
+        foreach (var found in Patterns.Together(mine.Where(pattern => !rules.Exists(rule => Matcher.Fits(rule, pattern.Last))).Select(pattern => Uncovered(pattern, rules))))
         {
+            // A note someone typed can be on transfers to other accounts too, so no rule can go by it.
+            var clear = found.Other is null ? [found.Text] : new[] { found.Text }.Concat(found.AlsoTexts ?? []).Where(text => !suggester.SaysMore(found, text)).ToList();
+            var pattern = clear.Count == 0 ? found : found with { Text = clear[0], AlsoTexts = found.AlsoTexts is null ? null : clear[1..] };
             var suggestion = suggester.For(pattern);
             if (suggester.Apart(pattern) is { } apart) suggestion = suggestion with { Markers = apart };
             var answer = data.Answers.TryGetValue(pattern.Key, out var said) ? said : (PatternKind?)null;
@@ -53,7 +56,7 @@ public class Findings
             if (answer == PatternKind.Elsewhere) answer = PatternKind.Recurring;
             var isRecurring = answer is null ? IsRecurring(pattern) && !IsLeftOver(pattern) : answer == PatternKind.Recurring;
             var existing = isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null;
-            var finding = new Finding(pattern, suggestion, existing, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime,
+            var finding = new Finding(pattern, suggestion, existing, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime || clear.Count == 0,
                 isRecurring && existing is null && answer is null && IsPast(pattern), pattern is { Other: null, IsMoneyIn: false } && (RuleText.IsMove($"{pattern.Last.Description} {suggestion.Payee}") || suggestion.Category?.Name == "Debt Payments"), newest);
             if (pattern.IsMoneyIn && pattern.Other is null)
             {
@@ -79,6 +82,13 @@ public class Findings
 
     /// <summary>Everything else that was paid for, which is what spending funds are made from.</summary>
     public List<Finding> Everyday { get; } = [];
+
+    /// <summary>Without the payments a rule already takes, such as those of a bill beside others at the same company.</summary>
+    private static Pattern Uncovered(Pattern pattern, List<Rule> rules)
+    {
+        var left = pattern.Seen.Where(bank => !rules.Exists(rule => Matcher.Fits(rule, bank))).ToList();
+        return left.Count == pattern.Seen.Count ? pattern : Patterns.Timed(pattern with { Seen = left, Rhythm = null, Run = 0 });
+    }
 
     /// <summary>What remains of a service once every amount that repeats is on its own.</summary>
     private bool IsLeftOver(Pattern pattern) => pattern is { Smallest: null, Rhythm: null }

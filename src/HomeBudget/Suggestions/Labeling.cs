@@ -172,7 +172,7 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
         var had = Answered(data).ToDictionary(label => label.Text, label => label.Version);
         var rules = data.Rules.Where(rule => !rule.IsOff).ToList();
         return [.. Patterns.Find(data)
-            .Where(pattern => pattern is { IsMoneyIn: false, Other: null } && !RuleText.IsOwnMove(pattern.Last.Description) && !(had.TryGetValue(pattern.Text, out var version) && version >= Version)
+            .Where(pattern => pattern is { IsMoneyIn: false, Other: null } && !RuleText.IsTransferOut(pattern.Last.Description) && !(had.TryGetValue(pattern.Text, out var version) && version >= Version)
                 && pattern.Seen.Any(bank => bank.Transaction is null && !rules.Exists(rule => Matcher.Fits(rule, bank))))
             .GroupBy(pattern => pattern.Text).Select(group => group.MaxBy(pattern => pattern.Seen.Count)!)
             .OrderBy(pattern => had.ContainsKey(pattern.Text)).ThenByDescending(pattern => pattern.Seen.Any(SpendingData.IsForReview)).ThenByDescending(pattern => pattern.Last.Date)];

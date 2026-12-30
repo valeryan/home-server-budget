@@ -93,6 +93,9 @@ public static partial class RuleText
     /// <summary>A move to or from an account number, which is the person's own even when that account isn't connected here.</summary>
     public static bool IsOwnMove(string description) => Clean(description) is var all && AccountEnding(all) is not null && TransferPattern().IsMatch(all);
 
+    /// <summary>Money sent to an account, even when the bank leaves out its number. One through a service such as Zelle can pay anybody.</summary>
+    public static bool IsTransferOut(string description) => IsOwnMove(description) || Clean(description) is var all && TransferOutPattern().IsMatch(all) && PaymentService(null, all) is null;
+
     /// <summary>A hidden number as long as a card's is often only the payment's own, unless the words before it say where the money went.</summary>
     private static bool IsReference(string text, Match number) => number.Value.TakeWhile(letter => letter == 'X').Count() >= 12 && !ToPattern().IsMatch(text[..number.Index]);
 
@@ -101,7 +104,7 @@ public static partial class RuleText
         && (TransferPattern().IsMatch(all) || NotePattern().IsMatch(all) && all.Split(' ').Any(word => !BankWordPattern().IsMatch(word) && !word.Any(char.IsDigit)) && !all.Any(char.IsDigit) && !description.Trim().Contains("  "));
 
     /// <summary>Money that went to a debt or to someone's account at another bank, going by the bank's words.</summary>
-    public static bool IsMove(string description) => IsOwnMove(description) || DebtPattern().IsMatch(Clean(description)) && !Clean(description).StartsWith("ATM ") && !Clean(description).Contains(" ATM ");
+    public static bool IsMove(string description) => IsTransferOut(description) || DebtPattern().IsMatch(Clean(description)) && !Clean(description).StartsWith("ATM ") && !Clean(description).Contains(" ATM ");
 
     /// <summary>What to call such a move, because the bank's own words are hard to read. Null for anything else.</summary>
     public static string? MoveName(string description, bool isMoneyIn) =>
@@ -119,6 +122,9 @@ public static partial class RuleText
     /// <summary>Money moved between someone's own accounts, which banks also call a regular payment, lent for a day by the bank, or taken out as cash.</summary>
     [GeneratedRegex(@"\b(TRANSFER|XFER|TRNSFR|TFR|REGULAR PAYMENT|OVERDRAFT|UNCOLLECTED|ATM)\b")]
     private static partial Regex TransferPattern();
+
+    [GeneratedRegex(@"\b(TRANSFER|XFER|TRNSFR|TFR) TO\b")]
+    private static partial Regex TransferOutPattern();
 
     [GeneratedRegex(@"\b(TO|FROM|CARD|ACCOUNT|ACCT|TRANSFER|XFER)\b[^A-Z0-9]*$")]
     private static partial Regex ToPattern();
@@ -143,7 +149,7 @@ public static partial class RuleText
     private static partial Regex BankWordPattern();
 
     /// <summary>Some banks also hide part of a payment's own number, such as "ID:XXXXX1234", and it can be another one each time.</summary>
-    [GeneratedRegex(@"(?<!X|\b(ID|REF|REFERENCE|CONF|CONFIRMATION|TRACE)\W*)X{2,}\d{3,}")]
+    [GeneratedRegex(@"(?<!X|(?<!\b(ACCT|ACCOUNT)\W+)\b(ID|REF|REFERENCE|CONF|CONFIRMATION|TRACE)\W*((NO|NUM|NUMBER)\b\W*)?)X{2,}\d{3,}")]
     private static partial Regex AccountPattern();
 
     [GeneratedRegex(@"^(.*\w{4,})[+]?\*\w{0,3}$")]

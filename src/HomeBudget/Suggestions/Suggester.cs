@@ -147,8 +147,11 @@ public class Suggester
         return null;
     }
 
-    /// <summary>The AI can take "Internet Transfer" for an internet bill, so it has no say in what the bank calls a transfer to a numbered account.</summary>
-    public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn || RuleText.IsOwnMove(pattern.Last.Description) ? null : labels.GetValueOrDefault(pattern.Text);
+    /// <summary>Whether a rule that looks for a text would also take money that went to or came from another account than this transfer.</summary>
+    public bool SaysMore(Pattern transfer, string text) => All.Any(other => other.Account != transfer.Other && other.Other != transfer.Other && other.Seen.Any(bank => Matcher.Says(bank, text)));
+
+    /// <summary>The AI can take "Internet Transfer" for an internet bill, so it has no say in what the bank calls a transfer to an account.</summary>
+    public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn || RuleText.IsTransferOut(pattern.Last.Description) ? null : labels.GetValueOrDefault(pattern.Text);
 
     public Suggestion For(BankTransaction bank)
     {

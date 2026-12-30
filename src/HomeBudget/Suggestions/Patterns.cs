@@ -141,8 +141,8 @@ public static class Patterns
         // Two monthly bills to one company can look like one that comes twice a month. One after the other, it's one bill with a new price.
         var isSeveral = groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count
             && groups.Exists(one => groups.Exists(two => one != two && one[0].Date <= two[^1].Date && two[0].Date <= one[^1].Date));
-        // Rent paid by check is the one amount that repeats, and the other checks are something else.
-        if (!isSeveral && Timed(all) is { Rhythm: not null } timed && !(groups is [var steadiest] && steadiest.Count > timed.Run)) return [timed];
+        // Rent paid by check is the one amount that repeats, and the other checks are something else. An amount it no longer has is just an old price.
+        if (!isSeveral && Timed(all) is { Rhythm: not null } timed && !(groups is [var steadiest] && steadiest.Count > timed.Run && steadiest.Contains(all.Last))) return [timed];
         // Two at a new price are enough when they go on where the old price stopped.
         groups.AddRange(steady.Where(part => part.Seen.Count == 2 && steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null)).Select(part => part.Seen.ToList()));
 
@@ -229,7 +229,7 @@ public static class Patterns
     }
 
     /// <summary>With its schedule, going by the last payments if the earlier ones didn't keep to it.</summary>
-    private static Pattern Timed(Pattern pattern)
+    public static Pattern Timed(Pattern pattern)
     {
         if (FindRhythm(pattern) is { } all) return pattern with { Rhythm = all, Run = pattern.Seen.Count };
         for (var left = pattern.Seen.Count - 1; left > 2; left--)

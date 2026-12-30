@@ -13,6 +13,8 @@ public class RuleTextTests
     // What follows "ID" or "Confirmation" is the payment's own number, not an account.
     [InlineData("CITY POWER DES:BILLPAY ID:XXXXX15785 INDN:PAT DOE", null, "CITY POWER DES:BILLPAY")]
     [InlineData("ONLINE TRANSFER TO SAV 7788 CONFIRMATION# XXXXX15785", null, "ONLINE TRANSFER TO SAV")]
+    [InlineData("ONLINE TRANSFER TO SAV CONFIRMATION NUMBER XXXXX15785", null, "ONLINE TRANSFER TO SAV CONFIRMATION NUMBER")]
+    [InlineData("PAYMENT ACCT ID XXXX1234 REF 88", null, "PAYMENT ACCT ID XXXX1234")]
     [InlineData("ONLINE TRANSFER TO SAVINGS XXXXXX9087 REF #IB0", null, "ONLINE TRANSFER TO SAVINGS XXXXXX9087")]
     public void A_rule_starts_from_the_part_that_stays_the_same(string description, string? payee, string expected) =>
         Assert.Equal(expected, RuleText.Suggest(description, payee));
