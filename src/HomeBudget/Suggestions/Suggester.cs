@@ -136,9 +136,9 @@ public class Suggester
     public Markers? Apart(Pattern pattern, bool isRecurring)
     {
         if (pattern.Other is null && pattern is not { Smallest: null, IsMoneyIn: false }) return null;
-        var others = pattern.Other is not null ? Mixed(pattern, pattern.Text).Select(bank => Math.Abs(bank.Amount)).ToList() : Bills.Where(other => other != pattern && !other.IsMoneyIn && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
+        var others = pattern.Other is not null ? new[] { pattern.Text }.Concat(pattern.AlsoTexts ?? []).SelectMany(text => Mixed(pattern, text)).Select(bank => Math.Abs(bank.Amount)).ToList() : Bills.Where(other => other != pattern && !other.IsMoneyIn && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
             && Matcher.Says(other.Last, pattern.Text)).SelectMany(other => other.Recent).Select(bank => Math.Abs(bank.Amount)).ToList();
-        if (others.Count == 0 && !(isRecurring && pattern.Other is null && pattern.Last.Who is null && !RuleText.IsTransferOut(pattern.Last.Description))) return null;
+        if (others.Count == 0 && !(isRecurring && pattern.NamesNobody)) return null;
         var amounts = pattern.IsSteady ? [pattern.Usual] : pattern.Recent.Select(bank => Math.Abs(bank.Amount)).ToList();
         foreach (var part in new[] { 0.25m, 0.1m, 0.05m, 0 })
         {
@@ -149,8 +149,13 @@ public class Suggester
     }
 
     /// <summary>What a rule that looks for a text would also take, though it went to or came from another account than this transfer.</summary>
-    public IEnumerable<BankTransaction> Mixed(Pattern transfer, string text) => All.Where(other => other.Account != transfer.Other && other.Other != transfer.Other)
-        .SelectMany(other => other.Seen).Where(bank => Matcher.Says(bank, text));
+    public IEnumerable<BankTransaction> Mixed(Pattern transfer, string text)
+    {
+        // Banks send different lengths of history, so what is older than the other account's may only be missing its other side.
+        var start = data.Bank.Where(bank => bank.BankAccount.AccountId == transfer.Other!.Id).Select(bank => bank.Date).DefaultIfEmpty().Min();
+        return All.Where(other => other.Account != transfer.Other && other.Other != transfer.Other)
+            .SelectMany(other => other.Seen.Where(bank => other.Other is not null || bank.Date >= start)).Where(bank => Matcher.Says(bank, text));
+    }
 
     /// <summary>The AI can take "Internet Transfer" for an internet bill, so it has no say in what the bank calls a transfer to an account.</summary>
     public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn || RuleText.IsTransferOut(pattern.Last.Description) ? null : labels.GetValueOrDefault(pattern.Text);

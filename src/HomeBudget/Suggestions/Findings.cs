@@ -24,7 +24,7 @@ public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Exi
     /// <summary>Why it isn't likely enough, for whoever decides.</summary>
     public string? Doubt => IsLikely ? null
         : IsPast ? Pattern.Seen.Count == 1 ? $"It only came once, on {Show.FullDay(Pattern.Last.Date)}." : $"The last one was on {Show.FullDay(Pattern.Last.Date)}."
-        : AsksEachTime && IsRecurring ? "The bank writes the same for transfers to other accounts."
+        : AsksEachTime && IsRecurring ? $"The bank writes the same for {(Pattern.Other is null ? "other payments" : "transfers to other accounts")}."
         : Pattern.Rhythm is null ? "It doesn't come on a steady schedule yet." : Pattern.Times < 3 ? "It only came twice so far." : Pattern.MayBeOwnMoney ? "It could be your own money." : Pattern.IsMoneyIn ? null : "It could be ordinary shopping.";
 }
 
@@ -58,7 +58,7 @@ public class Findings
             var apart = suggester.Apart(pattern, isRecurring);
             if (apart is not null) suggestion = suggestion with { Markers = apart };
             var existing = isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null;
-            var finding = new Finding(pattern, suggestion, existing, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime || clear.Count == 0 && (apart is null || !isRecurring),
+            var finding = new Finding(pattern, suggestion, existing, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime || (clear.Count == 0 || isRecurring && pattern is { NamesNobody: true, Smallest: null }) && (apart is null || !isRecurring),
                 isRecurring && existing is null && answer is null && IsPast(pattern), pattern is { Other: null, IsMoneyIn: false } && (RuleText.IsMove($"{pattern.Last.Description} {suggestion.Payee}") || suggestion.Category?.Name == "Debt Payments"), newest);
             if (pattern.IsMoneyIn && pattern.Other is null)
             {
