@@ -75,7 +75,7 @@ encrypted in the database and never shown.
 
 - **Email** sends invites through any mail server with a password and TLS. It's saved only if a test gets through.
 - **Google sign-in** needs an OAuth client of your own, and the page has the steps. People add their Google account to a
-  login they already have, or use one to accept an invite. Any other Google account is turned away.
+  login they already have, or use one to accept an invite, along with a username and a backup password. Any other Google account is turned away.
 - **Google Drive** uses the same client, with the `drive.file` permission, which only reaches files the app made. Each
   backup is downloaded and opened again before it counts, and the newest `Backup:Keep` stay.
 - `/privacy` and `/terms` open without a login, because Google asks for them. They say what the app does with a Google

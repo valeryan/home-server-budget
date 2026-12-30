@@ -28,7 +28,7 @@ public class Invites(IDbContextFactory<BudgetDb> databases, IServiceScopeFactory
     public Task SendAsync(string to, string invitedBy, string link) => mail.SendAsync(to, $"{invitedBy} invited you to the home budget", $"""
         {invitedBy} invited you to the home budget.
 
-        Open this link to make your own login:
+        Open this link to create your account:
         {link}
 
         It works once, until {clock.Now.AddDays(Days):MMMM d}. If you weren't expecting this, you can ignore it.

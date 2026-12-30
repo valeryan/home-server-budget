@@ -15,16 +15,17 @@
         {
             <p class="notice bad" role="alert">@problem</p>
         }
-        <div class="fd"><label for="name">Name</label><input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" required /></div>
-        <div class="fd"><label for="password">Password</label><input id="password" class="in" name="Form.Password" type="password" autocomplete="current-password" required /></div>
+        <div class="fd"><label for="name">Username</label><input id="name" class="in" name="Form.Name" value="@Form.Name" autocomplete="username" required /></div>
+        <div class="fd"><label for="password">Password</label><PasswordBox><input id="password" class="in" name="Form.Password" type="password" autocomplete="current-password" required /></PasswordBox></div>
         <button type="submit" class="pri">Log in</button>
     </form>
     @if (hasGoogle)
     {
-        <form method="post" action="login/google" class="or">
+        <p class="or">or</p>
+        <form method="post" action="login/google">
             <AntiforgeryToken />
             <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-            <button type="submit" class="sec">Continue with Google</button>
+            <GoogleButton />
         </form>
     }
 </section>
@@ -55,7 +56,7 @@
             Form.Name ?? "", Form.Password ?? "", isPersistent: true, lockoutOnFailure: true);
 
         if (result.Succeeded) Navigation.NavigateTo(LocalAddress.Or(ReturnUrl, "/"), forceLoad: true);
-        else error = "That name and password didn't work. After five wrong tries, wait 15 minutes.";
+        else error = "That username and password didn't work. After five wrong tries, wait 15 minutes.";
     }
 
     private sealed class LoginForm

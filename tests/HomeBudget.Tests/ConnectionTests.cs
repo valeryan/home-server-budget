@@ -211,13 +211,13 @@ public sealed class ConnectionTests : IDisposable
         var alex = NewVisitor();
         Assert.Contains("Robin invited you", await alex.GetStringAsync($"/invite/{token}"));
 
-        Task<HttpResponseMessage> Accept(string name, string password, string again) =>
-            PostAsync(alex, $"/invite/{token}", $"/invite/{token}", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", again));
+        Task<HttpResponseMessage> Accept(string name, string password, string? again = null) =>
+            PostAsync(alex, $"/invite/{token}", $"/invite/{token}", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", again ?? password));
         Assert.Contains("don&#x27;t match", await (await Accept("Alex", Password, "other")).Content.ReadAsStringAsync());
         // Refused, and the invite is still good.
-        Assert.Contains("at least 10", await (await Accept("Alex", "short", "short")).Content.ReadAsStringAsync());
-        Assert.Contains("already taken", await (await Accept("Robin", Password, Password)).Content.ReadAsStringAsync());
-        Assert.Equal("/", Where(await Accept("Alex", Password, Password)));
+        Assert.Contains("at least 10", await (await Accept("Alex", "short")).Content.ReadAsStringAsync());
+        Assert.Contains("already taken", await (await Accept("Robin", Password)).Content.ReadAsStringAsync());
+        Assert.Equal("/", Where(await Accept("Alex", Password)));
         Assert.Equal(HttpStatusCode.OK, (await alex.GetAsync("/setup/users")).StatusCode);
 
         var used = await NewVisitor().GetAsync($"/invite/{token}");
@@ -338,15 +338,69 @@ public sealed class ConnectionTests : IDisposable
         await SetUpGoogleAsync(robin);
         var token = await Get<Invites>().MakeAsync("Robin");
         var alex = NewVisitor();
-        Task<HttpResponseMessage> Ask(string name) => PostAsync(alex, $"/invite/{token}", $"/invite/{token}/google", ("name", name));
+        var page = $"/invite/{token}";
+        Task<HttpResponseMessage> Ask() => PostAsync(alex, page, $"{page}/google");
+        Task<HttpResponseMessage> Finish(HttpClient visitor, string from, string name, string password) =>
+            PostAsync(visitor, from, $"{page}?with=google", ("_handler", "invite"), ("Form.Name", name), ("Form.Password", password), ("Form.Again", password));
 
-        Assert.Equal($"/invite/{token}?google=taken", await ThroughGoogleAsync(alex, await Ask("Alex"), GoogleSignIn.Callback));
+        // Which way comes first, and neither way asks for anything yet.
+        var choice = await alex.GetStringAsync(page);
+        Assert.Contains("Continue with Google", choice);
+        Assert.DoesNotContain("Form.Name", choice);
+        Assert.Contains("Form.Name", await alex.GetStringAsync($"{page}?with=password"));
+
+        // They pick the account, even if Google knows only one.
+        Assert.Contains("prompt=select_account", (await Ask()).Headers.Location!.Query);
+        Assert.Equal($"{page}?google=taken", await ThroughGoogleAsync(alex, await Ask(), GoogleSignIn.Callback));
         google.Person = "google-person-2";
-        Assert.Equal($"/invite/{token}?google=name", await ThroughGoogleAsync(alex, await Ask("Robin"), GoogleSignIn.Callback));
-        Assert.Equal("/", await ThroughGoogleAsync(alex, await Ask("Alex"), GoogleSignIn.Callback));
-        Assert.Equal(HttpStatusCode.OK, (await alex.GetAsync("/setup/users")).StatusCode);
+        Assert.Equal($"{page}?with=google", await ThroughGoogleAsync(alex, await Ask(), GoogleSignIn.Callback));
+        Assert.Equal(["Robin"], (await Get<Logins>().AllAsync()).Select(login => login.Name));
+        var form = await alex.GetStringAsync($"{page}?with=google");
+        Assert.Contains("value=\"Alex\"", form);
+        Assert.Contains("alex@example.com", form);
 
-        // Nobody can lock themselves out.
+        // Refused, and Google doesn't have to be asked again.
+        Assert.Contains("already taken", await (await Finish(alex, $"{page}?with=google", "Robin", Password)).Content.ReadAsStringAsync());
+        Assert.Contains("at least 10", await (await Finish(alex, $"{page}?with=google", "Alex", "")).Content.ReadAsStringAsync());
+        Assert.Equal("/", Where(await Finish(alex, $"{page}?with=google", "Alex", Password)));
+        Assert.Equal(HttpStatusCode.OK, (await alex.GetAsync("/setup/users")).StatusCode);
+        Assert.Equal(new Login("Alex", true, true), (await Get<Logins>().AllAsync())[0]);
+
+        // Either way in works on its own.
+        Assert.Equal("/", Where(await LogInAsync(NewVisitor(), "Alex", Password)));
+        var later = NewVisitor();
+        Assert.Equal("/", await ThroughGoogleAsync(later, await PostAsync(later, "/login", "/login/google"), GoogleSignIn.Callback));
+    }
+
+    [Fact]
+    public async Task What_Google_said_only_counts_for_the_invite_it_was_asked_for()
+    {
+        await SetUpGoogleAsync(await RobinAsync());
+        google.Person = "google-person-2";
+        var (one, other) = ($"/invite/{await Get<Invites>().MakeAsync("Robin")}", $"/invite/{await Get<Invites>().MakeAsync("Robin")}");
+        var alex = NewVisitor();
+        Assert.Equal($"{one}?with=google", await ThroughGoogleAsync(alex, await PostAsync(alex, one, $"{one}/google"), GoogleSignIn.Callback));
+
+        foreach (var visitor in new[] { alex, NewVisitor() })
+        {
+            Assert.Equal($"{other}?google=again", Where(await visitor.GetAsync($"{other}?with=google")));
+            // The same when it ran out while someone was filling in the form.
+            Assert.Equal($"{other}?google=again", Where(await PostAsync(visitor, $"{other}?with=password", $"{other}?with=google",
+                ("_handler", "invite"), ("Form.Name", "Alex"), ("Form.Password", Password))));
+        }
+        Assert.Contains("Google has to check again", await alex.GetStringAsync($"{other}?google=again"));
+        Assert.Equal(["Robin"], (await Get<Logins>().AllAsync()).Select(login => login.Name));
+    }
+
+    [Fact]
+    public async Task A_login_from_before_backup_passwords_still_works_and_cannot_lock_itself_out()
+    {
+        await SetUpGoogleAsync(await RobinAsync());
+        google.Person = "google-person-2";
+        await Get<Invites>().AcceptAsync(await Get<Invites>().MakeAsync("Robin"), "Alex", null, new("Google", google.Person, "Google"));
+        var alex = NewVisitor();
+        Assert.Equal("/", await ThroughGoogleAsync(alex, await PostAsync(alex, "/login", "/login/google"), GoogleSignIn.Callback));
+
         Assert.Equal("/profile?google=password", Where(await PostAsync(alex, "/profile", "/setup/google/remove")));
         Assert.Contains("Alex", (await Assert.ThrowsAsync<SetupProblem>(Get<GoogleClients>().RemoveAsync)).Message);
     }
