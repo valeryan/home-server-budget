@@ -15,7 +15,7 @@ public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Exi
     public string Key => Pattern.Key;
 
     /// <summary>Sure enough to be checked before anyone looks. Someone still has to press the button.</summary>
-    public bool IsLikely => Existing is not null || !IsPast && !AsksEachTime && !Pattern.MayBeOwnMoney && Pattern.Rhythm is not null
+    public bool IsLikely => Existing is not null || !IsPast && !(AsksEachTime && Pattern.Other is null) && !Pattern.MayBeOwnMoney && Pattern.Rhythm is not null
         && (Pattern.Times > 2 && (IsBill || Pattern.Other is not null)
             // The same amount on schedule this often isn't shopping, whatever the AI makes of the name.
             || Pattern is { Times: > 3, IsSteady: true }
@@ -24,7 +24,7 @@ public record Finding(Pattern Pattern, Suggestion Suggestion, RecurringItem? Exi
     /// <summary>Why it isn't likely enough, for whoever decides.</summary>
     public string? Doubt => IsLikely ? null
         : IsPast ? Pattern.Seen.Count == 1 ? $"It only came once, on {Show.FullDay(Pattern.Last.Date)}." : $"The last one was on {Show.FullDay(Pattern.Last.Date)}."
-        : AsksEachTime && IsRecurring ? $"The bank writes the same for {(Pattern.Other is null ? "other payments" : "transfers to other accounts")}."
+        : AsksEachTime && IsRecurring && Pattern.Other is null ? "The bank writes the same for other payments."
         : Pattern.Rhythm is null ? "It doesn't come on a steady schedule yet." : Pattern.Times < 3 ? "It only came twice so far." : Pattern.MayBeOwnMoney ? "It could be your own money." : Pattern.IsMoneyIn ? null : "It could be ordinary shopping.";
 }
 
@@ -47,7 +47,7 @@ public class Findings
         foreach (var found in Patterns.Together(mine.Where(pattern => !rules.Exists(rule => Matcher.Fits(rule, pattern.Last))).Select(pattern => Uncovered(pattern, rules))))
         {
             // A note someone typed can be on transfers to other accounts too, so no rule can go by it.
-            var clear = found.Other is null ? [found.Text] : new[] { found.Text }.Concat(found.AlsoTexts ?? []).Where(text => !suggester.Mixed(found, text).Any()).ToList();
+            var clear = found.Other is null ? [found.Text] : new[] { found.Text }.Concat(found.AlsoTexts ?? []).Where(text => !suggester.SaysMore(found, text)).ToList();
             var pattern = clear.Count == 0 ? found : found with { Text = clear[0], AlsoTexts = found.AlsoTexts is null ? null : clear[1..] };
             var suggestion = suggester.For(pattern);
             var answer = data.Answers.TryGetValue(pattern.Key, out var said) ? said : (PatternKind?)null;
@@ -58,7 +58,7 @@ public class Findings
             var apart = suggester.Apart(pattern, isRecurring);
             if (apart is not null) suggestion = suggestion with { Markers = apart };
             var existing = isRecurring ? suggester.AlreadyThere(pattern, suggestion) : null;
-            var finding = new Finding(pattern, suggestion, existing, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime || (clear.Count == 0 || isRecurring && pattern is { NamesNobody: true, Smallest: null }) && (apart is null || !isRecurring),
+            var finding = new Finding(pattern, suggestion, existing, suggester.LabelFor(pattern)?.IsBill == true, isRecurring, answer == PatternKind.AskEachTime || clear.Count == 0 || isRecurring && apart is null && pattern is { NamesNobody: true, Smallest: null },
                 isRecurring && existing is null && answer is null && IsPast(pattern), pattern is { Other: null, IsMoneyIn: false } && (RuleText.IsMove($"{pattern.Last.Description} {suggestion.Payee}") || suggestion.Category?.Name == "Debt Payments"), newest);
             if (pattern.IsMoneyIn && pattern.Other is null)
             {

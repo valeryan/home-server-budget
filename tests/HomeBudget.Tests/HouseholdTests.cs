@@ -267,22 +267,6 @@ public class HouseholdTests
     }
 
     [Theory]
-    [InlineData(95, true)]
-    // Not even the amount tells these apart.
-    [InlineData(210, false)]
-    public void A_note_used_for_two_accounts_needs_the_amount_even_on_a_schedule(int amount, bool isClear)
-    {
-        var (loan, savings) = (Add(7, "Boat loan", AccountType.Loan), Add(8, "Savings", AccountType.Savings));
-        Move(bank, loan, "Withdrawal Summer", 210, Months(7, 12, 5));
-        Move(bank, savings, "Withdrawal Summer", amount, "2026-07-11", "2026-10-19");
-
-        var paid = Found().Recurring.Single(one => one.Pattern.Other == loan.Account);
-        Assert.Equal(isClear, paid.IsLikely);
-        if (isClear) Assert.True(paid.Suggestion.Rule is { SmallestAmount: > 95 and <= 210, LargestAmount: >= 210 });
-        else Assert.Equal("The bank writes the same for transfers to other accounts.", paid.Doubt);
-    }
-
-    [Theory]
     [InlineData(new[] { 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 85 }, 85)]
     [InlineData(new[] { 120, 95, 70, 45, 20, 20, 20, 20, 20, 20, 20, 45 }, 20)]
     [InlineData(new[] { 60, 60, 60, 60, 20, 20, 20, 20, 20, 20, 20, 75 }, 75)]
@@ -319,15 +303,37 @@ public class HouseholdTests
     }
 
     [Fact]
-    public void Every_note_on_a_transfer_counts_when_its_rule_gets_amounts()
+    public void A_sitter_paid_by_check_each_week_is_one_bill()
     {
-        var (loan, savings) = (Add(7, "Boat loan", AccountType.Loan), Add(8, "Savings", AccountType.Savings));
-        // One schedule under two notes, and each note is on money that went to savings too.
-        Move(bank, loan, "Withdrawal Summer", 210, "2026-07-05", "2026-09-05", "2026-11-05");
-        Move(bank, loan, "Withdrawal Winter", 210, "2026-08-05", "2026-10-05", "2026-12-05");
-        Move(bank, savings, "Withdrawal Summer", 175, "2026-07-11", "2026-10-19");
-        Move(bank, savings, "Withdrawal Winter", 90, "2026-08-13", "2026-11-22");
-        var paid = Found().Recurring.Single(one => one.Pattern.Other == loan.Account);
-        Assert.True(paid.Suggestion.Rule is { SmallestAmount: > 175 and <= 210, LargestAmount: >= 210 });
+        int[] amounts = [100, 150, 100, 180, 100, 160];
+        var days = Weeks(amounts.Length, 7, "2026-12-23");
+        for (var i = 0; i < amounts.Length; i++) Sent("CHECK {n}", -amounts[i], days[i]);
+        Knows("CHECK", "Kids and School", true);
+        var sitter = Found().Recurring.Single();
+        Assert.Equal((6, Repeats.Weekly, true), (sitter.Pattern.Seen.Count, sitter.Pattern.Rhythm!.Repeats, sitter.IsLikely));
+    }
+
+    [Fact]
+    public void Two_transfers_under_one_note_are_both_planned()
+    {
+        var (savings, joint) = (Add(8, "Savings", AccountType.Savings), Add(9, "Joint", AccountType.Checking));
+        Move(bank, savings, "Withdrawal Summer", 100, Months(7, 12, 1));
+        Move(bank, savings, "Withdrawal Summer", 120, Months(7, 12, 15));
+        Move(bank, joint, "Withdrawal Summer", 40, "2026-09-22");
+        Assert.Equal([100m, 120m], Found().Recurring.Where(one => one.IsLikely && one.Pattern.Other == savings.Account).Select(one => one.Pattern.Usual).Order());
+    }
+
+    [Fact]
+    public void The_same_transfer_from_two_accounts_is_planned_on_each()
+    {
+        var (savings, joint, trip) = (Add(8, "Savings", AccountType.Savings), Add(9, "Joint", AccountType.Checking), Add(6, "Trip", AccountType.Savings));
+        Move(bank, savings, "Withdrawal Summer", 100, Months(7, 12, 1));
+        Move(joint, trip, "Withdrawal Summer", 100, Months(7, 12, 15));
+        var data = new SpendingData { Accounts = accounts, Bank = sent };
+        foreach (var (from, to) in new[] { (bank, savings), (joint, trip) })
+        {
+            var moved = new Findings(data, from.Account!).Recurring.Single();
+            Assert.Equal((to.Account, true, null), (moved.Pattern.Other, moved.IsLikely, moved.Doubt));
+        }
     }
 }

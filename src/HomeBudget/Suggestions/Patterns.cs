@@ -147,7 +147,7 @@ public static class Patterns
         // Rent paid by check is the one amount that repeats, and the other checks are something else. An amount it no longer has is just an old price.
         // The next check can be for anything, so one very different one doesn't mean that the rent changed. A second one does.
         if (!isSeveral && Timed(all) is { Rhythm: not null } timed && !(groups.MaxBy(group => group[^1].Date) is { } latest
-            && (latest.Contains(all.Last) ? groups.Count == 1 && latest.Count > timed.Run : all.NamesNobody && latest.Contains(all.Seen[^2]) && IsFarOff(latest[^1], all.Last)))) return [timed];
+            && (latest.Contains(all.Last) ? groups.Count == 1 && latest.Count > timed.Run : all.NamesNobody && latest.Contains(all.Seen[^2]) && latest.Contains(all.Seen[^3]) && IsFarOff(latest[^1], all.Last)))) return [timed];
         // Two at a new price are enough when they go on where the old price stopped.
         groups.AddRange(steady.Where(part => part.Seen.Count == 2 && steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null)).Select(part => part.Seen.ToList()));
 
