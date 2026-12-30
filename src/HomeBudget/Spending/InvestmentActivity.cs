@@ -68,10 +68,10 @@ public partial class InvestmentActivity
             .OrderByDescending(move => move.Date).ThenBy(move => move.Kind).ThenBy(move => move.Name)];
 
         PutInLately = Lately(today);
-        Result = Work(account, today);
+        Result = Work(account);
     }
 
-    private InvestmentResult? Work(Account account, DateOnly today)
+    private InvestmentResult? Work(Account account)
     {
         if (account.Balances.MinBy(known => known.Date) is not { } first || account.BalanceDate.DayNumber - first.Date.DayNumber is not (>= 7 and var days)) return null;
         var since = Moves.Where(move => move.Date > first.Date && move.Date <= account.BalanceDate).ToList();

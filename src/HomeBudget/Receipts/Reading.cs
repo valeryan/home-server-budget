@@ -6,74 +6,18 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeBudget.Receipts;
 
 /// <summary>Has the AI read receipts in the background, one at a time, so nobody has to wait at the register.</summary>
-public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reader, HomeClock clock, BudgetChanges changes, ILogger<Reading> log) : BackgroundService
+public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reader, HomeClock clock, BudgetChanges changes, ILogger<Reading> log) : AiWorker(changes, log)
 {
     private const int MostTries = 3;
-    private static readonly TimeSpan BeforeTryingAgain = TimeSpan.FromMinutes(2);
 
-    private readonly SemaphoreSlim wake = new(1, 1);
     private readonly Dictionary<int, int> tries = [];
 
-    public bool IsOn => reader.IsOn;
-
-    /// <summary>What it's waiting for, in words. Null when it's fine.</summary>
-    public string? Problem { get; private set; }
-
-    protected override async Task ExecuteAsync(CancellationToken stopping)
-    {
-        if (!IsOn) return;
-        changes.Changed += Wake;
-        try
-        {
-            while (true)
-            {
-                await wake.WaitAsync(stopping);
-                try
-                {
-                    await RunAsync(stopping);
-                    continue;
-                }
-                catch (LabelerProblem problem)
-                {
-                    log.LogWarning("A receipt couldn't be read: {Problem}", problem.Message);
-                    Tell($"{problem.Message} It will be tried again in a few minutes.");
-                }
-                catch (Exception problem) when (problem is not OperationCanceledException)
-                {
-                    log.LogError(problem, "Reading receipts stopped");
-                    Tell("Something went wrong. It will be tried again in a few minutes.");
-                }
-                await Task.Delay(BeforeTryingAgain, stopping);
-                Wake();
-            }
-        }
-        finally
-        {
-            changes.Changed -= Wake;
-        }
-    }
-
-    private void Wake()
-    {
-        try
-        {
-            if (wake.CurrentCount == 0) wake.Release();
-        }
-        catch (SemaphoreFullException)
-        {
-            // Two changes at once. One look covers both.
-        }
-    }
-
-    private void Tell(string? problem)
-    {
-        if (Problem == problem) return;
-        Problem = problem;
-        changes.Announce();
-    }
+    public override bool IsOn => reader.IsOn;
+    protected override TimeSpan BeforeTryingAgain => TimeSpan.FromMinutes(2);
+    protected override string Sorry => "Something went wrong.";
 
     /// <summary>Reads everything that waits, oldest first.</summary>
-    public async Task RunAsync(CancellationToken stop)
+    public override async Task RunAsync(CancellationToken stop)
     {
         while (true)
         {
@@ -99,7 +43,7 @@ public class Reading(IDbContextFactory<BudgetDb> databases, IReceiptReader reade
             }
             Tell(null);
             tries.Remove(id);
-            changes.Announce();
+            Changes.Announce();
         }
     }
 

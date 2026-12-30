@@ -604,11 +604,11 @@ h3 { margin: 0; font-size: 17px; }
 .reconnect::backdrop { background: rgb(0 0 0 / .5); }
 
 @media (max-width: 720px) {
-    .nm { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .nm { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .wrap { padding: 14px 16px 12px; gap: 16px; }
   main { gap: 16px; }
   .top { gap: 8px; }
-  .nav { order: 9; width: 100%; overflow-x: auto; justify-content: space-between; padding: 4px; }
+  .nav { order: 9; gap: 0; width: 100%; overflow-x: auto; justify-content: space-between; padding: 4px; }
   .g21 { gap: 16px; }
   .huge { font-size: 32px; }
   .date { font-size: 26px; }
@@ -645,7 +645,6 @@ h3 { margin: 0; font-size: 17px; }
   .hp { display: none; }
   .uses > li { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px 12px; }
   .uses .use { grid-column: 1 / -1; display: flex; }
-  .nav { gap: 0; }
   .nav a { flex: none; gap: 5px; padding: 0 8px; font-size: 14px; }
   .tiles, .tiles:has(> :nth-child(5)) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .tile:nth-child(4):nth-last-child(2) { grid-column: auto; }

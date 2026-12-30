@@ -33,8 +33,6 @@ public class BankSync(
     private readonly IDataProtector protector = protection.CreateProtector(Purpose);
     private readonly SemaphoreSlim one = new(1, 1);
 
-    public bool IsRunning => one.CurrentCount == 0;
-
     /// <summary>Checks every bank now, because someone asked. Says why if one can't be read, after trying the others.</summary>
     public Task CheckNowAsync() => OneAtATimeAsync(() => CheckAsync(_ => true));
 
@@ -107,16 +105,6 @@ public class BankSync(
     public Task WithoutChecksAsync(Func<Task> work) => OneAtATimeAsync(work, wait: true);
 
     /// <summary>
-    /// Ties one of the bank's accounts to one of ours, or to none. If ours was tied to one the bank no longer lists, this
-    /// one takes its place and everything that was brought in stays.
-    /// </summary>
-    public Task UseAccountAsync(int bankAccountId, int? accountId) => OneAtATimeAsync(async () =>
-    {
-        await using var db = await databases.CreateDbContextAsync();
-        await UseAccountAsync(db, bankAccountId, accountId);
-    });
-
-    /// <summary>
     /// Uses one of the bank's accounts for something, or for nothing. Not using it only sets ours aside, so changing
     /// your mind brings back its name, its dates and everything that was sorted.
     /// </summary>
@@ -152,7 +140,7 @@ public class BankSync(
                 await KnownBalance.KeepAsync(db, account);
                 await db.SaveChangesAsync();
             }
-            await UseAccountAsync(db, bankAccountId, account.Id);
+            await TieAsync(db, from, account.Id);
         }
         // The bank's own long name was only ever filled in for them.
         else if (account.Name == from.Name && !await db.Accounts.AnyAsync(a => a.Name == from.ShortName)) account.Name = from.ShortName;
@@ -169,26 +157,24 @@ public class BankSync(
         await db.BankConnections.ExecuteUpdateAsync(set => set.SetProperty(c => c.AccountsChosen, true));
     }
 
-    private static async Task UseAccountAsync(BudgetDb db, int bankAccountId, int? accountId)
+    /// <summary>
+    /// Ties one of the bank's accounts to one of ours. If ours was tied to one the bank no longer lists, this one takes
+    /// its place and everything that was brought in stays.
+    /// </summary>
+    private static async Task TieAsync(BudgetDb db, BankAccount account, int accountId)
     {
-        var account = await db.BankAccounts.FindAsync(bankAccountId) ?? throw new BankProblem("The bank doesn't list this account any more.");
-        if (account.AccountId == accountId) return;
-        if (accountId is not null && await db.BankAccounts.SingleOrDefaultAsync(a => a.AccountId == accountId) is { } before)
+        if (await db.BankAccounts.SingleOrDefaultAsync(a => a.AccountId == accountId) is { } before)
         {
             await db.BankConnections.LoadAsync();
-            if (account.AccountId is not null || !account.CanReplace(before)) throw new BankProblem("That account is already connected to another one at the bank.");
-            await using var all = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync() : null;
+            if (!account.CanReplace(before)) throw new BankProblem("That account is already connected to another one at the bank.");
             db.BankAccounts.Remove(account);
             await db.SaveChangesAsync();
             (before.ExternalId, before.Name, before.Balance, before.IsMissing) = (account.ExternalId, account.Name, account.Balance, false);
             (before.ConnectionId, before.SaidType, before.HasAll) = (account.ConnectionId, account.SaidType, false);
-            await db.SaveChangesAsync();
-            if (all is not null) await all.CommitAsync();
-            return;
         }
-        if (await db.BankTransactions.AnyAsync(t => t.BankAccountId == bankAccountId && t.TransactionId != null))
+        else if (await db.BankTransactions.AnyAsync(t => t.BankAccountId == account.Id && t.TransactionId != null))
             throw new BankProblem("Transactions from this account are already in your budgets, so it has to stay connected as it is.");
-        account.AccountId = accountId;
+        else account.AccountId = accountId;
         await db.SaveChangesAsync();
     }
 

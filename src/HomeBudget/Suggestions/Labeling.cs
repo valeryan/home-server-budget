@@ -10,24 +10,22 @@ namespace HomeBudget.Suggestions;
 /// Has the AI name whatever no rule sorts, in the background, so a suggestion is waiting before anyone looks. Asks once
 /// for each thing the bank writes, not once for each transaction.
 /// </summary>
-public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, BudgetChanges changes, ILogger<Labeling> log) : BackgroundService
+public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, BudgetChanges changes, ILogger<Labeling> log) : AiWorker(changes, log)
 {
-    private static readonly TimeSpan BetweenUpdates = TimeSpan.FromSeconds(4), BeforeTryingAgain = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan BetweenUpdates = TimeSpan.FromSeconds(4);
 
     /// <summary>Goes up when the instructions change enough that everything is worth asking again.</summary>
     public const int Version = 1;
 
-    private readonly SemaphoreSlim wake = new(1, 1);
     private readonly HashSet<string> again = [];
     private HashSet<string> left = [], improving = [];
 
-    public bool IsOn => labeler.IsOn;
+    public override bool IsOn => labeler.IsOn;
+    protected override TimeSpan BeforeTryingAgain => TimeSpan.FromMinutes(5);
+    protected override string Sorry => "Something went wrong with the AI.";
 
     /// <summary>How many it still has to look at.</summary>
     public int Left => left.Count;
-
-    /// <summary>What it's waiting for, in words. Null when it's fine.</summary>
-    public string? Problem { get; private set; }
 
     /// <summary>Whether there is nothing to show for it yet. One that only gets a better answer keeps the old one until then.</summary>
     public bool IsBusyWith(string text) => left.Contains(text) && !improving.Contains(text);
@@ -39,7 +37,7 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
         improving = [.. improving.Where(other => other != text)];
         left = [.. left, text];
         await using (var db = await databases.CreateDbContextAsync()) await db.Labels.Where(label => label.Text == text).ExecuteDeleteAsync();
-        changes.Announce();
+        Changes.Announce();
     }
 
     /// <summary>
@@ -68,61 +66,8 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
             ? (answer.Payee, open.First(c => c.Name == answer.Category)) : null;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stopping)
-    {
-        if (!IsOn) return;
-        changes.Changed += Wake;
-        try
-        {
-            while (true)
-            {
-                await wake.WaitAsync(stopping);
-                try
-                {
-                    await RunAsync(stopping);
-                    continue;
-                }
-                catch (LabelerProblem problem)
-                {
-                    log.LogWarning("The AI couldn't be used: {Problem}", problem.Message);
-                    Tell($"{problem.Message} It will be tried again in a few minutes.");
-                }
-                catch (Exception problem) when (problem is not OperationCanceledException)
-                {
-                    log.LogError(problem, "The AI suggestions stopped");
-                    Tell("Something went wrong with the AI. It will be tried again in a few minutes.");
-                }
-                await Task.Delay(BeforeTryingAgain, stopping);
-                Wake();
-            }
-        }
-        finally
-        {
-            changes.Changed -= Wake;
-        }
-    }
-
-    private void Wake()
-    {
-        try
-        {
-            if (wake.CurrentCount == 0) wake.Release();
-        }
-        catch (SemaphoreFullException)
-        {
-            // Two changes at once. One look covers both.
-        }
-    }
-
-    private void Tell(string? problem)
-    {
-        if (Problem == problem) return;
-        Problem = problem;
-        changes.Announce();
-    }
-
     /// <summary>Goes through everything that has no label yet, and then what was labeled with older instructions. Nothing a person saved is changed.</summary>
-    public async Task RunAsync(CancellationToken stop)
+    public override async Task RunAsync(CancellationToken stop)
     {
         List<Category> categories;
         List<Pattern> open;
@@ -159,7 +104,7 @@ public class Labeling(IDbContextFactory<BudgetDb> databases, ILabeler labeler, B
             left = [.. left.Where(text => text != pattern.Text)];
             if (left.Count > 0 && DateTime.UtcNow - told < BetweenUpdates) continue;
             told = DateTime.UtcNow;
-            changes.Announce();
+            Changes.Announce();
         }
     }
 

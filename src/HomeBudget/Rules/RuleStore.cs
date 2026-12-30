@@ -31,7 +31,7 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
     }
 
     /// <summary>What a rule would match, without saving it.</summary>
-    public async Task<RulePreview> PreviewAsync(int? id, RuleForm form)
+    public async Task<RulePreview> PreviewAsync(RuleForm form)
     {
         if (RuleText.Clean(form.Contains).Length < 3) return new([], [], []);
         await using var db = await databases.CreateDbContextAsync();

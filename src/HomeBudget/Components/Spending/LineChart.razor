@@ -1,5 +1,5 @@
 @* A few lines on one scale. The numbers it draws are always also given in words next to it. *@
-<div class="chart @Class" style="height:@(Height)px" role="@(Marks.Count > 0 ? "group" : "img")" aria-label="@Label">
+<div class="chart" style="height:@(Height)px" role="@(Marks.Count > 0 ? "group" : "img")" aria-label="@Label">
     @foreach (var level in marks)
     {
         <div class="gl @(level == 0 ? "z" : "")" style="top:@Y(level)%"><span>@Scale(level)</span></div>
@@ -87,8 +87,6 @@
 
     /// <summary>Puts a dot where the line stops. Off when only the marks should have one.</summary>
     [Parameter] public bool HasEnd { get; set; } = true;
-
-    [Parameter] public string Class { get; set; } = "";
 
     /// <summary>How many steps wide the chart is.</summary>
     [Parameter] public int Steps { get; set; }

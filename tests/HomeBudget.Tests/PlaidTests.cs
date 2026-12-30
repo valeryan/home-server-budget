@@ -970,12 +970,12 @@ public sealed class PlaidTests : IDisposable, IDbContextFactory<BudgetDb>
     [Fact]
     public void An_account_is_only_taken_for_another_when_nothing_else_fits()
     {
-        static BankAccount Has(int id, string name, bool isMissing = true) => new() { Id = id, ExternalId = $"{id}", Name = name, AccountId = id, IsMissing = isMissing };
-        var added = new BankAccount { ExternalId = "new", Name = "Main checking (1234)" };
+        static BankAccount Has(int id, string name, bool isMissing = true, AccountType type = AccountType.Checking) => new() { Id = id, ExternalId = $"{id}", Name = name, SaidType = type, AccountId = id, IsMissing = isMissing };
+        var added = new BankAccount { ExternalId = "new", Name = "Main checking (1234)", SaidType = AccountType.Checking };
         Assert.Equal(1, added.LikelySame([Has(1, "Everyday (1234)"), Has(2, "Other (5678)")])?.Id);
         Assert.Null(added.LikelySame([Has(1, "Everyday (1234)"), Has(2, "Other (1234)")]));
         Assert.Null(added.LikelySame([Has(1, "Everyday (1234)", isMissing: false)]));
-        Assert.Null(added.LikelySame([Has(1, "Rainy day savings (1234)")]));
+        Assert.Null(added.LikelySame([Has(1, "Rainy day savings (1234)", type: AccountType.Savings)]));
     }
 
     [Fact]

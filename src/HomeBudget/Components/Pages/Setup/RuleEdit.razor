@@ -160,7 +160,7 @@ else if (loaded)
         loaded = true;
     }
 
-    private async Task PreviewAsync() => preview = RuleText.Clean(contains).Length < 3 ? null : await RuleBook.PreviewAsync(Id, Form);
+    private async Task PreviewAsync() => preview = RuleText.Clean(contains).Length < 3 ? null : await RuleBook.PreviewAsync(Form);
 
     private Task ChangeTypeAsync(string next)
     {
