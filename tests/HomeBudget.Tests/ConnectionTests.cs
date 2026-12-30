@@ -349,6 +349,8 @@ public sealed class ConnectionTests : IDisposable
         Assert.DoesNotContain("Form.Name", choice);
         Assert.Contains("Form.Name", await alex.GetStringAsync($"{page}?with=password"));
 
+        // They pick the account, even if Google knows only one.
+        Assert.Contains("prompt=select_account", (await Ask()).Headers.Location!.Query);
         Assert.Equal($"{page}?google=taken", await ThroughGoogleAsync(alex, await Ask(), GoogleSignIn.Callback));
         google.Person = "google-person-2";
         Assert.Equal($"{page}?with=google", await ThroughGoogleAsync(alex, await Ask(), GoogleSignIn.Callback));

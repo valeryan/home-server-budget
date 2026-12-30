@@ -34,7 +34,7 @@ public sealed class Pictures(IDbContextFactory<BudgetDb> databases, HomeClock cl
             (kept.Content, kept.Type, kept.SavedAt) = (content, type, clock.Now);
             await db.SaveChangesAsync();
         }
-        catch (Exception problem) when (problem is HttpRequestException or TaskCanceledException)
+        catch (Exception problem) when (problem is HttpRequestException or TaskCanceledException or DbUpdateException)
         {
             log.LogWarning("The picture from Google couldn't be copied: {Problem}", problem.Message);
         }

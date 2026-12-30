@@ -37,3 +37,15 @@ document.addEventListener('input', (event) => {
   const first = again && document.getElementById(again.dataset.sameAs ?? '')
   if (first instanceof HTMLInputElement) again?.setCustomValidity(again.value === first.value ? '' : "These passwords don't match.")
 })
+
+// An invite works once, so pressing twice would show that it's used up instead of the new account.
+document.addEventListener('submit', (event) => {
+  if (!(event.target instanceof HTMLFormElement) || !event.target.matches('[data-once]')) return
+  if (event.target.ariaBusy === 'true') event.preventDefault()
+  event.target.ariaBusy = 'true'
+})
+
+// Going back can bring the page back just as it was left.
+window.addEventListener('pageshow', () => {
+  for (const form of document.querySelectorAll('[data-once]')) form.ariaBusy = null
+})

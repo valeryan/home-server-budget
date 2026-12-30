@@ -289,6 +289,8 @@ public static class GoogleSignIn
         var ask = signIn.ConfigureExternalAuthenticationProperties(Scheme, then, forUser);
         ask.Items[OnFailure] = ifNot;
         if (keep.Name is not null) ask.Items[keep.Name] = keep.Value;
+        // Otherwise Google may use the only account it knows in this browser, with no way to pick another.
+        if (keep.Name == ForInvite) ask.SetParameter(GoogleChallengeProperties.PromptParameterKey, "select_account");
         return Results.Challenge(ask, [with]);
     }
 }

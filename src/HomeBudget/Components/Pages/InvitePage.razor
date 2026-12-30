@@ -39,7 +39,7 @@
             {
                 <div class="from gap"><GoogleLogo /><p><span class="mut sm">Your Google account</span><b>@(google.Principal.FindFirstValue(ClaimTypes.Email) ?? google.Principal.Identity?.Name)</b></p></div>
             }
-            <form method="post" action="invite/@Token?with=@(google is null ? "password" : "google")" @formname="invite" @onsubmit="AcceptAsync">
+            <form method="post" action="invite/@Token?with=@(google is null ? "password" : "google")" @formname="invite" @onsubmit="AcceptAsync" data-once>
                 <AntiforgeryToken />
                 @if (error is not null) { <p class="notice bad" role="alert">@error</p> }
                 <div class="fd">
@@ -120,12 +120,12 @@
             return;
         }
         var user = (await Users.FindByNameAsync(Form.Name!.Trim()))!;
+        await SignIn.SignInAsync(user, isPersistent: true);
         if (google is not null)
         {
             await Http.SignOutAsync(IdentityConstants.ExternalScheme);
             await Pictures.KeepAsync(user.Id, google);
         }
-        await SignIn.SignInAsync(user, isPersistent: true);
         Navigation.NavigateTo("/", forceLoad: true);
     }
 
