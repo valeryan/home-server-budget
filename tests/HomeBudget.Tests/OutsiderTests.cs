@@ -74,12 +74,12 @@ public sealed class OutsiderTests : IDisposable
     }
 
     [Fact]
-    public void Only_the_login_invite_privacy_and_error_pages_and_the_look_of_the_app_are_open()
+    public void Only_the_login_password_reset_invite_privacy_and_error_pages_and_the_look_of_the_app_are_open()
     {
         var open = Routes.Where(route => route.Metadata.GetMetadata<IAllowAnonymous>() is not null)
             .Select(route => "/" + route.RoutePattern.RawText!.TrimStart('/')).Distinct()
             .Where(route => !IsLook(route));
-        Assert.Equal(["/error", "/invite/{Token}", "/invite/{token}/google", "/invite/{token}/google/done", "/login", "/login/google", "/login/google/done", "/privacy", "/terms"],
+        Assert.Equal(["/error", "/forgot-password", "/invite/{Token}", "/invite/{token}/google", "/invite/{token}/google/done", "/login", "/login/google", "/login/google/done", "/privacy", "/reset-password", "/terms"],
             open.Order(StringComparer.Ordinal));
     }
 
@@ -93,7 +93,7 @@ public sealed class OutsiderTests : IDisposable
             var response = await outsider.SendAsync(new HttpRequestMessage(method, address));
             var body = await response.Content.ReadAsStringAsync();
             Assert.False(body.Contains(Secret) || body.Contains("4321"), $"{method} {address} gives data away");
-            if (address is "/login" or "/error" or "/privacy" or "/terms" || IsLook(address)) continue;
+            if (address is "/login" or "/forgot-password" or "/error" or "/privacy" or "/terms" || IsLook(address)) continue;
             Assert.False(response.IsSuccessStatusCode, $"{method} {address} answered {response.StatusCode}");
             tried++;
         }
@@ -121,6 +121,7 @@ public sealed class OutsiderTests : IDisposable
     [InlineData("/signin-google-drive")]
     [InlineData("/signin-google?code=made-up&state=made-up")]
     [InlineData("/invite/made-up")]
+    [InlineData("/reset-password?user=made-up&code=made-up")]
     [InlineData("/invite/made-up/google/done")]
     [InlineData("/swagger")]
     [InlineData("/nothing-here")]

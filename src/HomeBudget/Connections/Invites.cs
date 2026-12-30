@@ -58,7 +58,7 @@ public class Invites(IDbContextFactory<BudgetDb> databases, IServiceScopeFactory
     }
 
     /// <summary>Uses up an invite and makes the login. If the login can't be made, the invite still works.</summary>
-    public async Task AcceptAsync(string token, string name, string? password, UserLoginInfo? google = null)
+    public async Task AcceptAsync(string token, string name, string? password, UserLoginInfo? google = null, string? email = null)
     {
         name = name.Trim();
         if (name == "") throw new SetupProblem("Enter a name.");
@@ -69,7 +69,7 @@ public class Invites(IDbContextFactory<BudgetDb> databases, IServiceScopeFactory
         var db = scope.ServiceProvider.GetRequiredService<BudgetDb>();
         await using var all = await db.Database.BeginTransactionAsync();
         if (await db.Invites.Where(one => one.Id == invite.Id).ExecuteDeleteAsync() == 0) throw new SetupProblem(NotValid);
-        await Logins.AddAsync(scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), name, password, google);
+        await Logins.AddAsync(scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>(), name, password, google, email);
         await db.Invites.Where(one => one.Email != null && one.Email == invite.Email).ExecuteDeleteAsync();
         await all.CommitAsync();
     }

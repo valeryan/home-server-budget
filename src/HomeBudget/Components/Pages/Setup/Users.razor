@@ -11,17 +11,17 @@
 {
     <section class="card">
         <ul class="rows">
-            @foreach (var (name, hasPassword, hasGoogle) in logins)
+            @foreach (var (name, hasPassword, hasGoogle, canReset) in logins)
             {
                 <li @key="name">
                     @if (name == me)
                     {
-                        <a class="lr" href="profile"><span class="grow"><span>@name (you)</span><span class="mut sm">@Ways(hasPassword, hasGoogle)</span></span><Icon Name="chevron-right" /></a>
+                        <a class="lr" href="profile"><span class="grow"><span>@name (you)</span><span class="mut sm">@Ways(hasPassword, hasGoogle)@(canReset ? "" : ". No recovery email yet")</span></span><Icon Name="chevron-right" /></a>
                     }
                     else
                     {
                     <button type="button" class="lr" aria-expanded="@(open == name ? "true" : "false")" @onclick="() => Open(name)">
-                        <span class="grow"><span>@name</span><span class="mut sm">@Ways(hasPassword, hasGoogle)</span></span><Icon Name="chevron-down" />
+                        <span class="grow"><span>@name</span><span class="mut sm">@Ways(hasPassword, hasGoogle)@(canReset ? "" : ". No recovery email yet")</span></span><Icon Name="chevron-down" />
                     </button>
                     @if (open == name)
                     {

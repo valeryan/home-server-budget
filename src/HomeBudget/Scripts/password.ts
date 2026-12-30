@@ -49,3 +49,13 @@ document.addEventListener('submit', (event) => {
 window.addEventListener('pageshow', () => {
   for (const form of document.querySelectorAll('[data-once]')) form.ariaBusy = null
 })
+
+// A checkbox that takes the place of a field. The style sheet hides the field, and it's only needed while it shows.
+document.addEventListener('change', (event) => {
+  if (!(event.target instanceof HTMLInputElement) || !event.target.dataset.insteadOf) return
+  const field = document.getElementById(event.target.dataset.insteadOf)
+  if (!(field instanceof HTMLInputElement)) return
+  field.required = !event.target.checked
+  field.disabled = event.target.checked
+  if (field.required) field.focus()
+})
