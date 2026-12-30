@@ -20,6 +20,7 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
     private static readonly TimeSpan BetweenLinks = TimeSpan.FromMinutes(2);
 
     private readonly ConcurrentDictionary<string, DateTimeOffset> lastSent = new();
+    private readonly Lock counting = new();
 
     /// <summary>
     /// Puts another address on a login. One that was confirmed stays in use until the new one is too, so a typo can't
@@ -108,6 +109,15 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
     /// <summary>The same, without making anyone wait for the mail server. If it fails, their Profile page has a button to try again.</summary>
     public void StartConfirmation(string userId) => InBackground(() => SendConfirmationAsync(userId));
 
+    /// <summary>Asks everyone who saved an address before the app could send email.</summary>
+    public void StartWaiting() => InBackground(async () =>
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        // Those with nothing to confirm are skipped.
+        foreach (var id in await scope.ServiceProvider.GetRequiredService<BudgetDb>().Users.Select(user => user.Id).ToListAsync())
+            await TryAsync(() => SendConfirmationAsync(id));
+    });
+
     /// <summary>
     /// Sends a link to set a new password, if this is someone's username or confirmed address. Never says whether it
     /// was, and answers right away either way, so nobody can use it to find out who has a login.
@@ -137,9 +147,12 @@ public class Recovery(IServiceScopeFactory scopes, Mail mail, TimeProvider time,
     private bool MaySend(string userId)
     {
         var now = time.GetUtcNow();
-        if (lastSent.TryGetValue(userId, out var last) && now - last < BetweenLinks) return false;
-        lastSent[userId] = now;
-        return true;
+        lock (counting)
+        {
+            if (lastSent.TryGetValue(userId, out var last) && now - last < BetweenLinks) return false;
+            lastSent[userId] = now;
+            return true;
+        }
     }
 
     private void InBackground(Func<Task> send) => _ = Task.Run(() => TryAsync(send));

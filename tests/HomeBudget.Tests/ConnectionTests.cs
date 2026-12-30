@@ -517,6 +517,18 @@ public sealed class ConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task An_address_saved_before_the_app_had_email_gets_its_link_later()
+    {
+        var robin = await RobinAsync();
+        Task<HttpResponseMessage> Save(string email) => PostAsync(robin, "/profile", "/profile", ("_handler", "email"), ("EmailForm.Email", email), ("EmailForm.Password", Password));
+        Assert.Equal("/profile?saved=waiting", Where(await Save("alex@example.com")));
+        Assert.Contains("alex@example.com is saved", await robin.GetStringAsync("/profile?saved=waiting"));
+        await Get<Mail>().ConnectAsync("smtp.example.com", 587, "robin@example.com", "secret");
+        Get<Recovery>().StartWaiting();
+        Assert.Equal("/profile?saved=confirmed", Where(await robin.GetAsync(await LinkAsync("Confirm your email"))));
+    }
+
+    [Fact]
     public async Task A_link_that_did_not_go_out_can_be_asked_for_again_right_away()
     {
         var (alex, confirm) = await AlexWithEmailAsync();
