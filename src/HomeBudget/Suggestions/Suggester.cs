@@ -130,14 +130,15 @@ public class Suggester
 
     /// <summary>
     /// The amounts a rule needs when its text is also part of what the bank writes for something else on the account, such as two policies with
-    /// one insurer. Null when the text is enough.
+    /// one insurer, or the note on transfers to two accounts. Null when the text is enough, or no amounts can tell them apart.
     /// </summary>
-    public Markers? Apart(Pattern pattern)
+    /// <param name="isRecurring">A bill whose text names nobody, such as rent paid by check, always needs its amounts. The next check can be for anything.</param>
+    public Markers? Apart(Pattern pattern, bool isRecurring)
     {
-        if (pattern is not { Smallest: null, Other: null, IsMoneyIn: false }) return null;
-        var others = Bills.Where(other => other != pattern && !other.IsMoneyIn && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
+        if (pattern.Other is null && pattern is not { Smallest: null, IsMoneyIn: false }) return null;
+        var others = pattern.Other is not null ? Mixed(pattern, pattern.Text).Select(bank => Math.Abs(bank.Amount)).ToList() : Bills.Where(other => other != pattern && !other.IsMoneyIn && other.Account == pattern.Account && !other.Seen.Contains(pattern.Last)
             && Matcher.Says(other.Last, pattern.Text)).SelectMany(other => other.Recent).Select(bank => Math.Abs(bank.Amount)).ToList();
-        if (others.Count == 0) return null;
+        if (others.Count == 0 && !(isRecurring && pattern.Other is null && pattern.Last.Who is null && !RuleText.IsTransferOut(pattern.Last.Description))) return null;
         var amounts = pattern.IsSteady ? [pattern.Usual] : pattern.Recent.Select(bank => Math.Abs(bank.Amount)).ToList();
         foreach (var part in new[] { 0.25m, 0.1m, 0.05m, 0 })
         {
@@ -147,8 +148,9 @@ public class Suggester
         return null;
     }
 
-    /// <summary>Whether a rule that looks for a text would also take money that went to or came from another account than this transfer.</summary>
-    public bool SaysMore(Pattern transfer, string text) => All.Any(other => other.Account != transfer.Other && other.Other != transfer.Other && other.Seen.Any(bank => Matcher.Says(bank, text)));
+    /// <summary>What a rule that looks for a text would also take, though it went to or came from another account than this transfer.</summary>
+    public IEnumerable<BankTransaction> Mixed(Pattern transfer, string text) => All.Where(other => other.Account != transfer.Other && other.Other != transfer.Other)
+        .SelectMany(other => other.Seen).Where(bank => Matcher.Says(bank, text));
 
     /// <summary>The AI can take "Internet Transfer" for an internet bill, so it has no say in what the bank calls a transfer to an account.</summary>
     public Label? LabelFor(Pattern pattern) => pattern.IsMoneyIn || RuleText.IsTransferOut(pattern.Last.Description) ? null : labels.GetValueOrDefault(pattern.Text);

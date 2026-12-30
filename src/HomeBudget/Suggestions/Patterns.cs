@@ -142,7 +142,9 @@ public static class Patterns
         var isSeveral = groups.Count > 1 && groups.Sum(group => group.Count) == all.Seen.Count
             && groups.Exists(one => groups.Exists(two => one != two && one[0].Date <= two[^1].Date && two[0].Date <= one[^1].Date));
         // Rent paid by check is the one amount that repeats, and the other checks are something else. An amount it no longer has is just an old price.
-        if (!isSeveral && Timed(all) is { Rhythm: not null } timed && !(groups is [var steadiest] && steadiest.Count > timed.Run && steadiest.Contains(all.Last))) return [timed];
+        // One very different payment after it says little. A second one means that the old price is gone.
+        if (!isSeveral && Timed(all) is { Rhythm: not null } timed && !(groups.MaxBy(group => group[^1].Date) is { } latest
+            && (latest.Contains(all.Last) ? groups.Count == 1 && latest.Count > timed.Run : latest.Contains(all.Seen[^2]) && IsFarOff(latest[^1], all.Last)))) return [timed];
         // Two at a new price are enough when they go on where the old price stopped.
         groups.AddRange(steady.Where(part => part.Seen.Count == 2 && steady.Exists(old => old.Seen.Count > 2 && Follows(old, part) is not null)).Select(part => part.Seen.ToList()));
 
@@ -181,6 +183,8 @@ public static class Patterns
         }
         return all;
     }
+
+    private static bool IsFarOff(BankTransaction one, BankTransaction other) => (Math.Abs(one.Amount), Math.Abs(other.Amount)) is var (a, b) && Math.Abs(a - b) > Math.Max(a, b) * MostChange;
 
     private static List<List<BankTransaction>> ByAmount(IEnumerable<BankTransaction> seen)
     {

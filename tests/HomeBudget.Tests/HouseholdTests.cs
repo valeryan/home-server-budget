@@ -41,6 +41,19 @@ public class HouseholdTests
         }
     }
 
+    private BankAccount Add(int id, string name, AccountType type)
+    {
+        var account = new Account { Id = id, Name = name, Type = type };
+        accounts.Add(account);
+        return account.BankAccount = new() { Id = id, ExternalId = $"{id}", Name = $"{name} XXXX{id}{id}{id}{id}", AccountId = id, Account = account };
+    }
+
+    private void Move(BankAccount from, BankAccount to, string text, decimal amount, params string[] days)
+    {
+        Sent(from, text, -amount, days);
+        Sent(to, "MONEY RECEIVED", amount, days);
+    }
+
     private static string[] Weeks(int count, int apart, string last) => [.. Enumerable.Range(0, count).Select(i => D(last).AddDays((i - count + 1) * apart).ToString("yyyy-MM-dd"))];
     private static string[] Months(int first, int last, int day) => [.. Enumerable.Range(first, last - first + 1).Select(month => $"2026-{month:00}-{day:00}")];
 
@@ -213,15 +226,7 @@ public class HouseholdTests
     [Fact]
     public void A_note_used_for_two_accounts_makes_no_rule()
     {
-        BankAccount Add(int id, string name, AccountType type)
-        {
-            var account = new Account { Id = id, Name = name, Type = type };
-            accounts.Add(account);
-            return account.BankAccount = new() { Id = id, ExternalId = $"{id}", Name = $"{name} XXXX{id}{id}{id}{id}", AccountId = id, Account = account };
-        }
-
         var (loan, savings, joint) = (Add(7, "Boat loan", AccountType.Loan), Add(8, "Savings", AccountType.Savings), Add(9, "Joint", AccountType.Checking));
-        void Move(BankAccount from, BankAccount to, string text, decimal amount, params string[] days) { Sent(from, text, -amount, days); Sent(to, "MONEY RECEIVED", amount, days); }
         Move(bank, loan, "Withdrawal Summer", 210, "2026-07-02", "2026-09-20");
         Move(bank, loan, "TRANSFER TO XXXX7777", 215, "2026-08-14", "2026-12-01");
         Move(joint, savings, "Withdrawal Summer", 95, "2026-07-11", "2026-10-03");
@@ -234,5 +239,46 @@ public class HouseholdTests
         // With only the note to go by, each one waits for a person.
         var moved = new Findings(new SpendingData { Accounts = accounts, Bank = sent }, joint.Account!).Everyday.Single();
         Assert.Equal((savings.Account, true), (moved.Pattern.Other, moved.AsksEachTime));
+    }
+
+    [Theory]
+    // One small check came when the next rent was due.
+    [InlineData(950, "2026-12-04")]
+    // The rent went up first.
+    [InlineData(890, "2026-12-04")]
+    [InlineData(890, null)]
+    // The small one came before any rent.
+    [InlineData(950, "2026-01-05")]
+    public void An_odd_check_does_not_replace_the_rent(int before, string? odd)
+    {
+        // The history ends when the next rent is due.
+        sent[0].Date = D("2026-12-04");
+        Sent("CHECK {n}", -before, Months(2, 6, 2));
+        Sent("CHECK {n}", -950, Months(7, 11, 2));
+        if (odd is not null) Sent("CHECK {n}", -60, odd);
+        sent.Sort((one, other) => one.Date.CompareTo(other.Date));
+        Knows("CHECK", "Housing", true);
+
+        var found = Found();
+        Assert.Equal([("CHECK", 950m)], Checked(found));
+        // Nor can the rule take every check for the rent.
+        var rule = found.Recurring.Single(one => one.IsLikely).Suggestion.Rule;
+        Assert.True(rule is { SmallestAmount: > 700 and <= 950, LargestAmount: >= 950 and < 1300 });
+    }
+
+    [Theory]
+    [InlineData(95, true)]
+    // Not even the amount tells these apart.
+    [InlineData(210, false)]
+    public void A_note_used_for_two_accounts_needs_the_amount_even_on_a_schedule(int amount, bool isClear)
+    {
+        var (loan, savings) = (Add(7, "Boat loan", AccountType.Loan), Add(8, "Savings", AccountType.Savings));
+        Move(bank, loan, "Withdrawal Summer", 210, Months(7, 12, 5));
+        Move(bank, savings, "Withdrawal Summer", amount, "2026-07-11", "2026-10-19");
+
+        var paid = Found().Recurring.Single(one => one.Pattern.Other == loan.Account);
+        Assert.Equal(isClear, paid.IsLikely);
+        if (isClear) Assert.True(paid.Suggestion.Rule is { SmallestAmount: > 95 and <= 210, LargestAmount: >= 210 });
+        else Assert.Equal("The bank writes the same for transfers to other accounts.", paid.Doubt);
     }
 }
