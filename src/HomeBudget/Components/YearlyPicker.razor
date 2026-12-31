@@ -1,0 +1,45 @@
+@* The day of the year something comes around, for a rule about something that isn't in the budget as recurring. *@
+<div class="yp" role="group" aria-label="Date">
+    <select id="@Id" class="in" aria-label="Which days" value="@(Day is null ? "" : "yearly")" @onchange="@(change => Change(change.Value as string == "yearly" ? Of(Start.Month, Start.Day) : null, Within))">
+        <option value="">Any day</option>
+        <option value="yearly">Around the same day each year</option>
+    </select>
+    @if (Day is { } day)
+    {
+        <select class="in" aria-label="Month" value="@day.Month" @onchange="change => Change(Of(Number(change), day.Day), Within)">
+            @for (var month = 1; month <= 12; month++) { <option value="@month">@Of(month, 1).ToString("MMMM")</option> }
+        </select>
+        <select class="in" aria-label="Day" value="@day.Day" @onchange="change => Change(Of(day.Month, Number(change)), Within)">
+            @for (var number = 1; number <= DateTime.DaysInMonth(AnyYear, day.Month); number++) { <option value="@number">@number</option> }
+        </select>
+        <select class="in" aria-label="How close to that day" value="@Within" @onchange="change => Change(day, Number(change))">
+            @foreach (var days in Choices.Append(Within).Distinct().Order()) { <option value="@days">@(days switch { 0 => "That day only", 1 => "Give or take 1 day", _ => $"Give or take {days} days" })</option> }
+        </select>
+    }
+</div>
+
+@code {
+    /// <summary>How many days off is fine, until someone says otherwise.</summary>
+    public const int Usual = 5;
+
+    /// <summary>A leap year, so that February 29 can be chosen.</summary>
+    private const int AnyYear = 2000;
+
+    private static readonly int[] Choices = [0, 1, 2, 3, 5, 7, 10, 14];
+
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+    [Parameter] public DateOnly? Day { get; set; }
+    [Parameter] public int Within { get; set; } = Usual;
+
+    /// <summary>The day to begin with.</summary>
+    [Parameter, EditorRequired] public DateOnly Start { get; set; }
+
+    [Parameter] public EventCallback<(DateOnly? Day, int Within)> OnChanged { get; set; }
+
+    private Task Change(DateOnly? day, int within) => OnChanged.InvokeAsync((day, within));
+
+    private static int Number(ChangeEventArgs change) => int.Parse((string)change.Value!);
+
+    /// <summary>A shorter month gets its last day.</summary>
+    private static DateOnly Of(int month, int day) => new(AnyYear, month, Math.Min(day, DateTime.DaysInMonth(AnyYear, month)));
+}

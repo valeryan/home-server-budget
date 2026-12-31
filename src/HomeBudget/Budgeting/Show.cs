@@ -27,11 +27,20 @@ public static class Show
         _ => $"Within {days} days of the due date",
     };
 
+    /// <summary>The days a rule looks for around a day of the year.</summary>
+    public static string NearYearly(DateOnly? around, int? days) => (around, days) switch
+    {
+        (null, _) or (_, null) => "Any day",
+        ({ } day, 0) => $"On {Day(day)} each year",
+        ({ } day, 1) => $"Within 1 day of {Day(day)} each year",
+        ({ } day, _) => $"Within {days} days of {Day(day)} each year",
+    };
+
     /// <summary>What a rule looks for, inside a sentence. Leaves out what can be anything.</summary>
-    public static string LooksFor(string text, decimal? smallest, decimal? largest, int? days)
+    public static string LooksFor(string text, decimal? smallest, decimal? largest, int? days, DateOnly? around = null)
     {
         static string Lower(string words) => char.ToLowerInvariant(words[0]) + words[1..];
-        return text + (smallest is null && largest is null ? "" : $", {Lower(Amounts(smallest, largest))}") + (days is null ? "" : $", {Lower(NearDue(days))}");
+        return text + (smallest is null && largest is null ? "" : $", {Lower(Amounts(smallest, largest))}") + (days is null ? "" : $", {Lower(around is null ? NearDue(days) : NearYearly(around, days))}");
     }
 
     public static string Day(DateOnly date) => date.ToString("MMM d");

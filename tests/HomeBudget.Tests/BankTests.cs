@@ -1376,6 +1376,33 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task A_rule_can_look_for_a_day_of_the_year_without_anything_recurring()
+    {
+        const string text = "ELECTRONIC WITHDRAWAL PAYSERVICE / INSTANT TRANSFER - PURCHASE";
+        await ConnectAsync(Sent("before", "2026-11-20", -40, text), Sent("near", "2026-12-24", -40, text), Sent("far", "2026-12-28", -40, text));
+        RuleForm form = new("Games", "payservice", MoneyType.Expense, Payee: "Games", CategoryId: utilities, DaysFromDue: 5, Around: D("2000-12-22"));
+
+        var preview = await rules.PreviewAsync(form);
+        Assert.Equal(("near", 2), (preview.Waiting.Single().ExternalId, preview.Left.Count));
+        var id = await rules.SaveAsync(null, form);
+        Assert.NotNull((await BankAsync("near")).TransactionId);
+        Assert.Null((await BankAsync("far")).TransactionId);
+        Assert.Null((await BankAsync("before")).TransactionId);
+
+        // Once it's a bill, the bill has the date.
+        await rules.SaveAsync(id, form with { RecurringItemId = await YearlyAsync("Games", 40, "2026-12-22") });
+        Assert.Null((await spending.LoadAsync()).Rules.Single().Around);
+    }
+
+    [Theory]
+    [InlineData("2000-12-22", "2027-12-20", 2)]
+    [InlineData("2000-12-30", "2027-01-02", 3)]
+    [InlineData("2000-01-02", "2026-12-30", 3)]
+    [InlineData("2000-02-29", "2027-02-28", 0)]
+    [InlineData("2000-02-29", "2028-02-29", 0)]
+    public void A_day_of_the_year_comes_around_every_year(string around, string day, int expected) => Assert.Equal(expected, Matcher.DaysFromYearly(D(around), D(day)));
+
+    [Fact]
     public async Task The_ai_picks_a_bill_and_words_and_nothing_it_makes_up_is_used()
     {
         await ConnectAsync(Sent("yearly", "2026-12-22", -40, "ELECTRONIC WITHDRAWAL PAYSERVICE / 261221ABCD1N - PURCHASE"));
