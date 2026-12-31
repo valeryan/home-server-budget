@@ -74,7 +74,8 @@ public class RuleStore(IDbContextFactory<BudgetDb> databases, BudgetChanges chan
         var contains = RuleText.Clean(form.Contains);
         if (contains.Length < 3) throw new SetupProblem("Enter at least 3 letters of what the bank says.");
         if (contains.Length > 200) throw new SetupProblem("That's too long to look for. Use the part that stays the same each time.");
-        if (form.DaysFromDue is < 0 or > 31) throw new SetupProblem("Choose between 0 and 31 days from the date.");
+        if (form.DaysFromDue is < 0 or > 31) throw new SetupProblem("Choose between 0 and 31 days from the due date.");
+        if (form is { RecurringItemId: null, Around: not null, DaysFromDue: > 14 }) throw new SetupProblem("Choose between 0 and 14 days from the date.");
         if (form.SmallestAmount > form.LargestAmount) throw new SetupProblem("The smallest amount is more than the largest one.");
 
         var item = form.RecurringItemId is { } itemId ? await db.RecurringItems.FindAsync(itemId) ?? throw Gone() : null;

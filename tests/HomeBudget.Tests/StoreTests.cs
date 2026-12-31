@@ -136,6 +136,34 @@ public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task Saving_an_item_keeps_a_payee_that_was_renamed_meanwhile()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        var form = await BillAsync(account) with { Payee = "Old name" };
+        var bill = await store.SaveItemAsync(null, form);
+        var payee = (await store.PayeesAsync()).Single().Id;
+        await store.SavePayeeAsync(payee, "New name");
+
+        // The form still has the old name, but nobody typed it.
+        await store.SaveItemAsync(bill, form with { Amount = 12, KeepsPayee = true });
+        Assert.Equal((payee, "New name"), ((await store.ItemsAsync()).Single().PayeeId, (await store.PayeesAsync()).Single().Name));
+    }
+
+    [Fact]
+    public async Task A_payee_with_accents_is_found_in_other_letters()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        var form = await BillAsync(account);
+        await store.SaveItemAsync(null, form with { Payee = "Café Río" });
+        await store.SaveItemAsync(null, form with { Name = "Other", Payee = "CAFÉ RÍO" });
+        Assert.Equal("Café Río", (await store.PayeesAsync()).Single().Name);
+
+        // The list of payees doesn't take it twice either. The same one can still get other letters.
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SavePayeeAsync(null, "CAFÉ RÍO"));
+        await store.SavePayeeAsync((await store.PayeesAsync()).Single().Id, "CAFÉ Río");
+    }
+
+    [Fact]
     public async Task Merging_moves_everything_and_removes_the_old_one()
     {
         var account = await store.SaveAccountAsync(null, Budgeted());

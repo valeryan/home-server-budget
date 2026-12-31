@@ -306,6 +306,8 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         if (name.Length > 100) throw new SetupProblem("That payee's name is too long. Use 100 characters or fewer.");
         var payee = db.Payees.Local.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? await db.Payees.FirstOrDefaultAsync(p => p.Name == name)
+            // The database only knows that A and a are the same letter, not É and é.
+            ?? (await db.Payees.OrderBy(p => p.IsRetired).ToListAsync()).Find(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
             ?? db.Payees.Add(new Payee { Name = name }).Entity;
         payee.IsRetired = false;
         return payee;
