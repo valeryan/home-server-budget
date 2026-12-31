@@ -212,6 +212,7 @@ public class AccountView
 
     public decimal PlannedIncome => Budget.Lines.Where(line => line.Item.ToAccountId == Account.Id).Sum(line => line.Planned);
     public decimal PlannedExpenses => ForCategories + Budget.Lines.Where(line => line.Item.FromAccountId == Account.Id).Sum(line => line.Planned);
+    public int ToReview => Lines.Count(line => line.State == LineState.NeedsReview);
     public int LeftToRecord => Lines.Count(line => line.State == LineState.ToRecord);
 
     public IEnumerable<BudgetLine> Funds => Budget.Lines.Where(line => line.Item.Kind == ItemKind.SpendingFund);

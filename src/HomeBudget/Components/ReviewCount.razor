@@ -1,7 +1,9 @@
-@* How many bank transactions are waiting for someone, on every page. *@
+@* How many transactions are waiting for someone in the chosen budget, which is what Spending opens. Overview lists the ones in other budgets. *@
 @implements IDisposable
 @inject SpendingStore Spending
 @inject BudgetChanges Changes
+@inject ChosenBudget Chosen
+@inject HomeClock Clock
 
 @if (count > 0)
 {
@@ -14,10 +16,15 @@
     protected override async Task OnInitializedAsync()
     {
         Changes.Changed += Refresh;
+        Chosen.Changed += Refresh;
         await CountAsync();
     }
 
-    public void Dispose() => Changes.Changed -= Refresh;
+    public void Dispose()
+    {
+        Changes.Changed -= Refresh;
+        Chosen.Changed -= Refresh;
+    }
 
     private void Refresh() => _ = InvokeAsync(async () =>
     {
@@ -28,6 +35,7 @@
     private async Task CountAsync()
     {
         var data = await Spending.LoadAsync();
-        count = data.Accounts.Sum(data.ToReview);
+        var account = data.Budgeted.Find(a => a.Id == Chosen.Account) ?? data.Budgeted.FirstOrDefault();
+        count = account is null ? 0 : AccountView.On(data, account, Chosen.Day ?? Clock.Today, Clock.Today)?.ToReview ?? 0;
     }
 }
