@@ -11,11 +11,12 @@ public record AccountForm(
     DateOnly? BudgetStart, BudgetLength BudgetLength, bool HasDatesLater = false);
 
 /// <param name="Payee">Who it is, by name. One that isn't known yet is added.</param>
+/// <param name="KeepsPayee">Nobody touched the payee, so it stays, even if it has another name by now.</param>
 /// <param name="MoreCategories">What else counts toward a spending fund. Null to leave them as they are.</param>
 /// <param name="From">When the amount and schedule start to apply. Null to use them from the item's first day.</param>
 public record ItemForm(
     string Name, ItemKind Kind, decimal? Amount, Schedule Schedule, DateOnly? From, DateOnly? EndsOn,
-    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null, bool? CountsWhenDue = null);
+    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null, bool KeepsPayee = false, bool? CountsWhenDue = null);
 
 /// <summary>Reads and saves everything on the setup pages.</summary>
 public class SetupStore(IDbContextFactory<BudgetDb> databases)
@@ -269,9 +270,12 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
             item.MoreCategories.AddRange(wanted.Where(category => !item.MoreCategories.Exists(had => had.CategoryId == category)).Select(category => new FundCategory { CategoryId = category }));
         }
         var payee = form.Kind is ItemKind.Bill or ItemKind.Income ? form.Payee?.Trim() : null;
-        // One that's left as it was stays retired, if it is.
-        if (string.IsNullOrEmpty(payee)) (item.Payee, item.PayeeId) = (null, null);
-        else if (!string.Equals(item.Payee?.Name, payee, StringComparison.OrdinalIgnoreCase)) item.Payee = await SpendingStore.PayeeAsync(db, payee);
+        if (id is null || !form.KeepsPayee)
+        {
+            // Typing the same one again leaves it retired, if it is.
+            if (string.IsNullOrEmpty(payee)) (item.Payee, item.PayeeId) = (null, null);
+            else if (!string.Equals(item.Payee?.Name, payee, StringComparison.OrdinalIgnoreCase)) item.Payee = await SpendingStore.PayeeAsync(db, payee);
+        }
         item.EndsOn = form.EndsOn;
         if (form.CountsWhenDue is { } waits) item.CountsWhenDue = waits && form.Kind == ItemKind.Income;
         item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount ?? 0, form.Schedule);
@@ -335,7 +339,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     {
         await using var db = await databases.CreateDbContextAsync();
         name = Clean(name);
-        if (await db.Payees.AnyAsync(p => p.Name == name && p.Id != id))
+        if ((await db.Payees.ToListAsync()).Exists(p => p.Id != id && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
             throw new SetupProblem($"There is already a payee called {name}. Merge them instead.");
         var payee = id is null ? db.Payees.Add(new Payee { Name = name }).Entity : await db.Payees.FindAsync(id) ?? throw Gone();
         payee.Name = name;

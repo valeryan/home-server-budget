@@ -4,6 +4,7 @@
 @inject SetupStore Setup
 @inject BudgetChanges Changes
 @inject HomeClock Clock
+@inject ChosenBudget Chosen
 
 <PageTitle>@(account?.Name ?? "Account")</PageTitle>
 
@@ -18,7 +19,7 @@ else if (data is not null && account is not null)
         <a class="ib" href="accounts" aria-label="Back to accounts"><Icon Name="chevron-left" /></a>
         <h1>@account.Name</h1>
         <span class="grow"></span>
-        @if (account.FirstBudgetStart is not null) { <a class="sec" href="spending/@account.Id">See its budget</a> }
+        @if (account.FirstBudgetStart is not null) { <a class="sec" href="@Chosen.SpendingFor(account.Id)">See its budget</a> }
         <button type="button" class="sec" @onclick="() => (isEditing, toast) = (true, null)"><Icon Name="pencil" />Edit account</button>
     </div>
     @if (account.IsInvestment)

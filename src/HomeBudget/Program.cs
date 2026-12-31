@@ -70,6 +70,7 @@ builder.Services.AddHostedService<NightlyBackup>();
 var keyPath = Directory.CreateDirectory(config.GetRequiredSection("DataProtection:KeyPath").Value!);
 builder.Services.AddDataProtection().SetApplicationName("HomeBudget").PersistKeysToFileSystem(keyPath);
 
+builder.Services.AddScoped<ChosenBudget>();
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<AuthenticationStateProvider, LoginRevalidation>();
 // How soon a changed password signs out everyone still using the old one.

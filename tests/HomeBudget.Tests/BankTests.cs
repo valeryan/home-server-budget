@@ -1448,6 +1448,9 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         Assert.Null((await BankAsync("far")).TransactionId);
         Assert.Null((await BankAsync("before")).TransactionId);
 
+        // More than two weeks either way is more than the form offers.
+        await Assert.ThrowsAsync<SetupProblem>(() => rules.SaveAsync(id, form with { DaysFromDue = 15 }));
+
         // Once it's a bill, the bill has the date.
         await rules.SaveAsync(id, form with { RecurringItemId = await YearlyAsync("Games", 40, "2026-12-22") });
         Assert.Null((await spending.LoadAsync()).Rules.Single().Around);
