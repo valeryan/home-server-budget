@@ -60,7 +60,7 @@ public static class ComingBudgets
 
     /// <summary>The next time each bill or transfer that comes less often than every month is due, soonest first.</summary>
     public static IReadOnlyList<Occurrence> Rare(SpendingData data, DateOnly today) =>
-        [.. data.Items.Where(item => item.Kind is ItemKind.Bill or ItemKind.Transfer && IsRare(item.TermsOn(today).Schedule.Repeats))
+        [.. data.Items.Where(item => item.Kind is ItemKind.Bill or ItemKind.Transfer && item.TermsOn(today).Schedule.Repeats is var repeats && (IsRare(repeats) || repeats == Repeats.Service))
             .Select(item => Occurrences.Of(item, null, today, today.AddYears(1)).FirstOrDefault(due => due.Amount > 0 && !data.IsSettled(item, due.Scheduled)))
             .OfType<Occurrence>().OrderBy(due => due.Date)];
 }

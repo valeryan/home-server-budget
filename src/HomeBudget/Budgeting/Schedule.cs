@@ -15,6 +15,9 @@ public enum Repeats
 
     /// <summary>It comes now and then, so nothing is ever expected. Only for income.</summary>
     NoSchedule,
+
+    /// <summary>A number of visits spread over part of the year, each charged when it happens. Only for expenses.</summary>
+    Service,
 }
 
 /// <summary>When something happens. Works in whole calendar days, so time zones never move a due date.</summary>
@@ -30,6 +33,13 @@ public record Schedule
 
     /// <summary>The other day, for twice a month. 31 means the last day.</summary>
     public int? SecondDay { get; init; }
+
+    /// <summary>For a service, how many visits a season has, without extras.</summary>
+    public int? Visits { get; init; }
+
+    /// <summary>The months a service's season starts and ends with. It goes on into the next year if the last one comes first.</summary>
+    public int? FromMonth { get; init; }
+    public int? ToMonth { get; init; }
 
     public bool IsByMonth => Repeats >= Repeats.TwiceAMonth;
 
@@ -49,6 +59,7 @@ public record Schedule
             Repeats.EverySixMonths => ByMonths(6, start, end, FirstDay),
             Repeats.Yearly => ByMonths(12, start, end, FirstDay),
             Repeats.NoSchedule => [],
+            Repeats.Service => Service.Seasons(this, start, end).SelectMany(season => Service.Of(this, [], season)).Select(visit => visit.Day).Where(day => day >= start && day <= end),
             _ => throw new InvalidOperationException($"Unknown schedule {Repeats}."),
         };
     }
@@ -56,7 +67,7 @@ public record Schedule
     /// <summary>How far a day is from the nearest one it falls on, as if it had always been going. Null if it has no days of its own.</summary>
     public int? DaysFrom(DateOnly day)
     {
-        if (Repeats is Repeats.EveryBudget or Repeats.NoSchedule) return null;
+        if (Repeats is Repeats.EveryBudget or Repeats.NoSchedule or Repeats.Service) return null;
         // Whole steps of 28 days or 4 years back, which every schedule lands on.
         var back = this;
         while (back.First > day.AddDays(-370)) back = back with { First = IsByMonth ? back.First.AddYears(-4) : back.First.AddDays(-28 * 14) };

@@ -85,6 +85,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
             more.HasKey(m => new { m.RecurringItemId, m.CategoryId });
             more.HasOne<RecurringItem>().WithMany(item => item.MoreCategories).HasForeignKey(m => m.RecurringItemId);
         });
+        builder.Entity<ServiceExtra>().HasOne<RecurringItem>().WithMany(item => item.Extras).HasForeignKey(extra => extra.RecurringItemId);
         builder.Entity<OneTimeChange>().HasIndex(change => new { change.RecurringItemId, change.Scheduled }).IsUnique();
         builder.Entity<Transaction>().HasIndex(transaction => transaction.Date);
 
@@ -124,6 +125,7 @@ public class BudgetDb(DbContextOptions<BudgetDb> options) : IdentityUserContext<
                 || key.DeclaringEntityType.ClrType == typeof(PlaidSignIn)
                 || key.DeclaringEntityType.ClrType == typeof(RecurringTerms)
                 || key.DeclaringEntityType.ClrType == typeof(OneTimeChange)
+                || key.DeclaringEntityType.ClrType == typeof(ServiceExtra)
                 || (key.DeclaringEntityType.ClrType == typeof(FundCategory) && key.PrincipalEntityType.ClrType == typeof(RecurringItem))
                 || key.PrincipalEntityType.ClrType == typeof(Receipt)
                 || (key.DeclaringEntityType.ClrType == typeof(SplitLine) && key.PrincipalEntityType.ClrType == typeof(Transaction));

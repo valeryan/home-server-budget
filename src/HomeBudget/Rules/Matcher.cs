@@ -86,7 +86,7 @@ public class Matcher(SpendingData data)
             if (recorded is null)
             {
                 // It already happened this time, or isn't due. That's worth a person's look.
-                if (data.OpenNear(item, bank.Date) is not { } occurrence) return;
+                if (data.OpenNear(item, bank.Date, amount: made.Amount) is not { } occurrence) return;
                 (made.RecurringItemId, made.RecurringItem, made.Scheduled) = (item.Id, item, occurrence.Scheduled);
                 if (item.CountsWhenDue) made.CountsOn = data.Book.CalendarFor(item)?.CameEarlyFor(bank.Date, occurrence.Date)?.Start;
             }
@@ -104,6 +104,8 @@ public class Matcher(SpendingData data)
             data.Transactions.Add(made);
             Added.Add(made);
         }
+        // The visits after this one are expected later or sooner now.
+        if (made.RecurringItem is { } settled) data.Place(settled);
         Link(bank, made);
         bank.Rule = rule;
     }

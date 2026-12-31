@@ -125,7 +125,7 @@ public class AccountView
         var isOverdue = SpendingData.IsOverdue(t, Account);
 
         var detail = isOverdue ? "The bank hasn't sent this"
-            : t.RecurringItem is { } item ? t.IsTransfer ? Direction(t.FromAccountId, other) : t.Payee?.Name ?? Show.Schedule(item.TermsOn(t.Scheduled ?? t.Date).Schedule)
+            : t.RecurringItem is { } item ? t.IsTransfer ? Direction(t.FromAccountId, other) : occurrence?.Visit ?? t.Payee?.Name ?? Show.Schedule(item.TermsOn(t.Scheduled ?? t.Date).Schedule)
             : t.Lines.Count > 1 ? $"Split: {string.Join(", ", t.Lines.Select(l => l.SpendingFund?.Name ?? l.Category?.Name).OfType<string>().Distinct())}"
             : funds.Count > 0 ? $"{(t.Lines.Exists(l => t.SetsAside(l, Account.Id)) ? "Added to" : t.IsRefund ? "Given back to" : "Counts toward")} {funds[0]}"
             : t.ToAccountId == Account.Id && t.Lines.Find(l => l.TowardCategory is not null) is { } aside ? $"Set aside for {aside.TowardCategory!.Name}"
@@ -159,9 +159,9 @@ public class AccountView
         if (date < Period.Start) date = Period.Start;
         var detail = item.Kind == ItemKind.Transfer
             ? Direction(item.FromAccountId, item.FromAccountId == Account.Id ? item.ToAccount : item.FromAccount)
-            : item.Payee?.Name ?? Show.Schedule(item.TermsOn(line.Scheduled).Schedule);
+            : line.Visit ?? item.Payee?.Name ?? Show.Schedule(item.TermsOn(line.Scheduled).Schedule);
         return new LedgerLine(date, LineState.ToRecord, item.Name, detail, item.Category?.Name ?? (item.IsPayment ? "Payment" : item.Kind == ItemKind.Transfer ? "Transfer" : null),
-            line.Note, null, new Occurrence(item, line.Scheduled, line.Date, line.Planned, line.Note), line);
+            line.Note, null, new Occurrence(item, line.Scheduled, line.Date, line.Planned, line.Note) { Visit = line.Visit }, line);
     }
 
     private string Direction(int? from, Account? other) => from == Account.Id ? $"To {other?.Name}" : $"From {other?.Name}";

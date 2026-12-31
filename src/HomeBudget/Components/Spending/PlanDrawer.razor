@@ -1,7 +1,7 @@
 @* Changes what's planned: one time a bill is due, or a spending fund. *@
 @inject SpendingStore Spending
 
-<Drawer Title="@Line.Item.Name" Subtitle="@(IsFund ? $"Spending fund, {Show.Period(View.Period)}" : $"Due {Show.Day(Line.Date)}. {Show.Schedule(Line.Item.TermsOn(Line.Scheduled).Schedule)}.")" OnClose="OnClose">
+<Drawer Title="@Line.Item.Name" Subtitle="@(IsFund ? $"Spending fund, {Show.Period(View.Period)}" : Show.DueLine(Line.Item, Line.Scheduled, Line.Date, Line.Visit))" OnClose="OnClose">
     <div class="vs">
         <div class="fd"><label for="planned">@(IsFund ? "Set aside" : "Budget")</label><MoneyInput Id="planned" @bind-Value="amount" /></div>
         @if (IsFund)
@@ -17,7 +17,7 @@
     }
     @if (!IsFund)
     {
-        <div class="fd"><label for="due">Due on</label><input id="due" class="in" type="date" @bind="date" /><span class="sm mut">Only for this time. The schedule is under <a href="setup/recurring/@Line.Item.Id">Setup</a>.</span></div>
+        <div class="fd"><label for="due">@(Line.Visit is null ? "Due on" : "Expect it around")</label><input id="due" class="in" type="date" @bind="date" /><span class="sm mut">@(Line.Visit is null ? "Only for this time." : "The visits after it move along too.") The schedule is under <a href="setup/recurring/@Line.Item.Id">Setup</a>.</span></div>
         <div class="fd"><label for="note">Note</label><textarea id="note" class="in" maxlength="1000" @bind="note"></textarea></div>
     }
     @if (problem is not null) { <p class="notice bad" role="alert">@problem</p> }
@@ -25,7 +25,7 @@
         <button type="button" class="pri" disabled="@isBusy" @onclick="SaveAsync">Save</button>
         @if (!IsFund)
         {
-            <button type="button" class="sec" disabled="@isBusy" @onclick="SkipAsync">Skip this time</button>
+            <button type="button" class="sec" disabled="@isBusy" @onclick="SkipAsync">@(Line.Visit is null ? "Skip this time" : "Skip this visit")</button>
         }
     </div>
 
@@ -56,10 +56,13 @@
 
     private Task SaveAsync() => RunAsync(() => IsFund
         ? Spending.SetFundAsync(Line.Item.Id, View.Period, amount, fromNowOn && amount != Planned)
-        : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), date, note, fromNowOn && amount != Planned),
+        : Spending.PlanAsync(Line.Item.Id, Line.Scheduled, amount ?? throw new SetupProblem("Enter an amount, such as 85 or 1250.50."), Day, note, fromNowOn && amount != Planned),
         fromNowOn && amount is { } now && amount != Planned ? $"{Line.Item.Name} is budgeted at {Show.Money(now)} from {Show.Day(IsFund ? View.Period.Start : Line.Date)} on." : $"{Line.Item.Name} is changed.");
 
-    private Task SkipAsync() => RunAsync(() => Spending.PlanAsync(Line.Item.Id, Line.Scheduled, 0, date, note), $"{Line.Item.Name} is skipped this time.");
+    /// <summary>The day to keep. One nobody changed isn't kept, because a visit's estimate still moves.</summary>
+    private DateOnly Day => date == Line.Date ? Line.Item.DaySet(Line.Scheduled) : date;
+
+    private Task SkipAsync() => RunAsync(() => Spending.PlanAsync(Line.Item.Id, Line.Scheduled, 0, Day, note), $"{Line.Item.Name} is skipped this time.");
 
     private async Task RunAsync(Func<Task<Undo>> change, string message)
     {

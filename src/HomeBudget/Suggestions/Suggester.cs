@@ -62,6 +62,7 @@ public partial record Suggestion(
         {
             if (Due is not { } due || Bank is null) return Reason;
             var paid = Math.Abs(Bank.Amount);
+            if (due.Visit is not null) return paid == due.Amount ? $"{due.Visit}, and the same amount." : $"{due.Visit}. It's {Show.Money(paid)}, and you budgeted {Show.Money(due.Amount)}.";
             var apart = Bank.Date.DayNumber - due.Date.DayNumber;
             var days = Math.Abs(apart) == 1 ? "1 day" : $"{Math.Abs(apart)} days";
             var when = apart == 0 ? $"on the day it was due, {Show.Day(due.Date)}" : apart > 0 ? $"{days} after it was due on {Show.Day(due.Date)}" : $"{days} before it was due on {Show.Day(due.Date)}";
@@ -186,7 +187,8 @@ public class Suggester
     /// <param name="text">What the rule looks for, if it isn't the usual part.</param>
     public Markers MarkersFor(BankTransaction bank, RecurringItem item, string? text = null)
     {
-        if (item.Kind == ItemKind.Transfer) return new();
+        // A service charges different amounts under one name, on days nobody knows ahead.
+        if (item.Kind == ItemKind.Transfer || item.TermsOn(bank.Date).Schedule.Repeats == Repeats.Service && RuleText.PaymentService(bank.Payee, bank.Description) is null) return new();
         var pattern = patterns.GetValueOrDefault(bank);
         if (text is null && pattern?.Smallest is not null) return new(pattern.Smallest, pattern.Largest);
         text ??= RuleText.Suggest(bank.Description, bank.Payee);
@@ -267,7 +269,7 @@ public class Suggester
     private static Suggestion Settling(Suggestion suggestion, Occurrence due) => suggestion with
     {
         By = suggestion.By == SuggestedBy.Nobody ? SuggestedBy.Pattern : suggestion.By, Due = due, Fund = null, Toward = null, Payee = due.Item.Payee?.Name ?? suggestion.Payee, Category = due.Item.Category ?? suggestion.Category,
-        Reason = $"It looks like {due.Item.Name}, {Show.Money(due.Amount)}, due {Show.Day(due.Date)}{(due.Item.FromAccount is { } planned && !suggestion.Pattern.IsMoneyIn && planned != suggestion.Pattern.Account ? $", which you planned to pay from {planned.Name}" : "")}. {suggestion.Pattern.Reason}",
+        Reason = $"It looks like {due.Item.Name}, {(due.Visit is { } visit ? $"{visit}, {Show.Money(due.Amount)}" : $"{Show.Money(due.Amount)}, due {Show.Day(due.Date)}")}{(due.Item.FromAccount is { } planned && !suggestion.Pattern.IsMoneyIn && planned != suggestion.Pattern.Account ? $", which you planned to pay from {planned.Name}" : "")}. {suggestion.Pattern.Reason}",
     };
 
     private Occurrence? FindDue(BankTransaction bank, Suggestion suggestion)
@@ -277,7 +279,7 @@ public class Suggester
         var text = RuleText.Clean($"{bank.Description} {bank.Payee}");
         var due = data.Items
             .Where(item => item.Kind == (suggestion.Type switch { MoneyType.Transfer => ItemKind.Transfer, MoneyType.Income => ItemKind.Income, _ => ItemKind.Bill }))
-            .Select(item => (Item: item, Due: data.OpenNear(item, bank.Date))).Where(found => found.Due is not null)
+            .Select(item => (Item: item, Due: data.OpenNear(item, bank.Date, amount: amount))).Where(found => found.Due is not null)
             .OrderBy(found => Math.Abs(found.Due!.Amount - amount)).ToList();
         if (due.Find(found => (bank.IsMoneyIn ? found.Item.ToAccountId : found.Item.FromAccountId) == account && Fits(found.Item, found.Due!)).Due is { } here) return here;
         // A new price or a late payment can be outside what its rule allows. The rule's text still says what it was.

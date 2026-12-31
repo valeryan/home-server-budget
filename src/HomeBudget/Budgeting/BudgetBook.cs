@@ -10,6 +10,9 @@ public record BudgetLine(RecurringItem Item, DateOnly Scheduled, DateOnly Date, 
 {
     /// <summary>For a spending fund, income and money from other accounts that was put into it. It's part of <see cref="Planned"/>.</summary>
     public decimal Added { get; init; }
+
+    /// <summary>For a service, which visit it is. Its date is an estimate then, until it's charged.</summary>
+    public string? Visit { get; init; }
 }
 
 /// <summary>Money that came in to be spent on a category that has no fund. It only lasts for one budget.</summary>
@@ -148,7 +151,7 @@ public class BudgetBook(
             return new BudgetLine(item, occurrence.Scheduled, occurrence.Date, occurrence.Amount,
                 paid.Count > 0 ? paid.Sum(t => t.Amount) : null,
                 paid.Count > 0 ? 0 : occurrence.Amount,
-                occurrence.Note);
+                occurrence.Note) { Visit = occurrence.Visit };
         });
     }
 

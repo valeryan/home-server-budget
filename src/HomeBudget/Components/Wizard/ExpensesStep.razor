@@ -277,7 +277,7 @@
     private List<PerMonth> Totals => PerMonth.ByCategory(
     [
         .. rows.Select(row => row.Item).OfType<RecurringItem>().Where(item => item is { Kind: ItemKind.Bill, CategoryId: not null })
-            .Select(item => (item.CategoryId!.Value, PerMonth.Of(item.LatestTerms.Amount, item.LatestTerms.Schedule.Repeats, Accounts.FirstOrDefault(one => one.Id == item.FromAccountId)?.LengthNow ?? BudgetLength.OneMonth))),
+            .Select(item => (item.CategoryId!.Value, PerMonth.Of(item, Accounts.FirstOrDefault(one => one.Id == item.FromAccountId)?.LengthNow ?? BudgetLength.OneMonth))),
         .. on.Where(draft => draft is { IsTransfer: false, ItemId: null, CategoryId: not null }).Select(draft => (draft.CategoryId!.Value, PerMonth.Of(draft.Amount ?? 0, draft.Repeats, LengthOf(draft.AccountId)))),
     ]);
 

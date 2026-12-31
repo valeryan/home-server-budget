@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 using HomeBudget.Budgeting;
 
 namespace HomeBudget.Data;
@@ -62,6 +63,19 @@ public class RecurringItem
 
     public List<OneTimeChange> Changes { get; set; } = [];
 
+    /// <summary>For a service, what it does once a season besides its regular visits.</summary>
+    public List<ServiceExtra> Extras { get; set; } = [];
+
+    /// <summary>For a service, when each visit is expected, worked out from what was charged. See <see cref="Service.Place"/>.</summary>
+    [NotMapped]
+    public Dictionary<DateOnly, DateOnly> Places { get; set; } = [];
+
+    /// <summary>The extra that a time it's due is for. Null for anything else.</summary>
+    public ServiceExtra? ExtraOn(DateOnly scheduled) => Occurrences.VisitsOf(this, scheduled, scheduled).FirstOrDefault()?.Extra;
+
+    /// <summary>What a time it's due costs without a one-time change.</summary>
+    public decimal UsualAmount(DateOnly scheduled) => ExtraOn(scheduled)?.Amount ?? TermsOn(scheduled).Amount;
+
     /// <summary>The amount and schedule on a day, or the first ones if it hadn't started yet.</summary>
     public RecurringTerms TermsOn(DateOnly day) =>
         Terms.Where(terms => terms.From <= day).MaxBy(terms => terms.From) ?? Terms.MinBy(terms => terms.From)!;
@@ -81,12 +95,20 @@ public class RecurringItem
     /// <summary>Uses a new amount from a day forward, on the same schedule. A change already planned for later still happens.</summary>
     public void ChangeAmount(DateOnly from, decimal amount)
     {
+        if (ExtraOn(from) is { } extra)
+        {
+            extra.Amount = amount;
+            return;
+        }
         var current = TermsOn(from);
         if (current.Amount == amount) return;
         // A fund covers its whole budget, so it can change from a day before its first terms begin.
         if (current.From >= from) (current.From, current.Amount) = (from, amount);
         else Terms.Add(new RecurringTerms { From = from, Amount = amount, Schedule = current.Schedule });
     }
+
+    /// <summary>The day someone moved a time to, or else the one its schedule puts it on.</summary>
+    public DateOnly DaySet(DateOnly scheduled) => Changes.Find(change => change.Scheduled == scheduled)?.Date ?? scheduled;
 
     /// <summary>The one-time change for an occurrence, added if there isn't one.</summary>
     public OneTimeChange ChangeFor(DateOnly scheduled)
@@ -112,6 +134,20 @@ public class RecurringTerms
     public DateOnly From { get; set; }
     public decimal Amount { get; set; }
     public required Schedule Schedule { get; set; }
+}
+
+/// <summary>Something a service does once a season for its own price, such as aerating a lawn.</summary>
+public class ServiceExtra
+{
+    public int Id { get; set; }
+    public int RecurringItemId { get; set; }
+
+    [MaxLength(100)]
+    public required string Name { get; set; }
+
+    /// <summary>About when, from 1 to 12.</summary>
+    public int Month { get; set; }
+    public decimal Amount { get; set; }
 }
 
 /// <summary>A different amount, date or note for one time an item happens.</summary>

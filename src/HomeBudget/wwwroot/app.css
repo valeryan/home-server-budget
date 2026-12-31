@@ -493,6 +493,8 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .rcz > span { align-self: center; }
 .rcz > .grow { flex: 1 1 200px; }
 .spl { display: grid; gap: 12px; }
+.xt { display: grid; grid-template-columns: minmax(0, 1fr) 140px 110px 44px; gap: 8px; align-items: start; }
+.xt .ib { height: 48px; }
 .sl { display: grid; grid-template-columns: minmax(0, 1fr) 104px 44px; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--l1); }
 .sl select { grid-column: 1; }
 .sl .ib { grid-column: 3; grid-row: 1; height: 48px; }
@@ -665,6 +667,8 @@ h3 { margin: 0; font-size: 17px; }
   .ask { display: grid; gap: 8px; }
   .ask > :last-child { justify-self: start; }
   .g11, .two { grid-template-columns: minmax(0, 1fr); }
+  .xt { grid-template-columns: minmax(0, 1fr) 110px 44px; padding-bottom: 12px; border-bottom: 1px solid var(--l1); }
+  .xt > :first-child { grid-column: 1 / -1; }
   .tb { font-size: 14px; }
   .tb th, .tb td { padding-inline: 5px; }
   .hp { display: none; }
