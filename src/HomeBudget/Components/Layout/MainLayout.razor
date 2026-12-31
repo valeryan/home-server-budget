@@ -3,12 +3,12 @@
 
 <div class="wrap">
     <header class="top">
-        <a class="brand" href="">Home budget</a>
+        <BudgetLink Class="brand">Home budget</BudgetLink>
         <AuthorizeView>
             <Authorized>
                 <nav class="nav" aria-label="Main">
-                    <NavLink href="" Match="NavLinkMatch.All">Overview</NavLink>
-                    <NavLink href="spending">Spending <ReviewCount /></NavLink>
+                    <BudgetLink IsTab>Overview</BudgetLink>
+                    <BudgetLink IsTab ToSpending>Spending <ReviewCount /></BudgetLink>
                     <NavLink href="forecast">Forecast</NavLink>
                     <NavLink href="accounts">Accounts</NavLink>
                 </nav>
