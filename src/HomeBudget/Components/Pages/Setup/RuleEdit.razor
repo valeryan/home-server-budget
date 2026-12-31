@@ -33,7 +33,7 @@ else if (loaded)
             </div>
             @if (itemId is null)
             {
-                <div class="fd"><label for="around">Date</label><YearlyPicker Id="around" Day="around" Within="aroundDays" Start="Clock.Today" OnChanged="ChangeAroundAsync" /></div>
+                <div class="fd"><label for="around">Date</label><YearlyPicker Id="around" Day="around" Within="aroundDays" Start="LastCharge" OnChanged="ChangeAroundAsync" /></div>
             }
         </fieldset>
         <fieldset>
@@ -141,6 +141,9 @@ else if (loaded)
     private int? itemId, fundId, otherId, categoryId, towardId, days;
     private DateOnly? around;
     private int aroundDays = YearlyPicker.Usual;
+
+    /// <summary>The day of the newest charge the rule is about, for a date to begin with.</summary>
+    private DateOnly LastCharge => matched.Concat(preview?.Waiting ?? []).Concat(preview?.Sorted ?? []).Select(bank => bank.Date).DefaultIfEmpty(Clock.Today).Max();
     private bool HasDueDates => items.Find(i => i.Id == itemId) is { } item && item.LatestTerms.Schedule.DaysFrom(Clock.Today) is not null;
 
     private ItemKind Kind => type switch { MoneyType.Income => ItemKind.Income, MoneyType.Transfer => ItemKind.Transfer, _ => ItemKind.Bill };
@@ -160,7 +163,7 @@ else if (loaded)
         {
             (name, contains, type, smallest, largest, payee) = (rule.Name, rule.Contains, rule.Type, rule.SmallestAmount, rule.LargestAmount, rule.Payee?.Name);
             (itemId, fundId, otherId, categoryId, towardId) = (rule.RecurringItemId, rule.SpendingFundId, rule.OtherAccountId, rule.CategoryId, rule.TowardCategoryId);
-            (days, around, aroundDays) = (rule.DaysFromDue, rule.Around, rule.DaysFromDue ?? YearlyPicker.Usual);
+            (days, around, aroundDays) = rule.Around is { } yearly ? (null, yearly, rule.DaysFromDue ?? YearlyPicker.Usual) : (rule.DaysFromDue, (DateOnly?)null, YearlyPicker.Usual);
             isRefund = type == MoneyType.Income && categories.Find(c => c.Id == categoryId) is { IsIncome: false };
             await PreviewAsync();
         }
