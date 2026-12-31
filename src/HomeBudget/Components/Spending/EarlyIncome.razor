@@ -1,0 +1,22 @@
+@* Income that came before the budget it was due in, such as a paycheck ahead of a holiday. Asks which one it counts in. *@
+@foreach (var (income, landed, dueIn) in View.Early)
+{
+    var name = income.RecurringItem!.Name;
+    <section class="card" aria-label="@name came early" @key="income.Id">
+        <h2>@name came early</h2>
+        <p class="gap">@Show.Money(income.Amount) came on @Show.Day(income.Date), so it counts in @Show.Period(landed). It was due in @Show.Period(dueIn).</p>
+        <div class="act gap">
+            <button type="button" class="pri" disabled="@IsBusy" @onclick="() => OnCount.InvokeAsync((income, dueIn.Start, false))">Count it in @Show.Period(dueIn)</button>
+            <button type="button" class="sec" disabled="@IsBusy" @onclick="() => OnCount.InvokeAsync((income, dueIn.Start, true))">Do this every time</button>
+            <button type="button" class="lnk" disabled="@IsBusy" @onclick="() => OnCount.InvokeAsync((income, income.Date, false))">Leave it</button>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
+    [Parameter] public bool IsBusy { get; set; }
+
+    /// <summary>The income, a day in the budget it should count in, and whether that goes for the next early ones too.</summary>
+    [Parameter] public EventCallback<(Transaction Income, DateOnly Day, bool Always)> OnCount { get; set; }
+}

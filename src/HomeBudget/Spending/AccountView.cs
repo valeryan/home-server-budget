@@ -50,6 +50,9 @@ public class AccountView
     private readonly List<Transaction> moved;
     private readonly List<BankTransaction> unsorted;
 
+    /// <summary>What moved on these days but counts in another budget.</summary>
+    private readonly List<Transaction> away;
+
     public Account Account { get; }
     public DateOnly Today { get; }
     public Budget Budget { get; }
@@ -58,17 +61,46 @@ public class AccountView
     /// <summary>Oldest first.</summary>
     public IReadOnlyList<LedgerLine> Lines { get; }
 
+    /// <summary>What moved on these days but counts in another budget. In no total here.</summary>
+    public IReadOnlyList<(LedgerLine Line, BudgetPeriod In)> CountedElsewhere { get; }
+
     public bool IsNow => Period.Contains(Today);
     public bool IsPast => Period.End < Today;
 
     private AccountView(SpendingData data, Account account, Budget budget, DateOnly today)
     {
         (this.data, Account, Budget, Today) = (data, account, budget, today);
-        moved = [.. data.Transactions.Where(t => Period.Contains(t.Date) && t.EffectOn(account.Id) != 0)];
+        moved = [.. data.Transactions.Where(t => Period.Contains(t.BudgetDay) && t.EffectOn(account.Id) != 0)];
+        away = [.. data.Transactions.Where(t => Period.Contains(t.Date) && !Period.Contains(t.BudgetDay) && t.EffectOn(account.Id) != 0)];
         unsorted = [.. data.Bank.Where(b => b.BankAccount.AccountId == account.Id && b.TransactionId is null && b.Amount != 0
             && Period.Contains(b.Date) && data.RecordedAs(b) is null)];
         Lines = [.. moved.Select(ForTransaction).Concat(unsorted.Select(ForBank)).Concat(ToRecord().Select(ForDue))
             .OrderBy(line => line.Date).ThenBy(line => line.State == LineState.ToRecord).ThenBy(line => line.State == LineState.ToRecord ? line.Due!.Date : line.Date).ThenBy(line => line.Transaction?.Id).ThenBy(line => line.Name)];
+        var calendar = data.Book.CalendarOf(account.Id)!;
+        CountedElsewhere = [.. away.Select(t => (ForTransaction(t) with { Date = t.Date }, calendar.Containing(t.BudgetDay))).Where(one => one.Item2 is not null).Select(one => (one.Item1, one.Item2!.Value))];
+    }
+
+    /// <summary>The day something is listed under. What came from another budget is on the day it was put here.</summary>
+    private DateOnly DayOf(Transaction t) => Period.Contains(t.Date) ? t.Date : t.BudgetDay;
+
+    /// <summary>
+    /// Income that came a few days early and landed in the budget before the one it was due in, when nobody has said yet
+    /// which one it counts in. Shown in both, until the later one is over.
+    /// </summary>
+    public IReadOnlyList<(Transaction Income, BudgetPeriod Landed, BudgetPeriod DueIn)> Early
+    {
+        get
+        {
+            var calendar = data.Book.CalendarOf(Account.Id)!;
+            return [.. from t in data.Transactions
+                where t is { CountsOn: null, RecurringItem.Kind: ItemKind.Income, Scheduled: not null } && t.ToAccountId == Account.Id && Today.DayNumber - t.Date.DayNumber < 70
+                let due = Occurrences.At(t.RecurringItem!, calendar, t.Scheduled!.Value)
+                where due is not null
+                let dueIn = calendar.CameEarlyFor(t.Date, due.Date)
+                where dueIn is not null && dueIn.Value.End >= Today && (Period == dueIn || Period.Contains(t.Date))
+                orderby t.Date
+                select (t, calendar.Containing(t.Date)!.Value, dueIn.Value)];
+        }
     }
 
     /// <summary>The budget a day falls in, or the first one. Null if the account has no budgets.</summary>
@@ -106,9 +138,10 @@ public class AccountView
             ?? (t.IsTransfer ? $"{(t.IsPayment ? "Payment" : "Transfer")} {char.ToLower(Direction(t.FromAccountId, other)[0])}{Direction(t.FromAccountId, other)[1..]}" : t.Payee?.Name)
             ?? t.BankTransactions.FirstOrDefault()?.Description ?? t.Lines.FirstOrDefault()?.Category?.Name ?? "No payee";
         if (!isOverdue && t.RecurringItem is { FromAccount: { } planned } && t.FromAccountId == Account.Id && planned != Account) detail = $"Planned from {planned.Name}";
+        if (Period.Contains(t.BudgetDay) && !Period.Contains(t.Date)) detail = $"{(detail == "" ? "" : $"{detail}. ")}{(t.EffectOn(Account.Id) > 0 ? "Came" : "Paid")} {Show.Day(t.Date)}";
         var category = t.Lines.Count > 1 ? "Split" : t.Lines.FirstOrDefault()?.Category?.Name ?? (t.IsPayment ? "Payment" : t.IsTransfer ? "Transfer" : null);
 
-        return new LedgerLine(t.Date, isOverdue ? LineState.NeedsReview : t.InBank(Account.Id) is not null ? LineState.Matched : LineState.Recorded,
+        return new LedgerLine(DayOf(t), isOverdue ? LineState.NeedsReview : t.InBank(Account.Id) is not null ? LineState.Matched : LineState.Recorded,
             name, detail, category, t.Notes ?? occurrence?.Note, t.EffectOn(Account.Id), occurrence, line, t);
     }
 
@@ -153,11 +186,11 @@ public class AccountView
 
     /// <summary>The starting balance and everything that has really moved by the end of a day.</summary>
     private decimal Moved(DateOnly day) => Budget.StartingBalance
-        + moved.Where(t => t.Date <= day).Sum(t => BudgetBook.Cash(t, Account))
+        + moved.Where(t => DayOf(t) <= day).Sum(t => BudgetBook.Cash(t, Account))
         + unsorted.Where(b => b.Date <= day).Sum(b => b.Amount);
 
     /// <summary>What the account has now, if this is the budget for today.</summary>
-    public decimal BalanceNow => Moved(Today);
+    public decimal BalanceNow => Moved(Today) + away.Where(t => t.Date <= Today && t.BudgetDay > Period.End).Sum(t => BudgetBook.Cash(t, Account));
 
     // Totals
 
@@ -176,7 +209,7 @@ public class AccountView
     /// <summary>Whether a transfer out counts as spending here. One that adds to a fund on the other account doesn't.</summary>
     private bool CountsHere(Transaction t) => t.Lines.Exists(line => line.TowardCategoryId is null && (line.SpendingFund is null || line.SpendingFund.FromAccountId == Account.Id));
 
-    private decimal SpentBy(DateOnly day) => -Spending.Where(t => t.Date <= day).Sum(t => t.EffectOn(Account.Id))
+    private decimal SpentBy(DateOnly day) => -Spending.Where(t => DayOf(t) <= day).Sum(t => t.EffectOn(Account.Id))
         - unsorted.Where(b => !b.IsMoneyIn && b.Date <= day).Sum(b => b.Amount);
 
     public decimal Spent => SpentBy(Period.End);

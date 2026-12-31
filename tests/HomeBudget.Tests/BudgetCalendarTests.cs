@@ -62,4 +62,16 @@ public class BudgetCalendarTests
         Assert.Equal([(D("2027-01-01"), BudgetLength.TwoWeeks), (D("2027-02-01"), BudgetLength.OneWeek)],
             account.BudgetDates.Select(dates => (dates.Start, dates.Length)));
     }
+
+    [Theory]
+    [InlineData("2027-01-14", "2027-01-15", true)]
+    [InlineData("2027-01-09", "2027-01-16", true)]
+    [InlineData("2027-01-07", "2027-01-15", false)]
+    [InlineData("2027-01-12", "2027-01-14", false)]
+    [InlineData("2027-01-16", "2027-01-15", false)]
+    public void Money_a_few_days_early_belongs_to_the_next_budget_only_if_it_was_due_there(string came, string due, bool isEarly)
+    {
+        var calendar = new BudgetCalendar([new BudgetDates { Start = Make.D("2027-01-01"), Length = BudgetLength.TwoWeeks }]);
+        Assert.Equal(isEarly ? Make.D("2027-01-15") : null, calendar.CameEarlyFor(Make.D(came), Make.D(due))?.Start);
+    }
 }

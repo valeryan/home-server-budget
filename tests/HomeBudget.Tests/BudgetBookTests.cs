@@ -92,6 +92,21 @@ public class BudgetBookTests
         Assert.Equal((-400m, -400m, 900m), (next.StartingBalance, next.ExpectedLeft, next.Lines.Single().Actual!.Value));
     }
 
+    [Theory]
+    [InlineData("2027-01-13", 2500)]
+    [InlineData("2027-01-15", 2500)]
+    [InlineData("2027-01-20", 2500)]
+    public void Money_that_counts_in_the_next_budget_leaves_the_real_balance_alone(string today, decimal balance)
+    {
+        var early = Move("2027-01-13", 2000, to: Checking).Settling(pay, "2027-01-15");
+        early.CountsOn = D("2027-01-15");
+        var book = new BudgetBook([Account(Checking, balance, today, "2027-01-01")], [pay], [early, Move("2027-01-02", 100, to: Checking).Settling(pay, "2027-01-01")]);
+        var (landed, dueIn) = (book.On(Checking, D("2027-01-05"))!, book.On(Checking, D("2027-01-20"))!);
+        Assert.Equal((400m, 100m, 500m), (landed.StartingBalance, landed.MoneyIn, landed.ExpectedLeft));
+        Assert.Equal((500m, 2000m, 2500m), (dueIn.StartingBalance, dueIn.MoneyIn, dueIn.ExpectedLeft));
+        Assert.Equal(2500, book.BalanceOn(Account(Checking, balance, today), D("2027-01-14")));
+    }
+
     [Fact]
     public void Each_payment_settles_only_the_time_it_was_for()
     {

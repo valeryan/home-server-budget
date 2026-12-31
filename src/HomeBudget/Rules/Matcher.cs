@@ -88,6 +88,7 @@ public class Matcher(SpendingData data)
                 // It already happened this time, or isn't due. That's worth a person's look.
                 if (data.OpenNear(item, bank.Date) is not { } occurrence) return;
                 (made.RecurringItemId, made.RecurringItem, made.Scheduled) = (item.Id, item, occurrence.Scheduled);
+                if (item.CountsWhenDue) made.CountsOn = data.Book.CalendarFor(item)?.CameEarlyFor(bank.Date, occurrence.Date)?.Start;
             }
             else made = recorded;
         }

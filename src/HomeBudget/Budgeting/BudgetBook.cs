@@ -74,7 +74,7 @@ public class BudgetBook(
 
     private Budget WorkOne(Account account, BudgetCalendar calendar, BudgetPeriod period)
     {
-        var moved = transactions.Where(t => period.Contains(t.Date) && t.EffectOn(account.Id) != 0).ToList();
+        var moved = transactions.Where(t => period.Contains(t.BudgetDay) && t.EffectOn(account.Id) != 0).ToList();
         var lines = AllLines(account.Id, period, moved);
         var isOver = period.End < account.BalanceDate;
 
@@ -161,13 +161,16 @@ public class BudgetBook(
         if (period.Start > account.BalanceDate && calendar.Before(period) is { } before)
             return worked[(account.Id, before)].ExpectedLeft;
 
-        return BalanceOn(account, period.Start.AddDays(-1));
+        return BalanceOn(account, period.Start.AddDays(-1), t => t.BudgetDay);
     }
 
     /// <summary>What an account had at the end of a day that isn't after today, working from its known balance.</summary>
-    public decimal BalanceOn(Account account, DateOnly day) =>
+    public decimal BalanceOn(Account account, DateOnly day) => BalanceOn(account, day, t => t.Date);
+
+    /// <param name="when">Which day of a transaction to go by.</param>
+    private decimal BalanceOn(Account account, DateOnly day, Func<Transaction, DateOnly> when) =>
         // Take off what the balance has from later days, and add what it doesn't have yet from earlier.
-        account.Balance + transactions.Sum(t => (IsInBalance(t, account), t.Date <= day) switch
+        account.Balance + transactions.Sum(t => (IsInBalance(t, account), when(t) <= day) switch
         {
             (true, false) => -Cash(t, account),
             (false, true) => Cash(t, account),

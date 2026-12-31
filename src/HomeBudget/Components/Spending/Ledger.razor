@@ -23,11 +23,11 @@
         <span class="r hp">Budget</span><span class="r">Actual</span><span class="r hp">Status</span>
     </div>
     @if (!newestFirst) { @Opening } else { @Funds }
-    @foreach (var day in newestFirst ? days.Reverse() : days)
+    @foreach (var day in newestFirst ? days.AsEnumerable().Reverse() : days)
     {
         var isToday = day.Key == View.Today;
         <div class="gd @(isToday ? "now" : "")"><span>@DayName(day.Key)</span><span>@BalanceOn(day.Key)</span></div>
-        @foreach (var line in day)
+        @foreach (var line in day.Lines)
         {
             <div class="lg rw @(line.State switch { LineState.NeedsReview => "need", LineState.ToRecord or LineState.Pending => "pend", _ => "" })">
                 <button type="button" class="de" @onclick="() => OnOpen.InvokeAsync(line)">
@@ -79,6 +79,18 @@
                 </span>
             </div>
         }
+        @foreach (var (line, other) in day.Elsewhere)
+        {
+            <div class="lg rw">
+                <button type="button" class="de" @onclick="() => OnOpen.InvokeAsync(line)">
+                    <b>@line.Name</b>
+                    <span class="sm mut">@(line.Effect > 0 ? "Came" : "Moved") on this day, but counts in @Show.Period(other)</span>
+                </button>
+                <span class="hp mut">@line.Category</span><span class="hp"></span><span class="hp"></span>
+                <span class="r am mut">@(line.Effect > 0 ? "+" : "")@Show.Money(Math.Abs(line.Effect ?? 0))</span>
+                <span class="stc"><span class="ss">Not counted</span></span>
+            </div>
+        }
     }
     @if (!newestFirst) { @Funds }
     @if (days.Count == 0)
@@ -106,12 +118,14 @@
 
     private bool newestFirst;
     private List<LedgerLine> found = [];
-    private IReadOnlyList<IGrouping<DateOnly, LedgerLine>> days = [];
+    private List<(DateOnly Key, List<LedgerLine> Lines, List<(LedgerLine Line, BudgetPeriod In)> Elsewhere)> days = [];
 
     protected override void OnParametersSet()
     {
         found = [.. View.Lines.Where(line => Search.Length == 0 || line.Has(Search))];
-        days = [.. found.Where(line => State is null || line.State == State).GroupBy(line => line.Date)];
+        var lines = found.Where(line => State is null || line.State == State).ToLookup(line => line.Date);
+        var elsewhere = View.CountedElsewhere.Where(one => State is null && (Search.Length == 0 || one.Line.Has(Search))).ToLookup(one => one.Line.Date);
+        days = [.. lines.Select(day => day.Key).Union(elsewhere.Select(day => day.Key)).Order().Select(day => (day, lines[day].ToList(), elsewhere[day].ToList()))];
     }
 
     private string DayName(DateOnly day) => (day.DayNumber - View.Today.DayNumber) switch

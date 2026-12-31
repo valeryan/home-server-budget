@@ -117,6 +117,22 @@
             }
         </div>
 
+        @if (Landed is { } landed)
+        {
+            var into = landed.Of(Shift);
+            @if (isMoving)
+            {
+                <div class="fd">
+                    <label for="counts">Count it in</label>
+                    <select id="counts" class="in" value="@Shift" @onchange="picked => shift = Id(picked.Value)">
+                        @foreach (var by in new[] { -1, 0, 1 }) { if (landed.Of(by) is { } one) { <option value="@by">@Show.Period(one)@(by == 0 ? ", by its date" : by < 0 ? ", the budget before" : ", the next budget")</option> } }
+                    </select>
+                    <span class="sm mut">The date and your real balance stay the same.</span>
+                </div>
+            }
+            else { <p class="sm">Counts in the budget @Show.Period(into!.Value). <button type="button" class="lnk txt" aria-label="Change the budget it counts in" @onclick="() => isMoving = true">Change</button></p> }
+        }
+
         @if (split is null)
         {
             @if (Due is null && funds.Count + intoFunds.Count + aims.Count + due.Count > 0)
@@ -365,6 +381,26 @@
     /// <summary>How many of them are close enough in name or amount to show right away.</summary>
     private int close;
 
+    /// <summary>How many budgets after the one it moved in it should count in. Null until someone chooses.</summary>
+    private int? shift;
+    private bool isMoving;
+
+    /// <summary>The budget its date is in, with the ones around it.</summary>
+    private sealed record Around(BudgetPeriod? Before, BudgetPeriod Now, BudgetPeriod After)
+    {
+        public BudgetPeriod? Of(int by) => by < 0 ? Before : by > 0 ? After : Now;
+    }
+
+    private Around? Landed => date is { } day && Data.Book.CalendarOf(View.Account.Id) is { } calendar && calendar.Containing(day) is { } now
+        ? new(calendar.Before(now), now, calendar.After(now)) : null;
+
+    /// <summary>Income can be set to always count when it was due. Anything else counts by its date.</summary>
+    private int Shift => shift is { } said && Landed?.Of(said) is not null ? said
+        : chosen is { Item.CountsWhenDue: true } one && date is { } day && Data.Book.CalendarOf(View.Account.Id)?.CameEarlyFor(day, one.Date) is not null ? 1 : 0;
+
+    /// <summary>A day in the budget someone chose. Its own date says that it was left where it is.</summary>
+    private DateOnly? CountsOn => shift is null || Landed is not { } landed ? null : Shift == 0 ? date : Shift == 1 ? landed.After.Start : landed.Before!.Value.End;
+
     private bool asRule, isAsking, touched;
     private string? editing, aiSays;
     private int? days;
@@ -448,6 +484,11 @@
             link = settled is not null ? Key(settled) : t.Lines is [{ SpendingFundId: { } fund }] ? $"l{fund}" : t.Lines is [{ TowardCategoryId: { } aim }] ? $"c{aim}" : "";
             unmatched = [.. Data.Bank.Where(b => b.BankAccount.AccountId == View.Account.Id && SpendingData.IsForReview(b)
                 && Math.Sign(b.Amount) == Math.Sign(t.EffectOn(View.Account.Id))).OrderBy(b => SpendingData.Apart(b.Date, t.Date)).Take(25)];
+            if (t.CountsOn is { } counts && Landed is { } landed)
+            {
+                shift = counts < landed.Now.Start ? -1 : counts > landed.Now.End ? 1 : 0;
+                isMoving = shift != 0;
+            }
             title = Name(t);
             subtitle = $"{Show.Money(t.Amount)} on {Show.FullDay(t.Date)}";
         }
@@ -749,7 +790,7 @@
             return await Spending.SaveAsync(new(
                 Transaction?.Id, Bank?.Id, type, date, amount, type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId, payee,
                 categoryId, split is null && link.StartsWith('l') ? int.Parse(link[1..]) : null, chosen?.Item.Id, chosen?.Scheduled, note,
-                split?.Forms, split?.Tax, newAmount, isRule ? Rule : null, split is null ? TowardId : null, desk.UsedId), user);
+                split?.Forms, split?.Tax, newAmount, isRule ? Rule : null, split is null ? TowardId : null, desk.UsedId, CountsOn), user);
         }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
     }
 

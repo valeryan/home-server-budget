@@ -93,6 +93,10 @@ else if (loaded)
             {
                 <label class="ck"><input type="checkbox" @bind="onLastDay" />Always the last day of the month</label>
             }
+            @if (CanComeEarly)
+            {
+                <label class="ck"><input type="checkbox" @bind="countsWhenDue" />If it comes a few days early, count it in the budget it was due in</label>
+            }
             @if (repeats == Repeats.NoSchedule) { <p class="sm">It counts when it arrives, and never before.</p> }
             @if (upcoming.Length > 0)
             {
@@ -164,7 +168,7 @@ else if (loaded)
     private int? fromId, toId, categoryId;
     private Repeats repeats = Repeats.Monthly;
     private DateOnly first, since;
-    private bool onLastDay;
+    private bool onLastDay, countsWhenDue;
     private int secondDay = 15;
     private DateOnly? endsOn;
 
@@ -182,6 +186,8 @@ else if (loaded)
     };
 
     private bool CanBeLastDay => repeats >= Repeats.TwiceAMonth && first.Day < 31 && first.AddDays(1).Day == 1;
+
+    private bool CanComeEarly => kind == ItemKind.Income && repeats is not (Repeats.EveryBudget or Repeats.NoSchedule);
 
     private Schedule Draft => new()
     {
@@ -229,6 +235,7 @@ else if (loaded)
             if (saved.Schedule.Repeats == Repeats.NoSchedule && amount == 0) amount = null;
             (repeats, first, onLastDay) = (saved.Schedule.Repeats, saved.Schedule.First, saved.Schedule.OnLastDay);
             secondDay = saved.Schedule.SecondDay ?? 15;
+            countsWhenDue = item.CountsWhenDue;
         }
         else if (!loaded)
         {
@@ -279,7 +286,7 @@ else if (loaded)
     {
         // Moving nothing but the name or category leaves the amount and schedule exactly as they are.
         var from = saved is null ? (DateOnly?)null : TermsChanged ? since : saved.From;
-        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)], (payee?.Trim() ?? "") == (item?.Payee?.Name ?? ""));
+        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)], (payee?.Trim() ?? "") == (item?.Payee?.Name ?? ""), CanComeEarly && countsWhenDue);
         if (!await TryAsync(() => Store.SaveItemAsync(Id, form), "Saved.")) return;
         Changes.Announce();
         await OnDone.InvokeAsync(item is null ? $"Added {form.Name.Trim()}." : "Saved.");
