@@ -592,6 +592,29 @@ public sealed class ReceiptTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public void Items_go_to_the_fund_of_the_account_that_paid()
+    {
+        RecurringItem Fund(int id, int category, params int[] more) => new()
+        {
+            Id = id, Name = $"{id}", Kind = ItemKind.SpendingFund, CategoryId = category, MoreCategories = [.. more.Select(one => new FundCategory { CategoryId = one })],
+        };
+        RecurringItem[] none = [], first = [Fund(1, 7)], second = [Fund(2, 7), Fund(3, 8)];
+
+        // Read while another account was chosen, then moved to the one that paid.
+        Assert.Equal(new(2, 7), Toward.For(7, none).MovedTo(second, none));
+        Assert.Equal(new(2, 7), Toward.For(7, first).MovedTo(second, first));
+        Assert.Equal(new(3, 8), Toward.For(8, first).MovedTo(second, first));
+        Assert.Equal(new(null, 7), Toward.For(7, second).MovedTo(none, second));
+        // Someone said it isn't for the fund.
+        Assert.Equal(new(null, 7), new Toward(null, 7).MovedTo(second, first));
+
+        // The fund that is for groceries wins over one that also takes them, and two of the same are left to a person.
+        Assert.Equal(new(4, 7), Toward.For(7, [Fund(4, 7), Fund(5, 8, 7)]));
+        Assert.Equal(new(null, 7), Toward.For(7, [Fund(4, 7), Fund(5, 7)]));
+        Assert.Equal(new(null, 7), Toward.For(7, [Fund(4, 9, 7), Fund(5, 8, 7)]));
+    }
+
+    [Fact]
     public void An_item_keeps_its_category_when_its_fund_covers_more_than_one()
     {
         var food = Item(ItemKind.SpendingFund, 100, On(Repeats.EveryBudget, "2026-12-18"), from: 1);
