@@ -352,7 +352,7 @@ else if (loaded)
     {
         // Moving nothing but the name or category leaves the amount and schedule exactly as they are.
         var from = saved is null ? (DateOnly?)null : TermsChanged ? since : saved.From;
-        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)], CanComeEarly && countsWhenDue,
+        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)], (payee?.Trim() ?? "") == (item?.Payee?.Name ?? ""), CanComeEarly && countsWhenDue,
             IsService ? [.. extras.Select(extra => new ExtraForm(extra.Id, extra.Name, extra.Month, extra.Amount))] : []);
         if (!await TryAsync(() => Store.SaveItemAsync(Id, form), "Saved.")) return;
         Changes.Announce();

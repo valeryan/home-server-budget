@@ -7,6 +7,7 @@
 @inject HomeClock Clock
 @inject AuthenticationStateProvider Logins
 @inject NavigationManager Navigation
+@inject ChosenBudget Chosen
 
 <PageTitle>Spending</PageTitle>
 
@@ -151,11 +152,12 @@ else if (view is not null)
         StateHasChanged();
     });
 
-    protected override Task OnParametersSetAsync()
+    protected override async Task OnParametersSetAsync()
     {
         on = Show.ReadDay(OnDay);
         showReview |= Review;
-        return LoadAsync();
+        await LoadAsync();
+        Chosen.Choose(on, view?.Account.Id);
     }
 
     private async Task LoadAsync()

@@ -531,7 +531,7 @@
         if (linked is not null)
         {
             contains = linked.Rule?.Contains ?? RuleText.Suggest(linked.Description, linked.Payee);
-            (ruleName, smallest, largest, days) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount, made.DaysFromDue)
+            (ruleName, smallest, largest, days) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount, made.Around is null ? made.DaysFromDue : null)
                 : (null, Suggestion?.Rule.SmallestAmount, Suggestion?.Rule.LargestAmount, Suggestion?.Rule.DaysFromDue);
             if (linked.Rule is { Around: { } yearly } dated) (around, aroundDays) = (yearly, dated.DaysFromDue ?? YearlyPicker.Usual);
             (asRule, showDetails) = (RuleFirst, !RuleFirst);

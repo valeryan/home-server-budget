@@ -3,6 +3,7 @@
 @inject SpendingStore Store
 @inject BudgetChanges Changes
 @inject HomeClock Clock
+@inject ChosenBudget Chosen
 
 <PageTitle>Accounts</PageTitle>
 <div class="head"><h1>Accounts</h1></div>
@@ -43,7 +44,7 @@
                         <span class="sm mut">Updated @(account.BalanceDate == Clock.Today ? "today" : Show.Day(account.BalanceDate))</span></span>
                     <span class="act">
                         <a class="sec" href="accounts/@account.Id" aria-label="Open @account.Name">Open</a>
-                        @if (view is not null) { <a class="sec" href="spending/@account.Id" aria-label="See the budget for @account.Name">Budget</a> }
+                        @if (view is not null) { <a class="sec" href="@Chosen.SpendingFor(account.Id)" aria-label="See the budget for @account.Name">Budget</a> }
                     </span>
                 </div>
             }

@@ -4,6 +4,7 @@
 @inject BudgetChanges Changes
 @inject HomeClock Clock
 @inject NavigationManager Navigation
+@inject ChosenBudget Chosen
 
 <PageTitle>Overview</PageTitle>
 <RecoveryReminder />
@@ -132,17 +133,22 @@ else if (data is not null && view is not null)
         StateHasChanged();
     });
 
-    protected override Task OnParametersSetAsync()
+    protected override async Task OnParametersSetAsync()
     {
         on = Show.ReadDay(OnDay);
-        return LoadAsync();
+        await LoadAsync();
+        // Overview can't show a debt's budget. One chosen on Spending stays chosen there.
+        var isElsewhere = data!.Budgeted.Any(account => account.IsDebt && IsAsked(account));
+        Chosen.Choose(on, isElsewhere ? Chosen.Account : view?.Account.Id);
     }
+
+    private bool IsAsked(Account account) => account.Id.ToString(CultureInfo.InvariantCulture) == AccountId;
 
     private async Task LoadAsync()
     {
         var read = await Store.LoadAsync();
         cash = [.. read.Budgeted.Where(account => !account.IsDebt)];
-        var account = cash.Find(a => a.Id.ToString(CultureInfo.InvariantCulture) == AccountId) ?? cash.FirstOrDefault();
+        var account = cash.Find(IsAsked) ?? cash.FirstOrDefault();
         view = account is null ? null : AccountView.On(read, account, on ?? Clock.Today, Clock.Today);
         due = [.. view?.Lines.Where(line => line.State == LineState.ToRecord) ?? []];
         latest = [.. view?.Lines.Where(line => line.State != LineState.ToRecord).Reverse().Take(6) ?? []];
