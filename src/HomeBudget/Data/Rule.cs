@@ -20,8 +20,11 @@ public class Rule
     public decimal? SmallestAmount { get; set; }
     public decimal? LargestAmount { get; set; }
 
-    /// <summary>For something recurring, how many days from its due date the bank can have it. Null for any day.</summary>
+    /// <summary>How many days the bank's date can be from the due date of something recurring, or from <see cref="Around"/>. Null for any day.</summary>
     public int? DaysFromDue { get; set; }
+
+    /// <summary>For what isn't recurring in the budget, the day of the year it comes around. The year means nothing.</summary>
+    public DateOnly? Around { get; set; }
 
     public int? PayeeId { get; set; }
     public Payee? Payee { get; set; }

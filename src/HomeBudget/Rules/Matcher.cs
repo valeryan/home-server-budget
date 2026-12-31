@@ -44,11 +44,16 @@ public class Matcher(SpendingData data)
         if (rule.Type == MoneyType.Expense && bank.IsMoneyIn || rule.Type == MoneyType.Income && !bank.IsMoneyIn) return false;
         if (rule.Type == MoneyType.Transfer && rule.OtherAccountId == bank.BankAccount.AccountId) return false;
 
-        return Says(bank, rule.Contains) && IsInTime(rule.RecurringItem, rule.DaysFromDue, bank.Date);
+        return Says(bank, rule.Contains) && IsInTime(rule.RecurringItem, rule.DaysFromDue, bank.Date)
+            && (rule.Around is not { } around || rule.DaysFromDue is not { } days || DaysFromYearly(around, bank.Date) <= days);
     }
 
     /// <summary>Whether a day is close enough to when something is due. One without due dates can come any day.</summary>
     public static bool IsInTime(RecurringItem? item, int? days, DateOnly day) => item is null || days is null || !(DaysFromDue(item, day) > days);
+
+    /// <summary>How far a day is from the nearest time a day of the year comes around, which can be in the year before or after.</summary>
+    public static int DaysFromYearly(DateOnly around, DateOnly day) =>
+        Enumerable.Range(-1, 3).Min(years => SpendingData.Apart(around.AddYears(day.Year + years - around.Year), day));
 
     /// <summary>How far a day is from the nearest time an item is due, moved ones too. Null if it has no due dates of its own.</summary>
     public static int? DaysFromDue(RecurringItem item, DateOnly day) => item.TermsOn(day).Schedule.DaysFrom(day) is not { } usual ? null

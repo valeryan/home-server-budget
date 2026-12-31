@@ -95,6 +95,7 @@ them is in `/data/keys` and isn't part of the backups on the server, so keep tha
 - The app checks every `Bank:CheckEvery` and when someone presses "Check now".
 - What the bank sent is never edited here. When the bank corrects an amount, what was recorded follows it. Money that nobody has explained still counts, and waits for review.
 - Rules run from the top down and the first match wins. Without a rule or a person, nothing gets linked.
+- A rule can also look at the date: close to the due date for something recurring, or around the same day each year for anything else.
 - When the bank's amount differs from what was entered, the bank's amount is used and the line shows both.
 - Something recorded that the bank hasn't sent after 10 days goes to review.
 

@@ -150,6 +150,9 @@ div.open { display: grid; gap: 14px; }
 .two:has(> .fd > :nth-child(3 of :not(datalist))) > .fd { grid-row: span 3; }
 .two:has(> .fd > :nth-child(4 of :not(datalist))) > .fd { grid-row: auto; grid-template-rows: none; }
 .two > .fd > label { align-self: end; }
+/* Month and day belong together, so they share a line under the choice they belong to. */
+.yp { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; }
+.yp > :first-child, .yp > :last-child { grid-column: 1 / -1; }
 .fd label, .lb { font-size: 14px; font-weight: 600; color: var(--ink2); }
 .warn .fd label { color: inherit; }
 .in { width: 100%; min-height: 48px; padding: 0 13px; border: 1px solid var(--l2); border-radius: 14px; background: var(--in); }
@@ -517,7 +520,7 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .rrs { padding: 2px 14px; border: 1px solid var(--l1); border-radius: 12px; background: var(--sf); }
 .rr { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; min-height: 48px; padding: 2px 0; }
 .rr + .rr { border-top: 1px solid var(--l1); }
-.rr b { font-weight: 600; }
+.rr b { padding: 5px 0; font-weight: 600; }
 .rr.ed { padding: 8px 0; }
 .rr.ed > :nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
 .rr.ed > .lnk { grid-column: 3; }

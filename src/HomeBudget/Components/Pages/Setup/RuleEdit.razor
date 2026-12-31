@@ -31,7 +31,11 @@ else if (loaded)
                     <option value="@MoneyType.Transfer">Payment or transfer: money between your accounts</option>
                 </select>
             </div>
-            </fieldset>
+            @if (itemId is null)
+            {
+                <div class="fd"><label for="around">Date</label><YearlyPicker Id="around" Day="around" Within="aroundDays" Start="Clock.Today" OnChanged="ChangeAroundAsync" /></div>
+            }
+        </fieldset>
         <fieldset>
             <legend>Then</legend>
             <div class="fd">
@@ -135,10 +139,13 @@ else if (loaded)
     private bool IsIncome => type == MoneyType.Income && !isRefund;
     private decimal? smallest, largest;
     private int? itemId, fundId, otherId, categoryId, towardId, days;
+    private DateOnly? around;
+    private int aroundDays = YearlyPicker.Usual;
     private bool HasDueDates => items.Find(i => i.Id == itemId) is { } item && item.LatestTerms.Schedule.DaysFrom(Clock.Today) is not null;
 
     private ItemKind Kind => type switch { MoneyType.Income => ItemKind.Income, MoneyType.Transfer => ItemKind.Transfer, _ => ItemKind.Bill };
-    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId, towardId, HasDueDates ? days : null);
+    private RuleForm Form => new(name, contains, type, smallest, largest, payee, categoryId, itemId, fundId, otherId, towardId,
+        itemId is null ? around is null ? null : aroundDays : HasDueDates ? days : null, itemId is null ? around : null);
 
     protected override Task OnParametersSetAsync() => LoadAsync();
 
@@ -153,7 +160,7 @@ else if (loaded)
         {
             (name, contains, type, smallest, largest, payee) = (rule.Name, rule.Contains, rule.Type, rule.SmallestAmount, rule.LargestAmount, rule.Payee?.Name);
             (itemId, fundId, otherId, categoryId, towardId) = (rule.RecurringItemId, rule.SpendingFundId, rule.OtherAccountId, rule.CategoryId, rule.TowardCategoryId);
-            days = rule.DaysFromDue;
+            (days, around, aroundDays) = (rule.DaysFromDue, rule.Around, rule.DaysFromDue ?? YearlyPicker.Usual);
             isRefund = type == MoneyType.Income && categories.Find(c => c.Id == categoryId) is { IsIncome: false };
             await PreviewAsync();
         }
@@ -161,6 +168,12 @@ else if (loaded)
     }
 
     private async Task PreviewAsync() => preview = RuleText.Clean(contains).Length < 3 ? null : await RuleBook.PreviewAsync(Form);
+
+    private Task ChangeAroundAsync((DateOnly? Day, int Within) next)
+    {
+        (around, aroundDays) = next;
+        return PreviewAsync();
+    }
 
     private Task ChangeTypeAsync(string next)
     {

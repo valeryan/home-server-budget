@@ -213,7 +213,7 @@
                 @if (isAsking || aiSays is not null) { <p class="sm" role="status">@(isAsking ? "The AI on your server is looking. This takes a few seconds." : aiSays)</p> }
                 @if (RuleAgrees)
                 {
-                    <p class="sm">Future ones too. When the bank says <b>@Show.LooksFor(contains ?? "", smallest, largest, days)</b>, it's already saved like this by your rule <a href="setup/rules/@linked!.RuleId">@linked.Rule!.Name</a>.</p>
+                    <p class="sm">Future ones too. When the bank says <b>@Show.LooksFor(contains ?? "", smallest, largest, linked!.Rule!.DaysFromDue, linked.Rule.Around)</b>, it's already saved like this by your rule <a href="setup/rules/@linked!.RuleId">@linked.Rule!.Name</a>.</p>
                 }
                 else
                 {
@@ -231,6 +231,7 @@
                                 <MoneyInput Label="Largest amount" Empty="Any" Value="largest" ValueChanged="value => { largest = value; return PreviewAsync(); }" />
                             </div>)
                             @if (HasDueDates) { @Row("date", "Date", Show.NearDue(days), @<DaysPicker Id="days" Value="days" ValueChanged="value => { days = value; return PreviewAsync(); }" />) }
+                            else if (chosen is null) { @Row("date", "Date", Show.NearYearly(around, aroundDays), @<YearlyPicker Id="around" Day="around" Within="aroundDays" Start="linked!.Date" OnChanged="ChangeAroundAsync" />) }
                             <div class="rr"><span class="mut">Then it's</span><b>@Then</b>@if (!showDetails) { <button type="button" class="lnk" aria-label="Change what it is" @onclick="() => showDetails = true">Change</button> }</div>
                         </div>
                         @if (linked?.Rule is { } changes)
@@ -367,6 +368,10 @@
     private bool asRule, isAsking, touched;
     private string? editing, aiSays;
     private int? days;
+
+    /// <summary>For what isn't one of the recurring items, the day of the year it comes around.</summary>
+    private DateOnly? around;
+    private int aroundDays = YearlyPicker.Usual;
     private readonly CancellationTokenSource leaving = new();
     private string? ruleName, contains;
     private decimal? smallest, largest;
@@ -483,6 +488,7 @@
             contains = linked.Rule?.Contains ?? RuleText.Suggest(linked.Description, linked.Payee);
             (ruleName, smallest, largest, days) = linked.Rule is { } made ? (made.Name, made.SmallestAmount, made.LargestAmount, made.DaysFromDue)
                 : (null, Suggestion?.Rule.SmallestAmount, Suggestion?.Rule.LargestAmount, Suggestion?.Rule.DaysFromDue);
+            if (linked.Rule is { Around: { } yearly } dated) (around, aroundDays) = (yearly, dated.DaysFromDue ?? YearlyPicker.Usual);
             (asRule, showDetails) = (RuleFirst, !RuleFirst);
         }
         FillLists();
@@ -716,8 +722,15 @@
         {
             var ends = IsTransfer ? MoneyType.Transfer : fromId is null || type == MoneyType.Income ? MoneyType.Income : MoneyType.Expense;
             return new(ruleName, contains, ends, smallest, largest, IsTransfer ? null : payee, categoryId, chosen?.Item.Id,
-                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, TowardId, HasDueDates ? days : null);
+                link.StartsWith('l') ? int.Parse(link[1..]) : null, IsTransfer ? linked!.BankAccount.AccountId == fromId ? toId : fromId : null, TowardId,
+                chosen is null ? around is null ? null : aroundDays : HasDueDates ? days : null, chosen is null ? around : null);
         }
+    }
+
+    private Task ChangeAroundAsync((DateOnly? Day, int Within) next)
+    {
+        (around, aroundDays) = next;
+        return PreviewAsync();
     }
 
     private async Task PreviewAsync()
