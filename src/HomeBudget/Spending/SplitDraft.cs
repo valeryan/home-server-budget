@@ -15,8 +15,21 @@ public readonly record struct Toward(int? FundId, int? CategoryId)
         ? new(int.TryParse(fund, out var fundId) ? fundId : null, int.TryParse(category, out var categoryId) ? categoryId : null) : default;
 
     /// <summary>A category's own fund is nearly always the right one, if it's clear which.</summary>
-    public static Toward For(int? category, IEnumerable<RecurringItem> funds) =>
-        category is null ? default : new(funds.Where(fund => fund.Covers(category)).ToList() is [var only] ? only.Id : null, category);
+    /// <remarks>When several cover it, the one it's the main category of comes first.</remarks>
+    public static Toward For(int? category, IEnumerable<RecurringItem> funds)
+    {
+        List<RecurringItem> covering = [.. funds.Where(fund => fund.Covers(category))];
+        if (covering.Count > 1) covering.RemoveAll(fund => fund.CategoryId != category);
+        return category is null ? default : new(covering is [var only] ? only.Id : null, category);
+    }
+
+    /// <summary>The same thing paid from another account, which has funds of its own. What someone kept out of a fund stays out.</summary>
+    public Toward MovedTo(IReadOnlyList<RecurringItem> funds, IReadOnlyList<RecurringItem> before)
+    {
+        var fund = FundId;
+        if (fund is null ? For(CategoryId, before).FundId is not null : funds.Any(one => one.Id == fund)) return this;
+        return For(CategoryId, funds);
+    }
 }
 
 public class DraftLine

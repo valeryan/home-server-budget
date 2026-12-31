@@ -36,7 +36,7 @@ else if (data is not null && view is not null)
     <ReceiptsCard Data="data" View="view" OnOpen="receipt => panel!.Open(receipt)" />
 
     <div class="g21">
-        <BalanceCard View="view" HasNews="view.Lines.Any(line => line.State == LineState.NeedsReview)" />
+        <BalanceCard View="view" HasNews="view.ToReview > 0" />
         <SpentCard View="view" />
     </div>
 

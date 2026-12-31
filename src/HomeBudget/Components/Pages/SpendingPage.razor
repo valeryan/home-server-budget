@@ -30,7 +30,7 @@ else if (view is not null)
         <div class="seg" role="group" aria-label="Account">
             @foreach (var account in data!.Budgeted)
             {
-                var count = data!.ToReview(account);
+                var count = AccountView.On(data!, account, on ?? Clock.Today, Clock.Today)?.ToReview ?? 0;
                 <button type="button" class="@(account.Id == view.Account.Id ? "on" : "")" aria-pressed="@(account.Id == view.Account.Id ? "true" : "false")" @onclick="() => Go(on, account.Id)">
                     <Icon Name="@Show.Icon(account.Type)" />@account.Name
                     @if (count > 0) { <span class="badge">@count<span class="vh"> to review</span></span> }
@@ -83,7 +83,7 @@ else if (view is not null)
                                Ticks="@([(0, Show.Day(owed[0].Day)), (owed.Count - 1, Show.Day(owed[^1].Day))])" />
                 </section>
             }
-            @if (view.Lines.Any(line => line.State == LineState.NeedsReview))
+            @if (view.ToReview > 0)
             {
                 <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="@(panel?.IsBusy == true)" OnOpen="line => panel!.Open(line)" OnSort="one => panel!.Sort(one.Item1, one.Item2, one.RuleFirst)" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
             }

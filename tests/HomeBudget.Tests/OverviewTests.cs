@@ -94,6 +94,18 @@ public class OverviewTests
     }
 
     [Fact]
+    public void Only_what_is_in_the_budget_shown_counts_as_waiting_for_review()
+    {
+        var data = Budget().Data;
+        var bank = new BankAccount { Id = 1, ExternalId = "a", Name = "a", AccountId = Checking, Account = data.Accounts[0] };
+        data.Bank.AddRange(new[] { "2027-01-06", "2027-01-14", "2027-01-15" }.Select((day, i) =>
+            new BankTransaction { Id = i + 1, BankAccount = bank, BankAccountId = 1, ExternalId = day, Description = "?", Date = D(day), Amount = -20 }));
+
+        Assert.Equal((2, 1, 0), (View(data, "2027-01-20", "2027-01-01").ToReview, View(data, "2027-01-20").ToReview, View(data, "2027-01-20", "2027-01-29").ToReview));
+        Assert.Equal(3, data.ToReview(data.Accounts[0]));
+    }
+
+    [Fact]
     public void The_last_budgets_stop_at_the_first_one()
     {
         var data = Budget().Data;

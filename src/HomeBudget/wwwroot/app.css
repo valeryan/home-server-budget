@@ -500,6 +500,8 @@ textarea.in { display: block; min-height: 84px; padding: 12px 13px; line-height:
 .sl .tr { grid-column: 2 / -1; grid-row: 2; padding: 0 8px; font-size: 14px; }
 .sl .tx { grid-column: 1 / -1; }
 .spl .rrs .cr { padding: 7px 0; }
+.spl .rrs .nof { display: block; }
+.spl .rrs .nof ~ .lnk { margin-left: -4px; }
 .rcu { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-height: 44px; }
 .rcu label { cursor: pointer; }
 .rcu label:focus-within { outline: 3px solid var(--act); outline-offset: 2px; }

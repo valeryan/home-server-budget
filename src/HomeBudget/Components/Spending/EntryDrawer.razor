@@ -168,7 +168,13 @@
                 <div class="rrs">
                     @foreach (var part in split.Lines.Select((line, i) => (line.Toward, Amount: (line.Price ?? 0) + shares[i])).GroupBy(line => line.Toward).OrderBy(group => !group.Key.IsChosen).ThenByDescending(group => group.Sum(line => line.Amount)))
                     {
-                        <div class="cr"><span class="@(part.Key.IsChosen ? "" : "amb")">@(part.Key.IsChosen ? NameOf(part.Key) : "Not chosen yet")</span><b class="num sm">@Show.Money(part.Sum(line => line.Amount))</b></div>
+                        <div class="cr"><span class="@(part.Key.IsChosen ? "" : "amb")">@(part.Key.IsChosen ? NameOf(part.Key) : "Not chosen yet")
+                            @if (part.Key is { FundId: null, CategoryId: { } loose } && funds.Where(fund => fund.Covers(loose)).ToList() is { Count: > 0 } fitting)
+                            {
+                                <span class="sm amb nof">Not counted in a spending fund</span>
+                                @foreach (var fund in fitting) { <button type="button" class="lnk" @onclick="() => CountToward(part.Key, fund)">Count it toward @fund.Name</button> }
+                            }
+                            </span><b class="num sm">@Show.Money(part.Sum(line => line.Amount))</b></div>
                     }
                 </div>
                 @Sum
@@ -582,7 +588,17 @@
         return PreviewAsync();
     }
 
-    private void ChangeFrom(int? id) { fromId = id; FillLists(); }
+    private void ChangeFrom(int? id)
+    {
+        var (before, toward) = (funds, new Toward(link.StartsWith('l') ? Id(link[1..]) : null, categoryId));
+        fromId = id;
+        FillLists();
+        if (type != MoneyType.Expense) return;
+        // Each account has its own funds, so what counted toward one on the last account needs the one on this account.
+        foreach (var line in split?.Lines ?? []) line.Toward = line.Toward.MovedTo(funds, before);
+        if (link.Length == 0 && toward.MovedTo(funds, before).FundId is { } fund) link = $"l{fund}";
+    }
+
     private void ChangeTo(int? id) { toId = id; FillLists(); }
 
     private Task ChangeLink(string next)
@@ -673,7 +689,7 @@
         categoryId = id;
         // A bill keeps its place. Otherwise the category's own fund is nearly always the right one.
         if (Due is not null || link.StartsWith('o') || IsIncome) return;
-        link = funds.Where(fund => fund.Covers(id)).ToList() is [var only] ? $"l{only.Id}" : "";
+        link = Toward.For(id, funds).FundId is { } fund ? $"l{fund}" : "";
     }
 
     private void Split()
@@ -685,6 +701,11 @@
     {
         split!.Lines.Remove(line);
         if (split.Lines.Count == 0) split = null;
+    }
+
+    private void CountToward(Toward loose, RecurringItem fund)
+    {
+        foreach (var line in split!.Lines.Where(line => line.Toward == loose)) line.Toward = loose with { FundId = fund.Id };
     }
 
     private static string Percent(decimal rate) => rate.ToString("0.###", CultureInfo.InvariantCulture);
