@@ -10,11 +10,12 @@ public record AccountForm(
     string Name, AccountType Type, AccountUse Use, decimal? Balance, DateOnly BalanceDate, decimal? InterestRate,
     DateOnly? BudgetStart, BudgetLength BudgetLength, bool HasDatesLater = false);
 
+/// <param name="Payee">Who it is, by name. One that isn't known yet is added.</param>
 /// <param name="MoreCategories">What else counts toward a spending fund. Null to leave them as they are.</param>
 /// <param name="From">When the amount and schedule start to apply. Null to use them from the item's first day.</param>
 public record ItemForm(
     string Name, ItemKind Kind, decimal? Amount, Schedule Schedule, DateOnly? From, DateOnly? EndsOn,
-    int? FromAccountId, int? ToAccountId, int? CategoryId, int? PayeeId, IReadOnlyList<int>? MoreCategories = null);
+    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null);
 
 /// <summary>Reads and saves everything on the setup pages.</summary>
 public class SetupStore(IDbContextFactory<BudgetDb> databases)
@@ -254,7 +255,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
         var item = id is null
             ? db.RecurringItems.Add(new RecurringItem { Name = name, Kind = form.Kind }).Entity
-            : await db.RecurringItems.Include(i => i.Terms).Include(i => i.MoreCategories).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
+            : await db.RecurringItems.Include(i => i.Terms).Include(i => i.MoreCategories).Include(i => i.Payee).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
         if (item.Kind != form.Kind) throw new SetupProblem("An item can't change type. End this one and add another.");
 
         item.Name = name;
@@ -267,7 +268,10 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
             item.MoreCategories.RemoveAll(had => !wanted.Contains(had.CategoryId));
             item.MoreCategories.AddRange(wanted.Where(category => !item.MoreCategories.Exists(had => had.CategoryId == category)).Select(category => new FundCategory { CategoryId = category }));
         }
-        item.PayeeId = form.Kind is ItemKind.Bill or ItemKind.Income ? form.PayeeId : null;
+        var payee = form.Kind is ItemKind.Bill or ItemKind.Income ? form.Payee?.Trim() : null;
+        // One that's left as it was stays retired, if it is.
+        if (string.IsNullOrEmpty(payee)) (item.Payee, item.PayeeId) = (null, null);
+        else if (!string.Equals(item.Payee?.Name, payee, StringComparison.OrdinalIgnoreCase)) item.Payee = await SpendingStore.PayeeAsync(db, payee);
         item.EndsOn = form.EndsOn;
         item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount ?? 0, form.Schedule);
         return item;

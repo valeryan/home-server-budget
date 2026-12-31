@@ -46,13 +46,9 @@ else if (loaded)
             {
                 <div class="fd">
                     <label for="payee">Payee (optional)</label>
-                    <select id="payee" class="in" @bind="payeeId">
-                        <option value="">None</option>
-                        @foreach (var payee in payees.Where(p => !p.IsRetired || p.Id == item?.PayeeId))
-                        {
-                            <option value="@payee.Id">@payee.Name</option>
-                        }
-                    </select>
+                    <input id="payee" class="in" list="payees" maxlength="100" autocomplete="off" placeholder="Pick or type a new one" @bind="payee" />
+                    <datalist id="payees">@foreach (var known in payees.Where(p => !p.IsRetired)) { <option value="@known.Name"></option> }</datalist>
+                    @if (!string.IsNullOrWhiteSpace(payee) && !payees.Exists(p => string.Equals(p.Name, payee.Trim(), StringComparison.OrdinalIgnoreCase))) { <span class="sm mut">Adds a new payee.</span> }
                 </div>
             }
         </div>
@@ -163,9 +159,9 @@ else if (loaded)
     private List<PerMonth> planned = [];
 
     private ItemKind kind;
-    private string? name;
+    private string? name, payee;
     private decimal? amount;
-    private int? fromId, toId, categoryId, payeeId;
+    private int? fromId, toId, categoryId;
     private Repeats repeats = Repeats.Monthly;
     private DateOnly first, since;
     private bool onLastDay;
@@ -228,7 +224,7 @@ else if (loaded)
             saved = item.Terms.MaxBy(terms => terms.From)!;
             if (saved.From > since) since = saved.From;
             (kind, name, amount, endsOn) = (item.Kind, item.Name, saved.Amount, item.EndsOn);
-            (fromId, toId, categoryId, payeeId) = (item.FromAccountId, item.ToAccountId, item.CategoryId, item.PayeeId);
+            (fromId, toId, categoryId, payee) = (item.FromAccountId, item.ToAccountId, item.CategoryId, item.Payee?.Name);
             if (kind == ItemKind.SpendingFund) covered = [.. new[] { item.CategoryId }.Concat(item.MoreCategories.Select(more => (int?)more.CategoryId)).OfType<int>()];
             if (saved.Schedule.Repeats == Repeats.NoSchedule && amount == 0) amount = null;
             (repeats, first, onLastDay) = (saved.Schedule.Repeats, saved.Schedule.First, saved.Schedule.OnLastDay);
@@ -283,7 +279,7 @@ else if (loaded)
     {
         // Moving nothing but the name or category leaves the amount and schedule exactly as they are.
         var from = saved is null ? (DateOnly?)null : TermsChanged ? since : saved.From;
-        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payeeId, [.. covered.Skip(1)]);
+        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)]);
         if (!await TryAsync(() => Store.SaveItemAsync(Id, form), "Saved.")) return;
         Changes.Announce();
         await OnDone.InvokeAsync(item is null ? $"Added {form.Name.Trim()}." : "Saved.");

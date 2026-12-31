@@ -112,6 +112,30 @@ public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
     }
 
     [Fact]
+    public async Task An_items_payee_is_picked_or_added_by_name()
+    {
+        var account = await store.SaveAccountAsync(null, Budgeted());
+        var form = await BillAsync(account);
+        var bill = await store.SaveItemAsync(null, form with { Payee = " Amazon " });
+        var amazon = (await store.PayeesAsync()).Single();
+        Assert.Equal("Amazon", amazon.Name);
+
+        // The same name in other letters is the same payee.
+        await store.SaveItemAsync(null, form with { Name = "Other", Payee = "AMAZON" });
+        Assert.All(await store.ItemsAsync(), item => Assert.Equal(amazon.Id, item.PayeeId));
+        Assert.Single(await store.PayeesAsync());
+
+        // Saving something else about the item doesn't bring a retired payee back. Picking it anew does.
+        await store.RetireAsync<Payee>(amazon.Id, true);
+        await store.SaveItemAsync(bill, form with { Name = "Renamed", Payee = "Amazon" });
+        Assert.True((await store.PayeesAsync()).Single().IsRetired);
+        await store.SaveItemAsync(bill, form with { Payee = "" });
+        Assert.Null((await store.ItemsAsync()).Single(item => item.Id == bill).PayeeId);
+        await store.SaveItemAsync(bill, form with { Payee = "Amazon" });
+        Assert.False((await store.PayeesAsync()).Single().IsRetired);
+    }
+
+    [Fact]
     public async Task Merging_moves_everything_and_removes_the_old_one()
     {
         var account = await store.SaveAccountAsync(null, Budgeted());
