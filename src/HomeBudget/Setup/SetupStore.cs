@@ -338,7 +338,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     {
         await using var db = await databases.CreateDbContextAsync();
         name = Clean(name);
-        if (await db.Payees.AnyAsync(p => p.Name == name && p.Id != id))
+        if ((await db.Payees.ToListAsync()).Exists(p => p.Id != id && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
             throw new SetupProblem($"There is already a payee called {name}. Merge them instead.");
         var payee = id is null ? db.Payees.Add(new Payee { Name = name }).Entity : await db.Payees.FindAsync(id) ?? throw Gone();
         payee.Name = name;

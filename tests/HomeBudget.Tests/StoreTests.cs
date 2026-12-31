@@ -157,6 +157,10 @@ public sealed class StoreTests : IDisposable, IDbContextFactory<BudgetDb>
         await store.SaveItemAsync(null, form with { Payee = "Café Río" });
         await store.SaveItemAsync(null, form with { Name = "Other", Payee = "CAFÉ RÍO" });
         Assert.Equal("Café Río", (await store.PayeesAsync()).Single().Name);
+
+        // The list of payees doesn't take it twice either. The same one can still get other letters.
+        await Assert.ThrowsAsync<SetupProblem>(() => store.SavePayeeAsync(null, "CAFÉ RÍO"));
+        await store.SavePayeeAsync((await store.PayeesAsync()).Single().Id, "CAFÉ Río");
     }
 
     [Fact]
