@@ -98,6 +98,7 @@ them is in `/data/keys` and isn't part of the backups on the server, so keep tha
 - A rule can also look at the date: close to the due date for something recurring, or around the same day each year for anything else.
 - When the bank's amount differs from what was entered, the bank's amount is used and the line shows both.
 - Something recorded that the bank hasn't sent after 10 days goes to review.
+- Anything can count in the budget before or after the one it moved in (`CountsOn`). Its date and the real balance stay as the bank has them. When income comes up to 7 days early and lands in the budget before the one it was due in, Spending asks which one it counts in, or an income can be set to always do that.
 
 ### Plaid
 

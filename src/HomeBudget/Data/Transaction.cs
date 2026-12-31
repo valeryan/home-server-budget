@@ -9,6 +9,16 @@ public class Transaction
     public int Id { get; set; }
     public DateOnly Date { get; set; }
 
+    /// <summary>
+    /// A day in the budget it counts in, when that isn't the one it moved in, such as a paycheck that came before a holiday.
+    /// The same day as <see cref="Date"/> means someone chose to leave it. Null if nobody has said.
+    /// </summary>
+    public DateOnly? CountsOn { get; set; }
+
+    /// <summary>The day that decides its budget. Real balances go by <see cref="Date"/>.</summary>
+    [NotMapped]
+    public DateOnly BudgetDay => CountsOn ?? Date;
+
     /// <summary>Always positive. The accounts say which way it went.</summary>
     public decimal Amount { get; set; }
 

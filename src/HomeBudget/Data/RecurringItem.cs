@@ -51,6 +51,9 @@ public class RecurringItem
     public int? PayeeId { get; set; }
     public Payee? Payee { get; set; }
 
+    /// <summary>For income: when it comes early, it counts in the budget it was due in.</summary>
+    public bool CountsWhenDue { get; set; }
+
     /// <summary>The last day it can happen. Null while it is still going.</summary>
     public DateOnly? EndsOn { get; set; }
 

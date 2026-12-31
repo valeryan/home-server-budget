@@ -29,6 +29,13 @@ public class BudgetCalendar(IEnumerable<BudgetDates> dates)
 
     public BudgetPeriod After(BudgetPeriod period) => Containing(period.End.AddDays(1))!.Value;
 
+    /// <summary>How early money can come and still be taken for what was due in the next budget.</summary>
+    private const int DaysEarly = 7;
+
+    /// <summary>The budget that money was due in, if it came a few days early and landed in the one before. Null if it didn't.</summary>
+    public BudgetPeriod? CameEarlyFor(DateOnly came, DateOnly due) =>
+        due.DayNumber - came.DayNumber is > 0 and <= DaysEarly && Containing(came) is { } landed && After(landed) is var next && next.Contains(due) ? next : null;
+
     /// <summary>Every budget with at least one day from start to end.</summary>
     public IEnumerable<BudgetPeriod> Overlapping(DateOnly start, DateOnly end)
     {

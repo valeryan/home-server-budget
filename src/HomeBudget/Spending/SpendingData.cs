@@ -87,7 +87,7 @@ public class SpendingData
     /// <summary>The earliest day with something to review, which may be in a budget that's already over.</summary>
     public DateOnly? FirstToReview(Account account) => account.Use != AccountUse.Budgeted || account.IsRetired ? null
         : Bank.Where(b => b.BankAccount.AccountId == account.Id && IsForReview(b)).Select(b => (DateOnly?)b.Date)
-            .Concat(Transactions.Where(t => t.EffectOn(account.Id) != 0 && IsOverdue(t, account)).Select(t => (DateOnly?)t.Date)).Min();
+            .Concat(Transactions.Where(t => t.EffectOn(account.Id) != 0 && IsOverdue(t, account)).Select(t => (DateOnly?)t.BudgetDay)).Min();
 
     public int ToReview(Account account) => account.Use != AccountUse.Budgeted || account.IsRetired ? 0
         : Bank.Count(b => b.BankAccount.AccountId == account.Id && IsForReview(b))

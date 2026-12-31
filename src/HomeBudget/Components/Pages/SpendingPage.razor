@@ -87,6 +87,8 @@ else if (view is not null)
                 <ReviewCard Data="data" View="view" @bind-IsOpen="showReview" IsBusy="@(panel?.IsBusy == true)" OnOpen="line => panel!.Open(line)" OnSort="one => panel!.Sort(one.Item1, one.Item2, one.RuleFirst)" OnSame="SameAsync" OnSave="SaveSuggestionAsync" />
             }
 
+            <EarlyIncome View="view" IsBusy="@(panel?.IsBusy == true)" OnCount="CountInAsync" />
+
             <ReceiptsCard Data="data" View="view" OnOpen="receipt => panel!.Open(receipt)" />
 
             <div class="row between">
@@ -185,6 +187,10 @@ else if (view is not null)
         var user = (await Logins.GetAuthenticationStateAsync()).User.Identity?.Name;
         return await Store.SaveAsync(agreed.Suggestion.For(agreed.Bank, agreed.AsRule), user);
     }, agreed.AsRule ? "Saved, and the next ones get the same." : $"{agreed.Suggestion.Due?.Item.Name ?? agreed.Suggestion.Payee ?? "It"} is recorded.");
+
+    private Task CountInAsync((Transaction Income, DateOnly Day, bool Always) one) => panel!.RunAsync(async () => await Store.CountInAsync(one.Income.Id, one.Day, one.Always),
+        one.Day == one.Income.Date ? $"{one.Income.RecurringItem!.Name} stays where it is."
+            : $"{one.Income.RecurringItem!.Name} counts in the budget from {Show.Day(one.Day)}{(one.Always ? ", and so will the next early ones" : "")}.");
 
     private Task PlanPaymentAsync((BudgetLine Line, decimal Amount) plan) => panel!.RunAsync(
         async () => await Store.PlanAsync(plan.Line.Item.Id, plan.Line.Scheduled, plan.Amount, plan.Line.Date, plan.Line.Note), $"{plan.Line.Item.Name} is set to {Show.Money(plan.Amount)}.");

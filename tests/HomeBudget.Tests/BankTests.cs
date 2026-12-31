@@ -1204,6 +1204,65 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
         async Task<(decimal, decimal)> Planned() => ((await ViewAsync()).Budget.Lines.Single().Planned, (await ViewAsync("2027-01-20")).Budget.Lines.Single().Planned);
     }
 
+    /// <summary>A paycheck due on January 1, the first day of the next budget, with a rule that finds it.</summary>
+    private async Task<int> PaycheckAsync(bool? countsWhenDue = null)
+    {
+        var paycheck = await setup.SaveItemAsync(null, new("Paycheck", ItemKind.Income, 2000, On(Repeats.EveryTwoWeeks, "2027-01-01"), null, null, null, checking, pay, null, CountsWhenDue: countsWhenDue));
+        await rules.SaveAsync(null, new("Paycheck", "acme payroll", MoneyType.Income, CategoryId: pay, RecurringItemId: paycheck));
+        return paycheck;
+    }
+
+    [Fact]
+    public async Task A_paycheck_that_comes_early_can_count_in_the_budget_it_was_due_in()
+    {
+        await ConnectAsync(Sent("1", "2026-12-28", 2000, "ACME PAYROLL"));
+        await PaycheckAsync();
+        var (now, next) = (await ViewAsync(), await ViewAsync("2027-01-05"));
+        Assert.Equal((2000m, 0m, 1, 1), (now.Income, next.Income, now.Early.Count, next.Early.Count));
+        var (income, _, dueIn) = now.Early.Single();
+
+        var undo = await spending.CountInAsync(income.Id, dueIn.Start, always: true);
+        (now, next) = (await ViewAsync(), await ViewAsync("2027-01-05"));
+        Assert.Equal((0m, 2000m, 0, 0), (now.Income, next.Income, now.Early.Count, next.Early.Count));
+        // The bank still has it, so the balance doesn't move.
+        Assert.Equal((1000m, -1000m, 1000m), (now.BalanceNow, now.Budget.ExpectedLeft, next.Budget.ExpectedLeft));
+        Assert.Equal((D("2026-12-28"), D("2027-01-01")), (now.CountedElsewhere.Single().Line.Date, next.Lines.Single(line => line.Effect is not null).Date));
+        Assert.True((await spending.LoadAsync()).Items.Single().CountsWhenDue);
+
+        await spending.UndoAsync(undo);
+        now = await ViewAsync();
+        Assert.Equal((2000m, 1), (now.Income, now.Early.Count));
+        await spending.CountInAsync(income.Id, income.Date);
+        now = await ViewAsync();
+        Assert.Equal((2000m, 0, 0), (now.Income, now.Early.Count, now.CountedElsewhere.Count));
+    }
+
+    [Fact]
+    public async Task Income_can_always_count_when_it_was_due_unless_someone_says_otherwise()
+    {
+        await ConnectAsync(Sent("1", "2026-12-28", 2000, "ACME PAYROLL"));
+        var paycheck = await PaycheckAsync(countsWhenDue: true);
+        var (now, next) = (await ViewAsync(), await ViewAsync("2027-01-05"));
+        Assert.Equal((0m, 2000m, 0), (now.Income, next.Income, now.Early.Count));
+
+        var one = next.Lines.Single(line => line.Effect is not null).Transaction!;
+        TransactionForm form = new(one.Id, null, MoneyType.Income, one.Date, null, null, checking, CategoryId: pay, ItemId: paycheck, Scheduled: one.Scheduled);
+        await spending.SaveAsync(form, "sam");
+        Assert.Equal(0, (await ViewAsync()).Income);
+        await spending.SaveAsync(form with { CountsOn = one.Date }, "sam");
+        Assert.Equal(2000, (await ViewAsync()).Income);
+    }
+
+    [Fact]
+    public async Task Something_can_count_in_the_budget_before_the_one_it_was_paid_in()
+    {
+        await ConnectAsync();
+        await spending.SaveAsync(new(null, null, MoneyType.Expense, D("2027-01-02"), 40, checking, null, "Market", groceries, CountsOn: D("2026-12-31")), "sam");
+        var (now, next) = (await ViewAsync(), await ViewAsync("2027-01-05"));
+        Assert.Equal((40m, 0m, D("2026-12-31")), (now.Expenses, next.Expenses, now.Lines.Single().Date));
+        Assert.Equal((960m, 960m), (now.Budget.ExpectedLeft, next.Budget.StartingBalance));
+    }
+
     [Fact]
     public async Task One_time_a_bill_is_due_can_be_changed_or_skipped()
     {

@@ -23,10 +23,11 @@ public record LineForm(string? Name, decimal? Price, bool IsTaxed, int? Category
 /// <param name="TowardId">For money coming in, the expense category it will be spent on.</param>
 /// <param name="Rule">Also save this as a rule.</param>
 /// <param name="ReceiptId">The receipt someone checked it against.</param>
+/// <param name="CountsOn">A day in the budget someone chose for it. Null if nobody has.</param>
 public record TransactionForm(
     int? Id, int? BankId, MoneyType Type, DateOnly? Date, decimal? Amount, int? FromAccountId, int? ToAccountId, string? Payee = null,
     int? CategoryId = null, int? FundId = null, int? ItemId = null, DateOnly? Scheduled = null, string? Notes = null,
-    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NewAmount = null, RuleForm? Rule = null, int? TowardId = null, int? ReceiptId = null);
+    IReadOnlyList<LineForm>? Lines = null, decimal? Tax = null, decimal? NewAmount = null, RuleForm? Rule = null, int? TowardId = null, int? ReceiptId = null, DateOnly? CountsOn = null);
 
 /// <summary>Records and changes spending. Everything it does can be undone with what it returns.</summary>
 public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock clock, BudgetChanges changes)
@@ -72,6 +73,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         transaction.IsByHand = true;
 
         await SettleAsync(db, transaction, form);
+        transaction.CountsOn = form.CountsOn ?? await UsualDayAsync(db, transaction);
         await SetLinesAsync(db, transaction, form);
         if (bank is not null) Matcher.Link(bank, transaction);
         if (form.ReceiptId is { } receiptId && await db.Receipts.FindAsync(receiptId) is { } receipt)
@@ -123,6 +125,26 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         change.Amount = null;
         if (change is { Date: null, Note: null }) item.Changes.Remove(change);
     }
+
+    /// <summary>The day it counts on when nobody chose one. Only some income that comes early has another than its own.</summary>
+    private static async Task<DateOnly?> UsualDayAsync(BudgetDb db, Transaction transaction)
+    {
+        if (transaction is not { RecurringItemId: { } id, Scheduled: { } scheduled, ToAccountId: { } account }) return null;
+        var item = await ItemAsync(db, id);
+        if (!item.CountsWhenDue) return null;
+        var calendar = new BudgetCalendar(await db.Set<BudgetDates>().Where(dates => dates.AccountId == account).ToListAsync());
+        return Occurrences.At(item, calendar, scheduled) is { } due ? calendar.CameEarlyFor(transaction.Date, due.Date)?.Start : null;
+    }
+
+    /// <summary>Puts something in the budget a day is in, without changing when it really moved.</summary>
+    /// <param name="always">Do the same whenever this income comes early.</param>
+    public Task<Undo> CountInAsync(int id, DateOnly day, bool always = false) => ChangeAsync(async (db, undo) =>
+    {
+        var transaction = await FindAsync(db, id);
+        (transaction.CountsOn, transaction.IsByHand) = (day, true);
+        if (always && transaction.RecurringItemId is { } itemId) (await ItemAsync(db, itemId)).CountsWhenDue = true;
+        await undo.SaveAsync(db);
+    });
 
     private static async Task SetLinesAsync(BudgetDb db, Transaction transaction, TransactionForm form)
     {

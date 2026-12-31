@@ -15,7 +15,7 @@ public record AccountForm(
 /// <param name="From">When the amount and schedule start to apply. Null to use them from the item's first day.</param>
 public record ItemForm(
     string Name, ItemKind Kind, decimal? Amount, Schedule Schedule, DateOnly? From, DateOnly? EndsOn,
-    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null);
+    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null, bool? CountsWhenDue = null);
 
 /// <summary>Reads and saves everything on the setup pages.</summary>
 public class SetupStore(IDbContextFactory<BudgetDb> databases)
@@ -273,6 +273,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         if (string.IsNullOrEmpty(payee)) (item.Payee, item.PayeeId) = (null, null);
         else if (!string.Equals(item.Payee?.Name, payee, StringComparison.OrdinalIgnoreCase)) item.Payee = await SpendingStore.PayeeAsync(db, payee);
         item.EndsOn = form.EndsOn;
+        if (form.CountsWhenDue is { } waits) item.CountsWhenDue = waits && form.Kind == ItemKind.Income;
         item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount ?? 0, form.Schedule);
         return item;
     }
