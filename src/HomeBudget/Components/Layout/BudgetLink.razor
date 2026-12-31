@@ -1,0 +1,34 @@
+@* A link to Overview or Spending that keeps the chosen budget. NavLink can't be used, because it compares the whole address, dates and all. *@
+@implements IDisposable
+@inject ChosenBudget Chosen
+@inject NavigationManager Navigation
+
+<a href="@(ToSpending ? Chosen.Spending : Chosen.Overview)" class="@Class @(IsHere ? "active" : "")" aria-current="@(IsHere ? "page" : null)">@ChildContent</a>
+
+@code {
+    /// <summary>Spending instead of Overview.</summary>
+    [Parameter] public bool ToSpending { get; set; }
+
+    /// <summary>Whether it stands out while its page is open.</summary>
+    [Parameter] public bool IsTab { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool IsHere => IsTab && Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/')[0] == (ToSpending ? "spending" : "");
+
+    protected override void OnInitialized()
+    {
+        Chosen.Changed += Refresh;
+        Navigation.LocationChanged += Moved;
+    }
+
+    public void Dispose()
+    {
+        Chosen.Changed -= Refresh;
+        Navigation.LocationChanged -= Moved;
+    }
+
+    private void Moved(object? sender, LocationChangedEventArgs args) => Refresh();
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+}

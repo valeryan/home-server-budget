@@ -18,13 +18,14 @@
                         _ => "Not used yet",
                     }), added @Show.Day(receipt.AddedOn)</span></span>
                 @if (other is null) { <button type="button" class="sec" aria-label="@($"Open the receipt added {Show.Day(receipt.AddedOn)}")" @onclick="() => OnOpen.InvokeAsync(receipt)">@(receipt.State == ReceiptState.Read ? "Check it" : "Open")</button> }
-                else { <a class="sec" href="spending/@other">Open @(Data.Accounts.Find(a => a.Id == other)?.Name)</a> }
+                else { <a class="sec" href="@Chosen.SpendingFor(other.Value)">Open @(Data.Accounts.Find(a => a.Id == other)?.Name)</a> }
             </div>
         }
     </section>
 }
 
 @code {
+    [Inject] private ChosenBudget Chosen { get; set; } = null!;
     [Inject] private Reading Reading { get; set; } = null!;
     [Parameter, EditorRequired] public SpendingData Data { get; set; } = null!;
     [Parameter, EditorRequired] public AccountView View { get; set; } = null!;
