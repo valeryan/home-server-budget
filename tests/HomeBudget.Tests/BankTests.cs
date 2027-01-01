@@ -1208,38 +1208,38 @@ public sealed class BankTests : IDisposable, IDbContextFactory<BudgetDb>
     public async Task A_service_takes_charges_in_order_and_tells_its_extras_by_price()
     {
         time.Now = new(2027, 5, 20, 18, 0, 0, TimeSpan.Zero);
-        await ConnectAsync(Sent("1", "2027-02-20", -60, "FAIRWAY LAWNS"), Sent("2", "2027-04-02", -62, "FAIRWAY LAWNS"),
-            Sent("3", "2027-05-13", -60, "FAIRWAY LAWNS"), Sent("4", "2027-05-13", -118, "FAIRWAY LAWNS"), Sent("5", "2027-05-18", -118, "FAIRWAY LAWNS"));
-        Schedule plan = new() { Repeats = Repeats.Service, First = D("2027-01-01"), Visits = 8, FromMonth = 2, ToMonth = 11 };
-        var lawn = await setup.SaveItemAsync(null, new("Lawn", ItemKind.Bill, 60, plan, null, null, checking, null, utilities, null,
-            Extras: [new(null, "Grub control", 5, 118), new(null, "Aeration", 8, 118), new(null, "Potash", 10, 57)]));
-        await rules.SaveAsync(null, new("Lawn", "fairway lawns", MoneyType.Expense, CategoryId: utilities, RecurringItemId: lawn));
+        await ConnectAsync(Sent("1", "2027-03-20", -75, "ACME LAWN CARE"), Sent("2", "2027-04-22", -78, "ACME LAWN CARE"),
+            Sent("3", "2027-05-11", -75, "ACME LAWN CARE"), Sent("4", "2027-05-11", -95, "ACME LAWN CARE"), Sent("5", "2027-05-17", -95, "ACME LAWN CARE"));
+        Schedule plan = new() { Repeats = Repeats.Service, First = D("2027-01-01"), Visits = 7, FromMonth = 3, ToMonth = 10 };
+        var lawn = await setup.SaveItemAsync(null, new("Lawn", ItemKind.Bill, 75, plan, null, null, checking, null, utilities, null,
+            Extras: [new(null, "Weed control", 5, 95), new(null, "Overseeding", 9, 95), new(null, "Lime", 10, 40)]));
+        await rules.SaveAsync(null, new("Lawn", "acme lawn care", MoneyType.Expense, CategoryId: utilities, RecurringItemId: lawn));
 
         var data = await spending.LoadAsync();
         var item = data.Items.Single();
         string VisitOf(string id) => Occurrences.At(item, null, data.Bank.Single(b => b.ExternalId == id).Transaction!.Scheduled!.Value)!.Visit!;
-        Assert.Equal(["Visit 1 of 8", "Visit 2 of 8", "Visit 3 of 8", "Grub control", "Aeration"], new[] { "1", "2", "3", "4", "5" }.Select(VisitOf));
+        Assert.Equal(["Visit 1 of 7", "Visit 2 of 7", "Visit 3 of 7", "Weed control", "Overseeding"], new[] { "1", "2", "3", "4", "5" }.Select(VisitOf));
         // The plan is in the budget each one was paid in.
-        var view = AccountView.On(data, data.Accounts.Single(a => a.Id == checking), D("2027-05-13"), D("2027-05-20"))!;
-        Assert.Equal((296m, 296m), (view.PlannedSpending, view.Spent));
+        var view = AccountView.On(data, data.Accounts.Single(a => a.Id == checking), D("2027-05-11"), D("2027-05-20"))!;
+        Assert.Equal((265m, 265m), (view.PlannedSpending, view.Spent));
         var next = data.NextDue(item, D("2027-05-20"))!.Value;
         Assert.InRange(next, D("2027-06-10"), D("2027-07-01"));
 
         // Skipping one leaves the estimates to move, and a new price for an extra is only its own.
         var visit = Occurrences.Of(item, null, next, next).Single();
         await spending.PlanAsync(lawn, visit.Scheduled, 0, item.DaySet(visit.Scheduled), null);
-        var potash = Occurrences.Of(item, null, D("2027-10-01"), D("2027-10-31")).Single(one => one.Visit == "Potash");
-        await spending.PlanAsync(lawn, potash.Scheduled, 65, item.DaySet(potash.Scheduled), null, fromNowOn: true);
+        var lime = Occurrences.Of(item, null, D("2027-10-01"), D("2027-10-31")).Single(one => one.Visit == "Lime");
+        await spending.PlanAsync(lawn, lime.Scheduled, 45, item.DaySet(lime.Scheduled), null, fromNowOn: true);
         item = (await spending.LoadAsync()).Items.Single();
         Assert.Equal((0m, null), item.Changes.Select(change => (change.Amount, change.Date)).Single());
-        Assert.Equal((60m, 65m), (item.LatestTerms.Amount, item.Extras.Single(extra => extra.Name == "Potash").Amount));
+        Assert.Equal((75m, 45m), (item.LatestTerms.Amount, item.Extras.Single(extra => extra.Name == "Lime").Amount));
 
         // Extras can be changed and removed later.
-        await setup.SaveItemAsync(lawn, new("Lawn", ItemKind.Bill, 60, plan, item.LatestTerms.From, null, checking, null, utilities, null,
-            Extras: [new(item.Extras.Single(extra => extra.Name == "Potash").Id, "Potash", 9, 70)]));
-        Assert.Equal([("Potash", 9, 70m)], (await spending.LoadAsync()).Items.Single().Extras.Select(extra => (extra.Name, extra.Month, extra.Amount)));
-        await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(lawn, new("Lawn", ItemKind.Bill, 60, plan with { Visits = 0 }, null, null, checking, null, utilities, null)));
-        await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(lawn, new("Lawn", ItemKind.Bill, 60, plan, null, null, checking, null, utilities, null, Extras: [new(null, "Snow", 12, 50)])));
+        await setup.SaveItemAsync(lawn, new("Lawn", ItemKind.Bill, 75, plan, item.LatestTerms.From, null, checking, null, utilities, null,
+            Extras: [new(item.Extras.Single(extra => extra.Name == "Lime").Id, "Lime", 8, 50)]));
+        Assert.Equal([("Lime", 8, 50m)], (await spending.LoadAsync()).Items.Single().Extras.Select(extra => (extra.Name, extra.Month, extra.Amount)));
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(lawn, new("Lawn", ItemKind.Bill, 75, plan with { Visits = 0 }, null, null, checking, null, utilities, null)));
+        await Assert.ThrowsAsync<SetupProblem>(() => setup.SaveItemAsync(lawn, new("Lawn", ItemKind.Bill, 75, plan, null, null, checking, null, utilities, null, Extras: [new(null, "Snow", 12, 50)])));
 
         var other = await setup.SaveItemAsync(null, new("Pool", ItemKind.Bill, 60, plan, null, null, checking, null, utilities, null, Extras: [new(null, "Opening", 4, 200)]));
         await setup.DeleteItemAsync(other);
