@@ -16,7 +16,10 @@ public record AccountForm(
 /// <param name="From">When the amount and schedule start to apply. Null to use them from the item's first day.</param>
 public record ItemForm(
     string Name, ItemKind Kind, decimal? Amount, Schedule Schedule, DateOnly? From, DateOnly? EndsOn,
-    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null, bool KeepsPayee = false, bool? CountsWhenDue = null);
+    int? FromAccountId, int? ToAccountId, int? CategoryId, string? Payee, IReadOnlyList<int>? MoreCategories = null, bool KeepsPayee = false, bool? CountsWhenDue = null, IReadOnlyList<ExtraForm>? Extras = null);
+
+/// <summary>Something a service does once a season. A null id adds one.</summary>
+public record ExtraForm(int? Id, string? Name, int Month, decimal? Amount);
 
 /// <summary>Reads and saves everything on the setup pages.</summary>
 public class SetupStore(IDbContextFactory<BudgetDb> databases)
@@ -213,7 +216,7 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
     // Recurring items
 
     public Task<List<RecurringItem>> ItemsAsync() => ReadAsync(db => db.RecurringItems
-        .Include(i => i.Terms).Include(i => i.Changes).Include(i => i.MoreCategories).ThenInclude(more => more.Category)
+        .Include(i => i.Terms).Include(i => i.Changes).Include(i => i.Extras).Include(i => i.MoreCategories).ThenInclude(more => more.Category)
         .Include(i => i.FromAccount).Include(i => i.ToAccount).Include(i => i.Category).Include(i => i.Payee)
         .OrderBy(i => i.Name).AsSplitQuery().ToListAsync());
 
@@ -250,13 +253,14 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         }
 
         if (form.Schedule.Repeats == Repeats.NoSchedule && form.Kind != ItemKind.Income) throw new SetupProblem("Choose how often it comes.");
+        if (form.Schedule.Repeats == Repeats.Service && form.Kind != ItemKind.Bill) throw new SetupProblem("Only an expense can be charged by the visit.");
         if (form.Schedule.Repeats == Repeats.EveryBudget &&
             !await db.Accounts.AnyAsync(a => (a.Id == from || a.Id == to) && a.Use == AccountUse.Budgeted))
             throw new SetupProblem("\"Every budget\" needs an account with a budget. Choose another schedule, or budget the account first.");
 
         var item = id is null
             ? db.RecurringItems.Add(new RecurringItem { Name = name, Kind = form.Kind }).Entity
-            : await db.RecurringItems.Include(i => i.Terms).Include(i => i.MoreCategories).Include(i => i.Payee).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
+            : await db.RecurringItems.Include(i => i.Terms).Include(i => i.Extras).Include(i => i.MoreCategories).Include(i => i.Payee).SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
         if (item.Kind != form.Kind) throw new SetupProblem("An item can't change type. End this one and add another.");
 
         item.Name = name;
@@ -278,9 +282,25 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
         }
         item.EndsOn = form.EndsOn;
         if (form.CountsWhenDue is { } waits) item.CountsWhenDue = waits && form.Kind == ItemKind.Income;
+        if (form.Extras is { } extras) PutExtras(item, form.Schedule.Repeats == Repeats.Service ? extras : [], form.Schedule);
         item.ChangeTerms(form.From ?? form.Schedule.First, form.Amount ?? 0, form.Schedule);
         return item;
     }
+
+    private static void PutExtras(RecurringItem item, IReadOnlyList<ExtraForm> extras, Schedule plan)
+    {
+        item.Extras.RemoveAll(had => !extras.Any(extra => extra.Id == had.Id));
+        foreach (var form in extras)
+        {
+            var name = Clean(form.Name ?? "");
+            if (form.Amount is not (> 0 and var amount)) throw new SetupProblem($"Enter a price above zero for {name}.");
+            if (!IsInSeason(plan, form.Month)) throw new SetupProblem($"{name} is outside the season. Choose a month in it.");
+            if (item.Extras.Find(had => had.Id == form.Id && form.Id is not null) is { } extra) (extra.Name, extra.Month, extra.Amount) = (name, form.Month, amount);
+            else item.Extras.Add(new() { Name = name, Month = form.Month, Amount = amount });
+        }
+    }
+
+    public static bool IsInSeason(Schedule plan, int month) => plan is { FromMonth: { } from, ToMonth: { } to } && (from <= to ? month >= from && month <= to : month >= from || month <= to);
 
     /// <summary>Income and expenses each have their own categories.</summary>
     public static async Task CheckCategoryAsync(BudgetDb db, int? id, bool isIncome)
@@ -301,6 +321,13 @@ public class SetupStore(IDbContextFactory<BudgetDb> databases)
 
     private static void CheckSchedule(Schedule schedule)
     {
+        if (schedule.Repeats == Repeats.Service)
+        {
+            if (schedule is not { FromMonth: >= 1 and <= 12, ToMonth: >= 1 and <= 12 }) throw new SetupProblem("Choose the first and last month of the season.");
+            var season = Service.Seasons(schedule, new(2027, 1, 1), new(2028, 1, 1)).First();
+            // Any closer and it's something that comes every week.
+            if (schedule.Visits is not >= 1 || (season.End.DayNumber - season.Start.DayNumber + 1) / schedule.Visits < 7) throw new SetupProblem("Enter how many visits there are in the season, at most one a week.");
+        }
         if (schedule.Repeats != Repeats.TwiceAMonth) return;
         var first = schedule.OnLastDay ? 31 : schedule.First.Day;
         // Closer together, both could land on the last day of February.

@@ -91,7 +91,7 @@
     [Parameter] public bool Into { get; set; }
     [Parameter] public EventCallback OnChange { get; set; }
 
-    private IEnumerable<Repeats> Choices => Enum.GetValues<Repeats>().Where(repeats => (repeats != Repeats.EveryBudget || Draft.IsTransfer) && (Into || repeats != Repeats.NoSchedule));
+    private IEnumerable<Repeats> Choices => Enum.GetValues<Repeats>().Where(repeats => repeats != Repeats.Service && (repeats != Repeats.EveryBudget || Draft.IsTransfer) && (Into || repeats != Repeats.NoSchedule));
 
     private string? From => Draft.Finding.Pattern is var pattern && pattern.IsMoneyIn ? Draft.Finding.Suggestion.Other?.Name : Data.Accounts.Find(one => one.Id == Draft.AccountId)?.Name;
     private IEnumerable<Account> Payers => Draft.Finding.Pattern.IsMoneyIn ? [] : Accounts.Where(one => one.Id != Draft.Finding.Suggestion.Other?.Id);

@@ -878,6 +878,9 @@ namespace HomeBudget.Data.Migrations
                             b1.Property<DateOnly>("First")
                                 .HasColumnType("TEXT");
 
+                            b1.Property<int?>("FromMonth")
+                                .HasColumnType("INTEGER");
+
                             b1.Property<bool>("OnLastDay")
                                 .HasColumnType("INTEGER");
 
@@ -886,6 +889,12 @@ namespace HomeBudget.Data.Migrations
                                 .HasColumnType("TEXT");
 
                             b1.Property<int?>("SecondDay")
+                                .HasColumnType("INTEGER");
+
+                            b1.Property<int?>("ToMonth")
+                                .HasColumnType("INTEGER");
+
+                            b1.Property<int?>("Visits")
                                 .HasColumnType("INTEGER");
                         });
 
@@ -968,6 +977,33 @@ namespace HomeBudget.Data.Migrations
                     b.HasIndex("TowardCategoryId");
 
                     b.ToTable("Rules");
+                });
+
+            modelBuilder.Entity("HomeBudget.Data.ServiceExtra", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Amount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Month")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RecurringItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecurringItemId");
+
+                    b.ToTable("ServiceExtra");
                 });
 
             modelBuilder.Entity("HomeBudget.Data.SplitLine", b =>
@@ -1465,6 +1501,15 @@ namespace HomeBudget.Data.Migrations
                     b.Navigation("TowardCategory");
                 });
 
+            modelBuilder.Entity("HomeBudget.Data.ServiceExtra", b =>
+                {
+                    b.HasOne("HomeBudget.Data.RecurringItem", null)
+                        .WithMany("Extras")
+                        .HasForeignKey("RecurringItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("HomeBudget.Data.SplitLine", b =>
                 {
                     b.HasOne("HomeBudget.Data.Category", "Category")
@@ -1589,6 +1634,8 @@ namespace HomeBudget.Data.Migrations
             modelBuilder.Entity("HomeBudget.Data.RecurringItem", b =>
                 {
                     b.Navigation("Changes");
+
+                    b.Navigation("Extras");
 
                     b.Navigation("MoreCategories");
 

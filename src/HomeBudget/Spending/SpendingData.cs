@@ -51,12 +51,12 @@ public class SpendingData
         await db.BankAccounts.LoadAsync();
         await db.Balances.LoadAsync();
         await db.InvestmentPlans.Include(plan => plan.Loans).LoadAsync();
-        return new SpendingData
+        var data = new SpendingData
         {
             Accounts = await db.Accounts.OrderBy(a => a.Name).ToListAsync(),
             Payees = await db.Payees.OrderBy(p => p.Name).ToListAsync(),
             Categories = await db.Categories.OrderBy(c => c.Name).ToListAsync(),
-            Items = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).Include(i => i.MoreCategories).AsSplitQuery().OrderBy(i => i.Name).ToListAsync(),
+            Items = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).Include(i => i.MoreCategories).Include(i => i.Extras).AsSplitQuery().OrderBy(i => i.Name).ToListAsync(),
             Rules = await db.Rules.OrderBy(r => r.Priority).ThenBy(r => r.Id).ToListAsync(),
             Transactions = await db.Transactions.Include(t => t.Lines).AsSplitQuery().ToListAsync(),
             Bank = await db.BankTransactions.OrderBy(b => b.Date).ThenBy(b => b.Id).ToListAsync(),
@@ -65,6 +65,15 @@ public class SpendingData
             Answers = await db.PatternAnswers.ToDictionaryAsync(answer => answer.Key, answer => answer.Kind),
             Connections = await db.BankConnections.OrderBy(c => c.Id).ToListAsync(),
         };
+        data.Items.ForEach(data.Place);
+        return data;
+    }
+
+    /// <summary>Works out when a service's visits are expected, which depends on what was charged.</summary>
+    public void Place(RecurringItem item)
+    {
+        if (item.Terms.Exists(terms => terms.Schedule.Repeats == Repeats.Service) && Accounts.Find(a => a.Id == item.FromAccountId) is { } account)
+            item.Places = Service.Place(item, Transactions, account.BalanceDate);
     }
 
     /// <summary>Whether someone has to say what a bank transaction was. History from before the first budget doesn't count.</summary>
@@ -136,9 +145,20 @@ public class SpendingData
 
     /// <summary>The time a payment on a day was for: the nearest one still open, close enough that it can't be another one.</summary>
     /// <param name="except">A time that is about to be recorded.</param>
-    public Occurrence? OpenNear(RecurringItem item, DateOnly day, DateOnly? except = null)
+    /// <param name="amount">What was paid, which can tell an extra from a regular visit.</param>
+    public Occurrence? OpenNear(RecurringItem item, DateOnly day, DateOnly? except = null, decimal? amount = null)
     {
-        var repeats = item.TermsOn(day).Schedule.Repeats;
+        var schedule = item.TermsOn(day).Schedule;
+        var repeats = schedule.Repeats;
+        if (repeats == Repeats.Service)
+        {
+            if (Service.SeasonFor(schedule, day) is not { } season) return null;
+            // Visits are charged in order, so it's the first one still open, however far off the estimate was.
+            var open = Open(item, day, 400).Where(occurrence => season.Contains(occurrence.Scheduled) && occurrence.Scheduled != except).ToList();
+            var regular = open.Where(occurrence => item.ExtraOn(occurrence.Scheduled) is null).MinBy(occurrence => occurrence.Scheduled);
+            var extra = open.Where(occurrence => occurrence.Amount == amount && item.ExtraOn(occurrence.Scheduled) is not null).MinBy(occurrence => Apart(occurrence.Date, day));
+            return regular?.Amount == amount ? regular : extra ?? regular;
+        }
         if (repeats == Repeats.EveryBudget)
         {
             // Any day of the budget is as good as another, so the nearest date says nothing.

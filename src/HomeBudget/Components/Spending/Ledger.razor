@@ -40,7 +40,7 @@
                     }
                 </button>
                 <span class="hp mut">@line.Category</span>
-                <span class="hp sm @(line.State == LineState.ToRecord && line.Due!.Date <= View.Today ? "amb" : "mut")">@(line.Due is null ? "" : $"Due {Show.Day(line.Due.Date)}")</span>
+                <span class="hp sm @(line.State == LineState.ToRecord && Show.IsLate(line.Due!, View.Today) ? "amb" : "mut")">@(line.Due is null || line.Due.Visit is not null && line.Effect is not null ? "" : $"{(line.Due.Visit is null ? "Due" : "About")} {Show.Day(line.Due.Date)}")</span>
                 <span class="r mut hp">@(line.Due is null ? "" : Show.Money(line.Due.Amount))</span>
                 <span class="r">
                     @if (line.Effect is { } effect)

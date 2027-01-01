@@ -68,8 +68,8 @@ else if (data is not null && view is not null)
             {
                 <div class="lr">
                     <span class="ico"><Icon Name="@(line.Line!.Item.Kind switch { ItemKind.Income => "banknote", ItemKind.Transfer => line.Line.Item.IsPayment ? "credit-card" : "arrow-left-right", _ => "receipt" })" /></span>
-                    <span class="grow"><b>@line.Name</b><span class="sm @(line.Due!.Date <= view.Today ? "amb" : "mut")">@Show.Due(line.Due.Date, view.Today)</span></span>
-                    <span class="am">@(line.Line.Item.ToAccountId == view.Account.Id ? "+" : "")@Show.Money(line.Due.Amount)</span>
+                    <span class="grow"><b>@line.Name</b><span class="sm @(Show.IsLate(line.Due!, view.Today) ? "amb" : "mut")">@Show.Due(line.Due!, view.Today)</span></span>
+                    <span class="am">@(line.Line.Item.ToAccountId == view.Account.Id ? "+" : "")@Show.Money(line.Due!.Amount)</span>
                     <button type="button" class="sec" aria-label="Record @line.Name" @onclick="() => panel!.Open(line)">Record</button>
                 </div>
             }

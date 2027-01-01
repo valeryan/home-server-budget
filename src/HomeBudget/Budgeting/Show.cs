@@ -52,6 +52,15 @@ public static class Show
     public static string Due(DateOnly due, DateOnly today) =>
         due == today ? "Due today" : due == today.AddDays(1) ? "Due tomorrow" : due < today ? $"Was due {Day(due)}" : $"Due {Day(due)}";
 
+    /// <summary>When something is due. A visit's day is only an estimate, so it's never late.</summary>
+    public static string Due(Occurrence one, DateOnly today) => one.Visit is null ? Due(one.Date, today) : $"{one.Visit}, {(one.Date <= today ? "any day now" : $"around {Day(one.Date)}")}";
+
+    public static bool IsLate(Occurrence one, DateOnly today) => one.Visit is null && one.Date <= today;
+
+    /// <summary>What a side panel says about one time an item is due.</summary>
+    public static string DueLine(RecurringItem item, DateOnly scheduled, DateOnly date, string? visit) =>
+        visit is null ? $"Due {Day(date)}. {Schedule(item.TermsOn(scheduled).Schedule)}." : $"{visit}, expected around {Day(date)}.";
+
     /// <summary>A number of months, such as "1 year, 4 months".</summary>
     public static string Months(int months)
     {
@@ -119,6 +128,7 @@ public static class Show
         Repeats.EverySixMonths => "Every 6 months",
         Repeats.Yearly => "Every year",
         Repeats.NoSchedule => "No set schedule",
+        Repeats.Service => "By the visit, part of the year",
         _ => repeats.ToString(),
     };
 
@@ -171,8 +181,13 @@ public static class Show
         Repeats.EveryThreeMonths => $"The {DayOfMonth(schedule)}, every 3 months",
         Repeats.EverySixMonths => $"The {DayOfMonth(schedule)}, every 6 months",
         Repeats.Yearly => $"Every year on {(schedule.OnLastDay ? $"the last day of {schedule.First:MMMM}" : Day(schedule.First))}",
+        Repeats.Service => $"{(schedule.Visits == 1 ? "1 visit" : $"{schedule.Visits} visits")}, {Season(schedule)}",
         _ => Label(schedule.Repeats),
     };
+
+    private static string Season(Schedule schedule) => $"{Month(schedule.FromMonth ?? 1)}{(schedule.FromMonth == schedule.ToMonth ? "" : $" to {Month(schedule.ToMonth ?? 12)}")}";
+
+    public static string Month(int month) => CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(month);
 
     private static string DayOfMonth(Schedule schedule) => Ordinal(schedule.OnLastDay ? 31 : schedule.First.Day);
 

@@ -111,7 +111,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
             return;
         }
 
-        var item = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().SingleOrDefaultAsync(i => i.Id == itemId) ?? throw Gone();
+        var item = await db.RecurringItems.Include(i => i.Terms).Include(i => i.Changes).Include(i => i.Extras).AsSplitQuery().SingleOrDefaultAsync(i => i.Id == itemId) ?? throw Gone();
         if (item.Kind == ItemKind.SpendingFund || form.Scheduled is not { } scheduled) throw new SetupProblem("Choose which time it was for.");
         if (!item.TakesFrom(transaction.FromAccountId, transaction.ToAccountId))
             throw new SetupProblem($"{item.Name} is on another account. Choose something on this one, or change the accounts.");
@@ -120,7 +120,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         (transaction.RecurringItemId, transaction.Scheduled) = (itemId, scheduled);
         if (form.NewAmount is not (> 0 and var now)) return;
         item.ChangeAmount(scheduled, now);
-        foreach (var later in item.Terms.Where(terms => terms.From > scheduled)) later.Amount = now;
+        if (item.ExtraOn(scheduled) is null) foreach (var later in item.Terms.Where(terms => terms.From > scheduled)) later.Amount = now;
         if (item.Changes.Find(c => c.Scheduled == scheduled) is not { Amount: not null } change) return;
         change.Amount = null;
         if (change is { Date: null, Note: null }) item.Changes.Remove(change);
@@ -283,7 +283,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
             var item = await ItemAsync(db, itemId);
             var change = item.ChangeFor(scheduled);
             if (fromNowOn) item.ChangeAmount(scheduled, amount);
-            change.Amount = fromNowOn || item.TermsOn(scheduled).Amount == amount ? null : amount;
+            change.Amount = fromNowOn || item.UsualAmount(scheduled) == amount ? null : amount;
             change.Date = date == scheduled ? null : date;
             change.Note = Notes(note);
             if (change is { Amount: null, Date: null, Note: null }) item.Changes.Remove(change);
@@ -353,7 +353,7 @@ public class SpendingStore(IDbContextFactory<BudgetDb> databases, HomeClock cloc
         .Include(t => t.BankTransactions).ThenInclude(b => b.Rule).AsSplitQuery().SingleOrDefaultAsync(t => t.Id == id) ?? throw Gone();
 
     private static async Task<RecurringItem> ItemAsync(BudgetDb db, int id) => await db.RecurringItems
-        .Include(i => i.Terms).Include(i => i.Changes).AsSplitQuery().SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
+        .Include(i => i.Terms).Include(i => i.Changes).Include(i => i.Extras).AsSplitQuery().SingleOrDefaultAsync(i => i.Id == id) ?? throw Gone();
 
     private static string? Notes(string? text) => string.IsNullOrWhiteSpace(text) ? null
         : text.Trim() is { Length: <= 1000 } clean ? clean : throw new SetupProblem("That note is too long. Use 1000 characters or fewer.");

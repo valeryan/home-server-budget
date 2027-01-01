@@ -16,9 +16,12 @@ public record PerMonth(int CategoryId, int Count, decimal Amount)
         Repeats.EveryThreeMonths => 4,
         Repeats.EverySixMonths => 2,
         Repeats.Yearly => 1,
-        Repeats.NoSchedule => 0,
+        Repeats.NoSchedule or Repeats.Service => 0,
         _ => length switch { BudgetLength.OneWeek => 52, BudgetLength.TwoWeeks => 26, BudgetLength.FourWeeks => 13, BudgetLength.TwiceAMonth => 24, _ => 12 },
     };
+
+    public static decimal Of(RecurringItem item, BudgetLength length) => item.LatestTerms is { Schedule: { Repeats: Repeats.Service } plan } terms
+        ? (terms.Amount * (plan.Visits ?? 0) + item.Extras.Sum(extra => extra.Amount)) / 12 : Of(item.LatestTerms.Amount, item.LatestTerms.Schedule.Repeats, length);
 
     /// <summary>One for each category, the largest first.</summary>
     public static List<PerMonth> ByCategory(IEnumerable<(int CategoryId, decimal Amount)> expenses) =>

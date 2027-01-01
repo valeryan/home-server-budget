@@ -61,11 +61,12 @@
         return left == 0 ? "All done" : $"{left} of {lines.Count} still to {kind switch { ItemKind.Income => "come in", _ => "pay" }}";
     }
 
-    private bool IsLate(BudgetLine line) => line.Item.Kind != ItemKind.SpendingFund && line.Actual is null && line.Planned > 0 && line.Date <= View.Today;
+    private bool IsLate(BudgetLine line) => line.Item.Kind != ItemKind.SpendingFund && line.Actual is null && line is { Planned: > 0, Visit: null } && line.Date <= View.Today;
 
     private string Status(BudgetLine line)
     {
         if (line.Item.Kind == ItemKind.SpendingFund) return $"{(line.Actual > line.Planned ? $"{Show.Money(line.Actual.Value - line.Planned)} over" : $"{Show.Money(line.Remaining)} left")}";
+        if (line.Visit is { } visit && (line.Actual is not null || line.Planned > 0)) return line.Actual is not null ? $"{visit}, paid" : Show.Due(new Occurrence(line.Item, line.Scheduled, line.Date, line.Planned, null) { Visit = visit }, View.Today);
         if (line.Actual is not null) return line.Item.Kind switch { ItemKind.Income => "Received", ItemKind.Transfer when !line.Item.IsPayment => "Moved", _ => "Paid" };
         if (line.Planned == 0) return "Skipped this time";
         return line.Date == View.Today ? "Due today" : line.Date < View.Today ? $"Was due {Show.Day(line.Date)}" : $"Due {Show.Day(line.Date)}";

@@ -19,7 +19,7 @@ else if (loaded)
         }
         <div class="two">
             <div class="fd"><label for="name">Name</label><input id="name" class="in" maxlength="100" @bind="name" /></div>
-            <div class="fd"><label for="amount">@(kind == ItemKind.SpendingFund ? "Set aside" : repeats == Repeats.NoSchedule ? "Usual amount (optional)" : "Amount")</label><MoneyInput Id="amount" @bind-Value="amount" /></div>
+            <div class="fd"><label for="amount">@(kind == ItemKind.SpendingFund ? "Set aside" : repeats == Repeats.NoSchedule ? "Usual amount (optional)" : IsService ? "Price of a visit" : "Amount")</label><MoneyInput Id="amount" @bind-Value="amount" /></div>
         </div>
 
         <div class="two">
@@ -69,13 +69,14 @@ else if (loaded)
                 <div class="fd">
                     <label for="repeats">How often</label>
                     <select id="repeats" class="in" @bind="repeats">
-                        @foreach (var choice in Enum.GetValues<Repeats>().Where(one => one != Repeats.NoSchedule || kind == ItemKind.Income))
+                        @foreach (var choice in Enum.GetValues<Repeats>().Where(one => one switch { Repeats.NoSchedule => kind == ItemKind.Income, Repeats.Service => kind == ItemKind.Bill, _ => true }))
                         {
                             <option value="@choice">@Show.Label(choice)</option>
                         }
                     </select>
                 </div>
-                @if (repeats != Repeats.NoSchedule) { <div class="fd"><label for="first">@(repeats == Repeats.EveryBudget ? "Starting" : item is null ? "Next date" : "First date")</label><input id="first" class="in" type="date" @bind="first" /></div> }
+                @if (IsService) { <div class="fd"><label for="visits">Visits in a season</label><input id="visits" class="in num" type="number" min="1" max="52" @bind="visits" /></div> }
+                @if (repeats != Repeats.NoSchedule && !(IsService && item is not null)) { <div class="fd"><label for="first">@(IsService ? "Count visits from" : repeats == Repeats.EveryBudget ? "Starting" : item is null ? "Next date" : "First date")</label><input id="first" class="in" type="date" @bind="first" /></div> }
                 @if (repeats == Repeats.TwiceAMonth)
                 {
                     <div class="fd">
@@ -89,6 +90,14 @@ else if (loaded)
                     </div>
                 }
             </div>
+            @if (IsService)
+            {
+                <div class="two">
+                    <div class="fd"><label for="from-month">Season starts in</label><select id="from-month" class="in" @bind="fromMonth">@MonthOptions(Enumerable.Range(1, 12))</select></div>
+                    <div class="fd"><label for="to-month">Season ends in</label><select id="to-month" class="in" @bind="toMonth">@MonthOptions(Enumerable.Range(1, 12))</select></div>
+                </div>
+                <p class="sm mut">The days are estimates. After each charge, the visits that are left spread over the rest of the season.</p>
+            }
             @if (CanBeLastDay)
             {
                 <label class="ck"><input type="checkbox" @bind="onLastDay" />Always the last day of the month</label>
@@ -100,9 +109,28 @@ else if (loaded)
             @if (repeats == Repeats.NoSchedule) { <p class="sm">It counts when it arrives, and never before.</p> }
             @if (upcoming.Length > 0)
             {
-                <p class="sm">Next: @string.Join(", ", upcoming)</p>
+                <p class="sm">@(IsService ? "Next, about" : "Next"): @string.Join(", ", upcoming)</p>
             }
         </fieldset>
+
+        @if (IsService)
+        {
+            <fieldset>
+                <legend>Extras once a season (optional)</legend>
+                <p class="sm">Treatments with their own price, such as aeration.</p>
+                @foreach (var extra in extras)
+                {
+                    <div class="xt" @key="extra">
+                        <input class="in" aria-label="What the extra is" placeholder="What it is" maxlength="100" @bind="extra.Name" />
+                        <select class="in" aria-label="About when" @bind="extra.Month">@MonthOptions(Enumerable.Range(1, 12).Where(month => month == extra.Month || SetupStore.IsInSeason(Draft, month)))</select>
+                        <MoneyInput Label="Its price" @bind-Value="extra.Amount" />
+                        <button type="button" class="ib" aria-label="@($"Remove {(string.IsNullOrWhiteSpace(extra.Name) ? "this extra" : extra.Name)}")" @onclick="() => extras.Remove(extra)"><Icon Name="x" /></button>
+                    </div>
+                }
+                <div><button type="button" class="lnk" @onclick="() => extras.Add(new() { Month = fromMonth })"><Icon Name="plus" />Add an extra</button></div>
+                @if (amount is { } price && visits > 0) { <p>Comes to <b>@Show.Money(price * visits.Value + extras.Sum(extra => extra.Amount ?? 0))</b> a season.</p> }
+            </fieldset>
+        }
 
         @if (item is not null && TermsChanged)
         {
@@ -150,6 +178,7 @@ else if (loaded)
     /// <summary>It was saved or deleted. Has a few words about it.</summary>
     [Parameter] public EventCallback<string> OnDone { get; set; }
 
+    [Inject] private SpendingStore Spending { get; set; } = null!;
     [Inject] private BudgetChanges Changes { get; set; } = null!;
 
     private bool loaded, missing;
@@ -185,14 +214,38 @@ else if (loaded)
         _ => "Recurring expense: paid each time it's due, such as rent",
     };
 
-    private bool CanBeLastDay => repeats >= Repeats.TwiceAMonth && first.Day < 31 && first.AddDays(1).Day == 1;
+    /// <summary>An extra as someone is typing it.</summary>
+    private sealed class ExtraDraft
+    {
+        public int? Id { get; init; }
+        public string? Name { get; set; }
+        public int Month { get; set; }
+        public decimal? Amount { get; set; }
+    }
+
+    private List<ExtraDraft> extras = [];
+    private int? visits = 8;
+    private int fromMonth = 3, toMonth = 11;
+
+    private bool IsService => repeats == Repeats.Service;
+
+    private static RenderFragment MonthOptions(IEnumerable<int> months) => __builder =>
+    {
+        foreach (var month in months) { <option value="@month">@Show.Month(month)</option> }
+    };
+
+    private bool CanBeLastDay => !IsService && repeats >= Repeats.TwiceAMonth && first.Day < 31 && first.AddDays(1).Day == 1;
 
     private bool CanComeEarly => kind == ItemKind.Income && repeats is not (Repeats.EveryBudget or Repeats.NoSchedule);
 
     private Schedule Draft => new()
     {
         Repeats = repeats,
-        First = first,
+        // A service that's saved already keeps counting from where it did.
+        First = IsService && saved is not null ? saved.Schedule.Repeats == Repeats.Service ? saved.Schedule.First : since : first,
+        Visits = IsService ? visits : null,
+        FromMonth = IsService ? fromMonth : null,
+        ToMonth = IsService ? toMonth : null,
         OnLastDay = CanBeLastDay && onLastDay,
         SecondDay = repeats == Repeats.TwiceAMonth ? secondDay : null,
     };
@@ -200,8 +253,13 @@ else if (loaded)
     private bool TermsChanged => saved is not null && (amount != saved.Amount || Draft != saved.Schedule);
 
     /// <summary>The next few dates, so a schedule can be checked before it's saved.</summary>
-    private string[] upcoming => repeats is Repeats.EveryBudget or Repeats.NoSchedule || first == default ? [] :
-        Draft.Between(Clock.Today, endsOn ?? Clock.Today.AddYears(4)).Take(4).Select(day => day.Year == Clock.Today.Year ? Show.Day(day) : Show.FullDay(day)).ToArray();
+    private string[] upcoming => repeats is Repeats.EveryBudget or Repeats.NoSchedule || first == default || IsService && !(visits is > 0 and <= 52) ? [] :
+        ExpectedDays.Take(4).Select(day => day.Year == Clock.Today.Year ? Show.Day(day) : Show.FullDay(day)).ToArray();
+
+    /// <summary>For a service that's saved, the estimates that go by what was charged.</summary>
+    private IEnumerable<DateOnly> ExpectedDays => IsService && !TermsChanged && expected.Count > 0 ? expected : Draft.Between(Clock.Today, endsOn ?? Clock.Today.AddYears(4));
+
+    private List<DateOnly> expected = [];
 
     private int? shown;
 
@@ -221,7 +279,7 @@ else if (loaded)
         var items = await Store.ItemsAsync();
         item = items.Find(i => i.Id == Id);
         planned = PerMonth.ByCategory(items.Where(i => i is { Kind: ItemKind.Bill, CategoryId: not null } && (i.EndsOn is null || i.EndsOn >= Clock.Today))
-            .Select(i => (i.CategoryId!.Value, PerMonth.Of(i.LatestTerms.Amount, i.LatestTerms.Schedule.Repeats, accounts.Find(a => a.Id == i.FromAccountId)?.LengthNow ?? BudgetLength.OneMonth))));
+            .Select(i => (i.CategoryId!.Value, PerMonth.Of(i, accounts.Find(a => a.Id == i.FromAccountId)?.LengthNow ?? BudgetLength.OneMonth))));
         missing = Id is not null && item is null;
         since = Clock.Today;
         if (item is not null)
@@ -236,6 +294,14 @@ else if (loaded)
             (repeats, first, onLastDay) = (saved.Schedule.Repeats, saved.Schedule.First, saved.Schedule.OnLastDay);
             secondDay = saved.Schedule.SecondDay ?? 15;
             countsWhenDue = item.CountsWhenDue;
+            extras = [.. item.Extras.OrderBy(extra => extra.Id).Select(extra => new ExtraDraft { Id = extra.Id, Name = extra.Name, Month = extra.Month, Amount = extra.Amount })];
+            if (saved.Schedule is { Visits: { } count, FromMonth: { } start, ToMonth: { } end })
+            {
+                (visits, fromMonth, toMonth) = (count, start, end);
+                var data = await Spending.LoadAsync();
+                if (data.Items.Find(i => i.Id == Id) is { } known)
+                    expected = [.. Occurrences.Of(known, null, Clock.Today, Clock.Today.AddYears(1)).Where(due => due.Amount > 0 && known.ExtraOn(due.Scheduled) is null && !data.IsSettled(known, due.Scheduled)).Select(due => due.Date)];
+            }
         }
         else if (!loaded)
         {
@@ -268,7 +334,7 @@ else if (loaded)
         categoryId = kind == ItemKind.Income ? categories.Find(c => c is { IsIncome: true, IsRetired: false, Name: "Paycheck" })?.Id : null;
         if (kind == ItemKind.Transfer) toId = null;
         else if (toId is null) toId = fromId;
-        repeats = kind == ItemKind.SpendingFund ? Repeats.EveryBudget : repeats is Repeats.EveryBudget or Repeats.NoSchedule ? Repeats.Monthly : repeats;
+        repeats = kind == ItemKind.SpendingFund ? Repeats.EveryBudget : repeats is Repeats.EveryBudget or Repeats.NoSchedule || IsService && kind != ItemKind.Bill ? Repeats.Monthly : repeats;
     }
 
     private RenderFragment AccountPicker(string id, int? value, Action<int?> pick) => __builder =>
@@ -286,7 +352,8 @@ else if (loaded)
     {
         // Moving nothing but the name or category leaves the amount and schedule exactly as they are.
         var from = saved is null ? (DateOnly?)null : TermsChanged ? since : saved.From;
-        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)], (payee?.Trim() ?? "") == (item?.Payee?.Name ?? ""), CanComeEarly && countsWhenDue);
+        var form = new ItemForm(name ?? "", kind, amount, Draft, from, endsOn, fromId, toId, kind == ItemKind.SpendingFund ? covered.Cast<int?>().FirstOrDefault() : categoryId, payee, [.. covered.Skip(1)], (payee?.Trim() ?? "") == (item?.Payee?.Name ?? ""), CanComeEarly && countsWhenDue,
+            IsService ? [.. extras.Select(extra => new ExtraForm(extra.Id, extra.Name, extra.Month, extra.Amount))] : []);
         if (!await TryAsync(() => Store.SaveItemAsync(Id, form), "Saved.")) return;
         Changes.Announce();
         await OnDone.InvokeAsync(item is null ? $"Added {form.Name.Trim()}." : "Saved.");

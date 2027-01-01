@@ -144,7 +144,7 @@
                         @if (funds.Count > 0) { <optgroup label="@(isRefund ? "Give it back to a spending fund" : IsIncome ? "Put it into a spending fund" : IsTransfer ? "Take it out of a spending fund" : "Spending funds")">@foreach (var fund in funds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
                         @if (intoFunds.Count > 0) { <optgroup label="Add it to a spending fund">@foreach (var fund in intoFunds) { <option value="l@(fund.Id)">@fund.Name</option> }</optgroup> }
                         @if (aims.Count > 0) { <optgroup label="Set it aside for an expense category">@foreach (var aim in aims) { <option value="c@(aim.Id)">@aim.Name</option> }</optgroup> }
-                        @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @Show.Money(one.Amount), due @Show.Day(one.Date)@(IsElsewhere(one) ? $", planned from {one.Item.FromAccount?.Name}" : "")</option> }</optgroup> }
+                        @if (due.Count > 0) { <optgroup label="Due around then">@foreach (var one in due) { <option value="@Key(one)">@one.Item.Name, @(one.Visit is null ? "" : $"{one.Visit}, ")@Show.Money(one.Amount), @(one.Visit is null ? "due" : "around") @Show.Day(one.Date)@(IsElsewhere(one) ? $", planned from {one.Item.FromAccount?.Name}" : "")</option> }</optgroup> }
                     </select>
                     @if (link.StartsWith('l') && (IsIncome || intoFunds.Exists(fund => $"l{fund.Id}" == link))) { <span class="sm mut">That fund has this much more to spend in this budget.</span> }
                     else if (link.StartsWith('c')) { <span class="sm mut">It's set aside to spend on that in this budget@(IsTransfer ? "." : ", so it isn't counted as ordinary income.")</span> }
@@ -269,7 +269,11 @@
         <div class="act">
             <button type="button" class="pri" disabled="@isBusy" @onclick="() => SaveAsync()">@(Due is null ? "Save" : $"Save as {Done}")</button>
             @if (RuleFirst && asRule && CanBeRule) { <button type="button" class="sec" disabled="@isBusy" @onclick="() => { asRule = false; return SaveAsync(); }">Just this one</button> }
-            @if (Due is not null) { <button type="button" class="sec" @onclick="OnPlan">Change the plan</button> }
+            @if (Due is not null)
+            {
+                <button type="button" class="sec" disabled="@isBusy" @onclick="SkipAsync">@(Due.Visit is null ? "Skip this time" : "Skip this visit")</button>
+                <button type="button" class="lnk" @onclick="OnPlan">Change the plan</button>
+            }
         </div>
     }
 
@@ -516,7 +520,7 @@
             FindLikely(occurrence);
             type = item.Kind switch { ItemKind.Income => MoneyType.Income, ItemKind.Transfer => MoneyType.Transfer, _ => MoneyType.Expense };
             title = item.Name;
-            subtitle = $"Due {Show.Day(occurrence.Date)}. {Show.Schedule(item.TermsOn(occurrence.Scheduled).Schedule)}.";
+            subtitle = Show.DueLine(item, occurrence.Scheduled, occurrence.Date, occurrence.Visit);
         }
         else
         {
@@ -599,7 +603,7 @@
         var receives = (IsIncome || IsTransfer && !IsPayment) && Data.Budgeted.Exists(a => a.Id == toId);
         aims = !receives ? [] : [.. Data.Categories.Where(c => !c.IsIncome && ($"c{c.Id}" == link || !c.IsRetired && !funds.Concat(intoFunds).Any(fund => fund.FromAccountId == toId && fund.Covers(c.Id))))];
         due = isRefund ? [] : [.. Data.Items.Where(i => i.Kind != ItemKind.SpendingFund && i.TakesFrom(type == MoneyType.Income ? null : fromId, type == MoneyType.Expense ? null : toId))
-            .SelectMany(i => Data.Open(i, day, 35)).OrderBy(one => IsElsewhere(one)).ThenBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
+            .SelectMany(i => Data.Open(i, day, i.TermsOn(day).Schedule.Repeats == Repeats.Service ? 62 : 35)).OrderBy(one => IsElsewhere(one)).ThenBy(one => SpendingData.Apart(one.Date, day)).ThenBy(one => one.Item.Name)];
         if (settled is not null && !due.Exists(one => Key(one) == Key(settled)) && settled.Item.TakesFrom(fromId, toId)) due.Insert(0, settled);
         if (link.Length > 0 && Due is null && !funds.Concat(intoFunds).Any(fund => $"l{fund.Id}" == link) && !aims.Exists(aim => $"c{aim.Id}" == link) && !due.Exists(one => Key(one) == link)) link = "";
         // Income and expenses each have their own categories.
@@ -794,6 +798,7 @@
         }, (isRule ? "Saved, and the next ones get the same." : Transaction is not null ? "Saved." : $"{(Due is null ? payee ?? "It" : title)} is recorded.") + said);
     }
 
+    private Task SkipAsync() => RunAsync(() => Spending.PlanAsync(Due!.Item.Id, Due.Scheduled, 0, Due.Item.DaySet(Due.Scheduled), Due.Note), $"{title} is skipped this time.");
     private Task KeepAsync() => RunAsync(() => Spending.KeepWithoutBankAsync(Transaction!.Id), $"{title} is kept.");
     private Task DeleteAsync() => RunAsync(() => Spending.DeleteAsync(Transaction!.Id), isInBank ? $"{title} was removed. The bank's transaction is under Needs review." : $"{title} was removed.");
     private Task UnlinkAsync() => RunAsync(() => Spending.UnlinkAsync(Transaction!.Id), $"{title} is unlinked.");
